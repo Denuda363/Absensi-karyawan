@@ -143,18 +143,26 @@ interface AttendanceData {
   employeeId: string;
   employeeName: string;
   date: string;
-  status: 'hadir' | 'terlambat' | 'izin_terlambat' | 'izin' | 'sakit' | 'alpha' | 'libur';
+  status: 'hadir' | 'terlambat' | 'izin_terlambat' | 'pulang_cepat' | 'izin' | 'sakit' | 'alpha' | 'libur';
   shiftName?: string;
   checkIn: string;
   checkOut: string;
   overtimeHours: number;
   notes: string;
+  lateReason?: string;
+  lateProofPhoto?: string;
   latePermitReason?: string;
   latePermitEstimatedArrival?: string;
   latePermitApprovedBy?: string;
   recordedBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+function sanitizeProofPhotoDataUrlServer(raw?: unknown): string | undefined {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.length > 260000) return undefined;
+  return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : undefined;
 }
 
 function unpackShiftFromNotesServer(rawNotes: string): {
@@ -231,6 +239,7 @@ interface MatrixColorSettingsData {
   hadir: MatrixColorPairData;
   terlambat: MatrixColorPairData;
   izinTerlambat: MatrixColorPairData;
+  pulangCepat: MatrixColorPairData;
   izin: MatrixColorPairData;
   sakit: MatrixColorPairData;
   alpha: MatrixColorPairData;
@@ -244,6 +253,7 @@ const DEFAULT_MATRIX_COLORS: MatrixColorSettingsData = {
   hadir: { bg: '#548235', text: '#FFFFFF' },
   terlambat: { bg: '#D97706', text: '#FFFFFF' },
   izinTerlambat: { bg: '#0F766E', text: '#FFFFFF' },
+  pulangCepat: { bg: '#EA580C', text: '#FFFFFF' },
   izin: { bg: '#FFF2CC', text: '#833C0C' },
   sakit: { bg: '#4338CA', text: '#FFFFFF' },
   alpha: { bg: '#C00000', text: '#FFFFFF' },
@@ -273,6 +283,7 @@ function normalizeMatrixColors(
     hadir: pickPair(src.hadir, DEFAULT_MATRIX_COLORS.hadir),
     terlambat: pickPair(src.terlambat, DEFAULT_MATRIX_COLORS.terlambat),
     izinTerlambat: pickPair(src.izinTerlambat, DEFAULT_MATRIX_COLORS.izinTerlambat),
+    pulangCepat: pickPair(src.pulangCepat, DEFAULT_MATRIX_COLORS.pulangCepat),
     izin: pickPair(src.izin, DEFAULT_MATRIX_COLORS.izin),
     sakit: pickPair(src.sakit, DEFAULT_MATRIX_COLORS.sakit),
     alpha: pickPair(src.alpha, DEFAULT_MATRIX_COLORS.alpha),
@@ -1855,11 +1866,13 @@ CREATE TABLE IF NOT EXISTS public.attendance_records (
   employee_id VARCHAR(128) NOT NULL REFERENCES public.employees(id) ON DELETE CASCADE,
   employee_name VARCHAR(100) NOT NULL,
   attendance_date DATE NOT NULL,
-  status VARCHAR(24) NOT NULL CHECK (status IN ('hadir','terlambat','izin_terlambat','izin','sakit','alpha','libur')),
+  status VARCHAR(24) NOT NULL CHECK (status IN ('hadir','terlambat','izin_terlambat','pulang_cepat','izin','sakit','alpha','libur')),
   check_in VARCHAR(5) NOT NULL DEFAULT '',
   check_out VARCHAR(5) NOT NULL DEFAULT '',
   overtime_hours NUMERIC(5,2) NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '',
+  late_reason VARCHAR(300),
+  late_proof_photo TEXT,
   late_permit_reason VARCHAR(200),
   late_permit_estimated_arrival VARCHAR(5),
   late_permit_approved_by VARCHAR(100),
@@ -1868,6 +1881,8 @@ CREATE TABLE IF NOT EXISTS public.attendance_records (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (employee_id, attendance_date)
 );
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS late_reason VARCHAR(300);
+ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS late_proof_photo TEXT;
 
 CREATE TABLE IF NOT EXISTS public.late_settlements (
   id VARCHAR(128) PRIMARY KEY,
@@ -2165,6 +2180,8 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
       check_out: a.checkOut || '',
       overtime_hours: Number(a.overtimeHours || 0),
       notes: packNotesWithShiftServer(a.notes || '', a.shiftName),
+      late_reason: a.lateReason || null,
+      late_proof_photo: sanitizeProofPhotoDataUrlServer(a.lateProofPhoto) || null,
       late_permit_reason: a.latePermitReason || null,
       late_permit_estimated_arrival: a.latePermitEstimatedArrival || null,
       late_permit_approved_by: a.latePermitApprovedBy || null,
@@ -2174,12 +2191,26 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
     });
   }
   const attRows = Array.from(attByKey.values());
-  const r3 = await upsertRowsSupabase(
+  let r3 = await upsertRowsSupabase(
     sb,
     'attendance_records',
     attRows,
     'employee_id,attendance_date'
   );
+  if (
+    r3.error &&
+    /(late_reason|late_proof_photo|PGRST204|column .* does not exist)/i.test(r3.error)
+  ) {
+    const legacyAttRows = attRows.map(
+      ({ late_reason: _lr, late_proof_photo: _lpp, ...rest }) => rest
+    );
+    r3 = await upsertRowsSupabase(
+      sb,
+      'attendance_records',
+      legacyAttRows,
+      'employee_id,attendance_date'
+    );
+  }
   if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
   else synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
 
@@ -2600,6 +2631,8 @@ async function pullAttendanceModuleFromSupabase(cfg: DatabaseConnectionConfigDat
           checkOut: String(a.check_out || ''),
           overtimeHours: Number(a.overtime_hours || 0),
           notes: unpacked.notes,
+          lateReason: a.late_reason ? String(a.late_reason) : undefined,
+          lateProofPhoto: sanitizeProofPhotoDataUrlServer(a.late_proof_photo),
           latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
           latePermitEstimatedArrival: a.late_permit_estimated_arrival
             ? String(a.late_permit_estimated_arrival)
@@ -3208,6 +3241,8 @@ async function pullAllSupabaseToLocal(): Promise<{
             checkOut: String(a.check_out || ''),
             overtimeHours: Number(a.overtime_hours || 0),
             notes: unpacked.notes,
+            lateReason: a.late_reason ? String(a.late_reason) : undefined,
+            lateProofPhoto: sanitizeProofPhotoDataUrlServer(a.late_proof_photo),
             latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
             latePermitEstimatedArrival: a.late_permit_estimated_arrival
               ? String(a.late_permit_estimated_arrival)
@@ -4718,6 +4753,7 @@ async function startServer() {
       'hadir',
       'terlambat',
       'izin_terlambat',
+      'pulang_cepat',
       'izin',
       'sakit',
       'alpha',
@@ -4743,12 +4779,24 @@ async function startServer() {
     }
     const nowIso = new Date().toISOString();
     const isLatePermit = body.status === 'izin_terlambat';
-    const needsTime = body.status === 'hadir' || body.status === 'terlambat' || isLatePermit;
+    const canCarryLateProof =
+      body.status === 'terlambat' || body.status === 'pulang_cepat';
+    const needsTime =
+      body.status === 'hadir' ||
+      body.status === 'terlambat' ||
+      body.status === 'pulang_cepat' ||
+      isLatePermit;
     const cleanShiftName =
       body.shiftName !== undefined
         ? String(body.shiftName || '').trim().slice(0, 40)
         : undefined;
     const cleanNotes = unpackShiftFromNotesServer(String(body.notes || '')).notes.slice(0, 300);
+    const cleanLateReason = canCarryLateProof
+      ? String(body.lateReason || '').trim().slice(0, 300) || undefined
+      : undefined;
+    const cleanLateProofPhoto = canCarryLateProof
+      ? sanitizeProofPhotoDataUrlServer(body.lateProofPhoto)
+      : undefined;
 
     // Enforce 1 attendance record per (employeeId, date) via upsert
     const existingIdx = db.attendanceRecords.findIndex(
@@ -4767,6 +4815,8 @@ async function startServer() {
         checkOut: needsTime ? String(body.checkOut || '') : '',
         overtimeHours: Math.max(0, Math.min(16, Number(body.overtimeHours || 0))),
         notes: cleanNotes,
+        lateReason: cleanLateReason,
+        lateProofPhoto: cleanLateProofPhoto,
         latePermitReason: isLatePermit
           ? String(body.latePermitReason || '').trim().slice(0, 200)
           : undefined,
@@ -4796,6 +4846,8 @@ async function startServer() {
       checkOut: needsTime ? String(body.checkOut || '') : '',
       overtimeHours: Math.max(0, Math.min(16, Number(body.overtimeHours || 0))),
       notes: cleanNotes,
+      ...(cleanLateReason ? { lateReason: cleanLateReason } : {}),
+      ...(cleanLateProofPhoto ? { lateProofPhoto: cleanLateProofPhoto } : {}),
       ...(isLatePermit
         ? {
             latePermitReason: String(body.latePermitReason || '').trim().slice(0, 200),
@@ -4869,6 +4921,7 @@ async function startServer() {
       'hadir',
       'terlambat',
       'izin_terlambat',
+      'pulang_cepat',
       'izin',
       'sakit',
       'alpha',
@@ -4880,7 +4933,13 @@ async function startServer() {
     }
     const nextStatus = body.status ?? existing.status;
     const isLatePermit = nextStatus === 'izin_terlambat';
-    const needsTime = nextStatus === 'hadir' || nextStatus === 'terlambat' || isLatePermit;
+    const canCarryLateProof =
+      nextStatus === 'terlambat' || nextStatus === 'pulang_cepat';
+    const needsTime =
+      nextStatus === 'hadir' ||
+      nextStatus === 'terlambat' ||
+      nextStatus === 'pulang_cepat' ||
+      isLatePermit;
 
     const updated: AttendanceData = {
       ...existing,
@@ -4899,6 +4958,16 @@ async function startServer() {
         body.notes !== undefined
           ? unpackShiftFromNotesServer(String(body.notes)).notes.slice(0, 300)
           : existing.notes,
+      lateReason: canCarryLateProof
+        ? body.lateReason !== undefined
+          ? String(body.lateReason).trim().slice(0, 300) || undefined
+          : existing.lateReason
+        : undefined,
+      lateProofPhoto: canCarryLateProof
+        ? body.lateProofPhoto !== undefined
+          ? sanitizeProofPhotoDataUrlServer(body.lateProofPhoto)
+          : existing.lateProofPhoto
+        : undefined,
       latePermitReason: isLatePermit
         ? body.latePermitReason !== undefined
           ? String(body.latePermitReason).trim().slice(0, 200)
@@ -4955,17 +5024,17 @@ async function startServer() {
     const body = req.body as Partial<LateSettlementData>;
     if (!body.employeeId || !body.yearMonth || !body.date || !body.method) {
       res.status(400).json({
-        error: 'Karyawan, periode bulan, tanggal, dan metode ganti keterlambatan wajib diisi.',
+        error: 'Karyawan, periode bulan, tanggal, dan metode ganti jam wajib diisi.',
       });
       return;
     }
     if (body.method !== 'tambahan_jam_kerja' && body.method !== 'potongan_gaji') {
-      res.status(400).json({ error: 'Metode penyelesaian keterlambatan tidak valid.' });
+      res.status(400).json({ error: 'Metode penyelesaian jam kurang tidak valid.' });
       return;
     }
     const minutes = Math.round(Number(body.minutesSettled || 0));
     if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 10000) {
-      res.status(400).json({ error: 'Jumlah menit keterlambatan yang diganti harus lebih dari 0.' });
+      res.status(400).json({ error: 'Jumlah menit yang diganti harus lebih dari 0.' });
       return;
     }
     const emp = db.employees.find((e) => e.id === body.employeeId);

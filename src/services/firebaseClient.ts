@@ -26,6 +26,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { sanitizeProofPhotoDataUrl } from '../utils/imageCompression';
 import {
   AppSettings,
   AttendanceRecord,
@@ -457,6 +458,8 @@ function buildAttendanceDocData(rec: AttendanceRecord, ownerUid: string, existin
     overtimeHours: Math.max(0, Math.min(24, Number(rec.overtimeHours || 0))),
     entryType: 'manual_admin' as const,
     notes: packNotesWithShift(String(rec.notes || ''), rec.shiftName),
+    lateReason: String(rec.lateReason || '').trim().slice(0, 300),
+    lateProofPhoto: sanitizeProofPhotoDataUrl(rec.lateProofPhoto),
     latePermitReason: String(rec.latePermitReason || '').slice(0, 200),
     latePermitEstimatedArrival: normalizeTime(rec.latePermitEstimatedArrival, ''),
     latePermitApprovedBy: String(rec.latePermitApprovedBy || '').slice(0, 100),
@@ -1227,6 +1230,8 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
         checkOut: String(x.checkOut || ''),
         overtimeHours: Number(x.overtimeHours || 0),
         notes: unpacked.notes,
+        lateReason: x.lateReason ? String(x.lateReason) : undefined,
+        lateProofPhoto: x.lateProofPhoto ? sanitizeProofPhotoDataUrl(String(x.lateProofPhoto)) || undefined : undefined,
         latePermitReason: x.latePermitReason ? String(x.latePermitReason) : undefined,
         latePermitEstimatedArrival: x.latePermitEstimatedArrival
           ? String(x.latePermitEstimatedArrival)
@@ -1961,6 +1966,8 @@ export function subscribeFirestoreRealtime(
               checkOut: String(x.checkOut || ''),
               overtimeHours: Number(x.overtimeHours || 0),
               notes: unpacked.notes,
+              lateReason: x.lateReason ? String(x.lateReason) : undefined,
+              lateProofPhoto: x.lateProofPhoto ? sanitizeProofPhotoDataUrl(String(x.lateProofPhoto)) || undefined : undefined,
               latePermitReason: x.latePermitReason ? String(x.latePermitReason) : undefined,
               latePermitEstimatedArrival: x.latePermitEstimatedArrival
                 ? String(x.latePermitEstimatedArrival)

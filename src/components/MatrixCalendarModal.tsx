@@ -177,7 +177,11 @@ export const MatrixCalendarModal: React.FC<MatrixCalendarModalProps> = ({
       const code = statusToMatrixCode(rec.status);
       if (code === 'H') {
         entry.h++;
-        if (rec.status === 'terlambat' || rec.status === 'izin_terlambat') {
+        if (
+          rec.status === 'terlambat' ||
+          rec.status === 'izin_terlambat' ||
+          rec.status === 'pulang_cepat'
+        ) {
           entry.late++;
         }
       } else if (code === 'I') {

@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import {
   AttendanceRecord,
   calculateDurationHours,
+  calculateEarlyLeaveMinutes,
   calculateLatenessMinutes,
   CompanyProfile,
   Employee,
@@ -129,6 +130,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     hadir: { bg: hexToArgb(mc.hadir.bg), text: hexToArgb(mc.hadir.text) },
     terlambat: { bg: hexToArgb(mc.terlambat.bg), text: hexToArgb(mc.terlambat.text) },
     izinTerlambat: { bg: hexToArgb(mc.izinTerlambat.bg), text: hexToArgb(mc.izinTerlambat.text) },
+    pulangCepat: { bg: hexToArgb(mc.pulangCepat.bg), text: hexToArgb(mc.pulangCepat.text) },
     izin: { bg: hexToArgb(mc.izin.bg), text: hexToArgb(mc.izin.text) },
     sakit: { bg: hexToArgb(mc.sakit.bg), text: hexToArgb(mc.sakit.text) },
     alpha: { bg: hexToArgb(mc.alpha.bg), text: hexToArgb(mc.alpha.text) },
@@ -389,6 +391,9 @@ export async function exportAttendanceMatrixToExcel(params: {
           } else if (rec?.status === 'izin_terlambat') {
             cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: mcArgb.izinTerlambat.text } };
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: mcArgb.izinTerlambat.bg } };
+          } else if (rec?.status === 'pulang_cepat') {
+            cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: mcArgb.pulangCepat.text } };
+            cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: mcArgb.pulangCepat.bg } };
           } else {
             cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: mcArgb.hadir.text } };
             cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: mcArgb.hadir.bg } };
@@ -693,7 +698,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   applyBorderToRange(ws, 21, 2, 21, 4, THIN_BORDER);
 
   const legendItems = [
-    'H = HADIR (TERMASUK TELAT & IZIN TELAT)',
+    'H = HADIR (TERMASUK TELAT, IZIN TELAT & PLG CEPAT)',
     'I = IJIN',
     'S = SAKIT',
     'A = ALPHA',
@@ -732,6 +737,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     'Wajib Kerja',
     'Hadir Tepat',
     'Terlambat',
+    'Pulang Cepat',
     'Total Masuk',
     'Izin',
     'Sakit',
@@ -750,6 +756,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     effectiveWorkDays: number;
     hadirCount: number;
     terlambatCount: number;
+    pulangCepatCount: number;
     attendedTotal: number;
     izinCount: number;
     sakitCount: number;
@@ -769,6 +776,7 @@ export async function exportAttendanceMatrixToExcel(params: {
       (rec) => rec.status === 'hadir' || rec.status === 'izin_terlambat'
     ).length;
     const terlambatCount = monthAtt.filter((rec) => rec.status === 'terlambat').length;
+    const pulangCepatCount = monthAtt.filter((rec) => rec.status === 'pulang_cepat').length;
     const izinCount = monthAtt.filter((rec) => rec.status === 'izin').length;
     const sakitCount = monthAtt.filter((rec) => rec.status === 'sakit').length;
     const alphaCount = monthAtt.filter((rec) => rec.status === 'alpha').length;
@@ -788,7 +796,7 @@ export async function exportAttendanceMatrixToExcel(params: {
         monthAtt.reduce((acc, rec) => acc + (rec.overtimeHours || 0), 0) * 10
       ) / 10;
 
-    const attendedTotal = hadirCount + terlambatCount;
+    const attendedTotal = hadirCount + terlambatCount + pulangCepatCount;
     const denom = attendedTotal + izinCount + sakitCount + alphaCount;
     const pct = denom > 0 ? attendedTotal / denom : 0;
 
@@ -805,6 +813,7 @@ export async function exportAttendanceMatrixToExcel(params: {
       effectiveWorkDays,
       hadirCount,
       terlambatCount,
+      pulangCepatCount,
       attendedTotal,
       izinCount,
       sakitCount,
@@ -827,6 +836,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     12.5,
     12,
     13,
+    13,
     10,
     10,
     10,
@@ -840,7 +850,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   });
 
   wsSummary.getRow(1).height = 30;
-  wsSummary.mergeCells('A1:Q1');
+  wsSummary.mergeCells('A1:R1');
   const sumTitle = wsSummary.getCell('A1');
   sumTitle.value = `${companyName} — RINGKASAN ABSENSI KARYAWAN BULAN ${meta.monthName.toUpperCase()} ${meta.year}${deptSuffix}`;
   sumTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -848,7 +858,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   sumTitle.alignment = { horizontal: 'center', vertical: 'middle' };
 
   wsSummary.getRow(2).height = 22;
-  wsSummary.mergeCells('A2:Q2');
+  wsSummary.mergeCells('A2:R2');
   const sumSubtitle = wsSummary.getCell('A2');
   const companyContactLine = [
     companyProfile?.legalName,
@@ -881,6 +891,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   let sumTotalWorkDays = 0;
   let sumTotalHadir = 0;
   let sumTotalLate = 0;
+  let sumTotalPulangCepat = 0;
   let sumTotalIzin = 0;
   let sumTotalSakit = 0;
   let sumTotalAlpha = 0;
@@ -890,11 +901,11 @@ export async function exportAttendanceMatrixToExcel(params: {
 
   if (summaryRowData.length === 0) {
     wsSummary.getRow(5).height = 24;
-    wsSummary.mergeCells('A5:Q5');
+    wsSummary.mergeCells('A5:R5');
     const emptyCell = wsSummary.getCell('A5');
     emptyCell.value = 'Belum ada data karyawan pada periode ini.';
     emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
-    applyBorderToRange(wsSummary, 5, 1, 5, 17, LIGHT_BORDER);
+    applyBorderToRange(wsSummary, 5, 1, 5, 18, LIGHT_BORDER);
   } else {
     summaryRowData.forEach((item, idx) => {
       const r = sumFirstRow + idx;
@@ -914,6 +925,7 @@ export async function exportAttendanceMatrixToExcel(params: {
       sumTotalWorkDays += item.effectiveWorkDays;
       sumTotalHadir += item.hadirCount;
       sumTotalLate += item.terlambatCount;
+      sumTotalPulangCepat += item.pulangCepatCount;
       sumTotalIzin += item.izinCount;
       sumTotalSakit += item.sakitCount;
       sumTotalAlpha += item.alphaCount;
@@ -933,7 +945,8 @@ export async function exportAttendanceMatrixToExcel(params: {
         item.effectiveWorkDays,
         item.hadirCount,
         item.terlambatCount,
-        { formula: `H${r}+I${r}`, result: item.attendedTotal },
+        item.pulangCepatCount,
+        { formula: `H${r}+I${r}+J${r}`, result: item.attendedTotal },
         item.izinCount,
         item.sakitCount,
         item.alphaCount,
@@ -941,7 +954,7 @@ export async function exportAttendanceMatrixToExcel(params: {
         item.workHours,
         item.otHours,
         {
-          formula: `IFERROR((H${r}+I${r})/(H${r}+I${r}+K${r}+L${r}+M${r}),0)`,
+          formula: `IFERROR((H${r}+I${r}+J${r})/(H${r}+I${r}+J${r}+L${r}+M${r}+N${r}),0)`,
           result: item.pct,
         },
       ];
@@ -954,7 +967,7 @@ export async function exportAttendanceMatrixToExcel(params: {
         cell.font = {
           name: 'Calibri',
           size: 10,
-          bold: cIdx === 2 || cIdx === 9 || cIdx === 16,
+          bold: cIdx === 2 || cIdx === 10 || cIdx === 17,
           color: { argb: 'FF0F172A' },
         };
         cell.alignment = {
@@ -962,11 +975,11 @@ export async function exportAttendanceMatrixToExcel(params: {
           vertical: 'middle',
           wrapText: cIdx >= 2 && cIdx <= 5,
         };
-        if (cIdx === 14 || cIdx === 15) {
+        if (cIdx === 15 || cIdx === 16) {
           cell.numFmt = '0.0';
           cell.alignment = { horizontal: 'right', vertical: 'middle' };
         }
-        if (cIdx === 16) {
+        if (cIdx === 17) {
           cell.numFmt = '0%';
           cell.font = {
             name: 'Calibri',
@@ -995,13 +1008,14 @@ export async function exportAttendanceMatrixToExcel(params: {
       { col: 7, res: sumTotalWorkDays },
       { col: 8, res: sumTotalHadir },
       { col: 9, res: sumTotalLate },
-      { col: 10, res: sumTotalHadir + sumTotalLate },
-      { col: 11, res: sumTotalIzin },
-      { col: 12, res: sumTotalSakit },
-      { col: 13, res: sumTotalAlpha },
-      { col: 14, res: sumTotalLibur },
-      { col: 15, res: Math.round(sumTotalWorkHours * 10) / 10, fmt: '0.0' },
-      { col: 16, res: Math.round(sumTotalOvertime * 10) / 10, fmt: '0.0' },
+      { col: 10, res: sumTotalPulangCepat },
+      { col: 11, res: sumTotalHadir + sumTotalLate + sumTotalPulangCepat },
+      { col: 12, res: sumTotalIzin },
+      { col: 13, res: sumTotalSakit },
+      { col: 14, res: sumTotalAlpha },
+      { col: 15, res: sumTotalLibur },
+      { col: 16, res: Math.round(sumTotalWorkHours * 10) / 10, fmt: '0.0' },
+      { col: 17, res: Math.round(sumTotalOvertime * 10) / 10, fmt: '0.0' },
     ];
 
     for (const tc of totalColsConfig) {
@@ -1018,11 +1032,11 @@ export async function exportAttendanceMatrixToExcel(params: {
       cell.border = THIN_BORDER;
     }
 
-    const totalAttAll = sumTotalHadir + sumTotalLate;
+    const totalAttAll = sumTotalHadir + sumTotalLate + sumTotalPulangCepat;
     const totalDenomAll = totalAttAll + sumTotalIzin + sumTotalSakit + sumTotalAlpha;
-    const totalPctCell = totalRow.getCell(17);
+    const totalPctCell = totalRow.getCell(18);
     totalPctCell.value = {
-      formula: `IFERROR(J${totalRowIdx}/(J${totalRowIdx}+K${totalRowIdx}+L${totalRowIdx}+M${totalRowIdx}),0)`,
+      formula: `IFERROR(K${totalRowIdx}/(K${totalRowIdx}+L${totalRowIdx}+M${totalRowIdx}+N${totalRowIdx}),0)`,
       result: totalDenomAll > 0 ? totalAttAll / totalDenomAll : 0,
     };
     totalPctCell.numFmt = '0%';
@@ -1034,8 +1048,8 @@ export async function exportAttendanceMatrixToExcel(params: {
     if (companyProfile?.hrManagerName) {
       const signStart = totalRowIdx + 2;
       wsSummary.getRow(signStart).height = 18;
-      wsSummary.mergeCells(`N${signStart}:Q${signStart}`);
-      const signTitleCell = wsSummary.getCell(`N${signStart}`);
+      wsSummary.mergeCells(`O${signStart}:R${signStart}`);
+      const signTitleCell = wsSummary.getCell(`O${signStart}`);
       signTitleCell.value = `Mengetahui, ${companyProfile.hrManagerTitle || 'Manajer HRD'}`;
       signTitleCell.font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } };
       signTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -1044,8 +1058,8 @@ export async function exportAttendanceMatrixToExcel(params: {
       wsSummary.getRow(signStart + 2).height = 24;
 
       wsSummary.getRow(signStart + 3).height = 20;
-      wsSummary.mergeCells(`N${signStart + 3}:Q${signStart + 3}`);
-      const signNameCell = wsSummary.getCell(`N${signStart + 3}`);
+      wsSummary.mergeCells(`O${signStart + 3}:R${signStart + 3}`);
+      const signNameCell = wsSummary.getCell(`O${signStart + 3}`);
       signNameCell.value = companyProfile.hrManagerName;
       signNameCell.font = { name: 'Calibri', size: 10, bold: true, underline: true, color: { argb: 'FF0F172A' } };
       signNameCell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -1091,6 +1105,8 @@ export async function exportAttendanceMatrixToExcel(params: {
     shiftEnd: string;
     tolerance: number;
     lateMinutes: number;
+    earlyLeaveMinutes: number;
+    shortageMinutes: number;
   }
 
   const lateSummaryRows: ExportLateEmpRow[] = [];
@@ -1106,11 +1122,18 @@ export async function exportAttendanceMatrixToExcel(params: {
     let empLateCount = 0;
     let empLateMins = 0;
     let empMaxLate = 0;
-    const empLateEntries: { date: string; minutes: number }[] = [];
+    const empLateEntries: { date: string; lateMinutes: number; earlyLeaveMinutes: number }[] = [];
     const empDetailShiftNames = new Set<string>();
     let firstDetailShiftHours = '';
 
     for (const rec of monthAtt) {
+      if (
+        rec.status !== 'hadir' &&
+        rec.status !== 'terlambat' &&
+        rec.status !== 'pulang_cepat'
+      ) {
+        continue;
+      }
       const recShift = rec.shiftName
         ? resolveAttendanceShift(emp, shifts, rec.shiftName)
         : resolveEmployeeDefaultShiftForDate(emp, rec.date, shifts);
@@ -1121,8 +1144,25 @@ export async function exportAttendanceMatrixToExcel(params: {
           : 0;
       const isLate =
         rec.status === 'terlambat' ||
-        (rec.status === 'hadir' && Boolean(rec.checkIn) && Boolean(recShift.shiftStart) && rawLate > tol);
-      if (isLate) {
+        ((rec.status === 'hadir' || rec.status === 'pulang_cepat') &&
+          Boolean(rec.checkIn) &&
+          Boolean(recShift.shiftStart) &&
+          rawLate > tol);
+      const rawEarly =
+        rec.checkOut && recShift.shiftEnd
+          ? calculateEarlyLeaveMinutes(
+              rec.checkOut,
+              recShift.shiftEnd,
+              recShift.shiftStart
+            )
+          : 0;
+      const isEarly =
+        rec.status === 'pulang_cepat' ||
+        ((rec.status === 'hadir' || rec.status === 'terlambat') &&
+          Boolean(rec.checkOut) &&
+          Boolean(recShift.shiftEnd) &&
+          rawEarly > 0);
+      if (isLate || isEarly) {
         const assigned = isEmployeeShiftAssigned(recShift.shiftName);
         const sName = assigned ? recShift.shiftName : 'Belum dijadwalkan';
         const sStart = assigned ? recShift.shiftStart : '';
@@ -1133,10 +1173,17 @@ export async function exportAttendanceMatrixToExcel(params: {
             firstDetailShiftHours = `${sStart}-${sEnd}`;
           }
         }
+        const lateMins = isLate ? rawLate : 0;
+        const earlyMins = isEarly ? rawEarly : 0;
+        const shortageMins = lateMins + earlyMins;
         empLateCount++;
-        empLateMins += rawLate;
-        if (rawLate > empMaxLate) empMaxLate = rawLate;
-        empLateEntries.push({ date: rec.date, minutes: rawLate });
+        empLateMins += shortageMins;
+        if (shortageMins > empMaxLate) empMaxLate = shortageMins;
+        empLateEntries.push({
+          date: rec.date,
+          lateMinutes: lateMins,
+          earlyLeaveMinutes: earlyMins,
+        });
         lateDetailRows.push({
           rec,
           emp,
@@ -1144,7 +1191,9 @@ export async function exportAttendanceMatrixToExcel(params: {
           shiftStart: sStart,
           shiftEnd: sEnd,
           tolerance: tol,
-          lateMinutes: rawLate,
+          lateMinutes: lateMins,
+          earlyLeaveMinutes: earlyMins,
+          shortageMinutes: shortageMins,
         });
       }
     }
@@ -1169,7 +1218,12 @@ export async function exportAttendanceMatrixToExcel(params: {
       const lateDatesSummary =
         sortedDates.length > 0
           ? sortedDates
-              .map((d) => `${d.date.slice(8, 10)}/${d.date.slice(5, 7)} (+${d.minutes} mnt)`)
+              .map((d) => {
+                const tags: string[] = [];
+                if (d.lateMinutes > 0) tags.push(`+${d.lateMinutes}m telat`);
+                if (d.earlyLeaveMinutes > 0) tags.push(`-${d.earlyLeaveMinutes}m plg cpt`);
+                return `${d.date.slice(8, 10)}/${d.date.slice(5, 7)} (${tags.join(', ')})`;
+              })
               .join(', ')
           : '-';
 
@@ -1232,8 +1286,8 @@ export async function exportAttendanceMatrixToExcel(params: {
     Math.min(26, maxLateDeptLen + 4), // D: Divisi
     Math.min(30, Math.max(22, maxLateShiftLen + 4)), // E: Shift & Jam Kerja / Kode
     14, // F: Toleransi (Mnt)
-    12, // G: Kali Telat
-    14, // H: Total Telat (Mnt)
+    12, // G: Kejadian
+    15, // H: Total Kurang (Mnt)
     13, // I: Rata2 (Mnt)
     13, // J: Terlama (Mnt)
     17, // K: Ganti Jam Kerja (Mnt)
@@ -1241,7 +1295,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     19, // M: Nominal Potongan (Rp)
     16, // N: Sisa Tunggakan (Mnt)
     16, // O: Status
-    34, // P: Daftar Tanggal & Menit Terlambat
+    36, // P: Rincian Tanggal & Kekurangan
   ];
   lateWidths.forEach((w, idx) => {
     wsLate.getColumn(idx + 1).width = w;
@@ -1250,7 +1304,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   wsLate.getRow(1).height = 30;
   wsLate.mergeCells('A1:P1');
   const lateTitle = wsLate.getCell('A1');
-  lateTitle.value = `${companyName} — DATA KETERLAMBATAN & PENYELESAIAN KARYAWAN BULAN ${meta.monthName.toUpperCase()} ${meta.year}${deptSuffix}`;
+  lateTitle.value = `${companyName} — DATA TELAT, PULANG CEPAT & PENYELESAIAN BULAN ${meta.monthName.toUpperCase()} ${meta.year}${deptSuffix}`;
   lateTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   lateTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB45309' } };
   lateTitle.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -1258,7 +1312,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   wsLate.getRow(2).height = 22;
   wsLate.mergeCells('A2:P2');
   const lateSubtitle = wsLate.getCell('A2');
-  lateSubtitle.value = `Periode: ${meta.startDateLabel} s/d ${meta.endDateLabel} | Rekap keterlambatan, shift kerja, tanggal terlambat, cicilan jam kerja, dan potongan gaji`;
+  lateSubtitle.value = `Periode: ${meta.startDateLabel} s/d ${meta.endDateLabel} | Rekap keterlambatan, pulang cepat, cicilan jam kerja, dan potongan gaji`;
   lateSubtitle.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF334155' } };
   lateSubtitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
   lateSubtitle.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -1269,7 +1323,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   wsLate.getRow(4).height = 24;
   wsLate.mergeCells('A4:P4');
   const sec1Hdr = wsLate.getCell('A4');
-  sec1Hdr.value = '1. RINGKASAN & SALDO PENYELESAIAN KETERLAMBATAN PER KARYAWAN';
+  sec1Hdr.value = '1. RINGKASAN & SALDO PENYELESAIAN TELAT / PULANG CEPAT PER KARYAWAN';
   sec1Hdr.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
   sec1Hdr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
   sec1Hdr.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
@@ -1282,16 +1336,16 @@ export async function exportAttendanceMatrixToExcel(params: {
     'Divisi',
     'Shift & Jam Kerja',
     'Toleransi (Mnt)',
-    'Kali Telat',
-    'Total Telat (Mnt)',
+    'Kejadian',
+    'Total Kurang (Mnt)',
     'Rata2 (Mnt)',
-    'Terlama (Mnt)',
+    'Terbesar (Mnt)',
     'Ganti Jam Kerja (Mnt)',
     'Potong Gaji (Mnt)',
     'Nominal Potongan (Rp)',
     'Sisa Tunggakan (Mnt)',
     'Status',
-    'Rincian Tanggal & Menit Terlambat',
+    'Rincian Tanggal Telat & Pulang Cepat',
   ];
 
   const lateSumHeaderRow = wsLate.getRow(5);
@@ -1459,7 +1513,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     statusTot.border = THIN_BORDER;
 
     const datesTot = totalRow.getCell(16);
-    datesTot.value = `${lateDetailRows.length} kejadian terlambat`;
+    datesTot.value = `${lateDetailRows.length} kejadian telat / pulang cepat`;
     datesTot.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF334155' } };
     datesTot.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
     datesTot.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -1590,11 +1644,11 @@ export async function exportAttendanceMatrixToExcel(params: {
   wsLate.getRow(cursorRow).height = 12;
   cursorRow += 1; // spacer row
 
-  // Section 3: Rincian Log Tanggal Terlambat
+  // Section 3: Rincian Log Tanggal Terlambat & Pulang Cepat
   wsLate.getRow(cursorRow).height = 24;
   wsLate.mergeCells(`A${cursorRow}:P${cursorRow}`);
   const sec3Hdr = wsLate.getCell(`A${cursorRow}`);
-  sec3Hdr.value = '3. RINCIAN LOG TANGGAL KETERLAMBATAN KARYAWAN';
+  sec3Hdr.value = '3. RINCIAN LOG TANGGAL TERLAMBAT & PULANG CEPAT KARYAWAN';
   sec3Hdr.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
   sec3Hdr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
   sec3Hdr.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
@@ -1608,9 +1662,9 @@ export async function exportAttendanceMatrixToExcel(params: {
     { startCol: 4, endCol: 4, label: 'Divisi' },
     { startCol: 5, endCol: 5, label: 'Kode' },
     { startCol: 6, endCol: 7, label: 'Shift & Jam Kerja' },
-    { startCol: 8, endCol: 9, label: 'Jam Masuk Aktual' },
-    { startCol: 10, endCol: 11, label: 'Terlambat (Mnt)' },
-    { startCol: 12, endCol: 16, label: 'Catatan Admin' },
+    { startCol: 8, endCol: 9, label: 'Masuk / Keluar Aktual' },
+    { startCol: 10, endCol: 11, label: 'Kurang Jam (Mnt)' },
+    { startCol: 12, endCol: 16, label: 'Rincian & Catatan Admin' },
   ];
 
   wsLate.getRow(cursorRow).height = 26;
@@ -1635,7 +1689,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     wsLate.getRow(cursorRow).height = 24;
     wsLate.mergeCells(`A${cursorRow}:P${cursorRow}`);
     const emptyLog = wsLate.getCell(`A${cursorRow}`);
-    emptyLog.value = 'Tidak ada log keterlambatan pada periode ini.';
+    emptyLog.value = 'Tidak ada log keterlambatan atau pulang cepat pada periode ini.';
     emptyLog.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF64748B' } };
     emptyLog.alignment = { horizontal: 'center', vertical: 'middle' };
     applyBorderToRange(wsLate, cursorRow, 1, cursorRow, 16, LIGHT_BORDER);
@@ -1649,7 +1703,18 @@ export async function exportAttendanceMatrixToExcel(params: {
         d.shiftStart && d.shiftEnd
           ? `${d.shiftName} (${d.shiftStart}-${d.shiftEnd}, tol. ${d.tolerance}m)`
           : `${d.shiftName} (tol. ${d.tolerance}m)`;
-      const notesStr = d.rec.notes || '-';
+      const kindParts: string[] = [];
+      if (d.lateMinutes > 0) kindParts.push(`Telat +${d.lateMinutes}m`);
+      if (d.earlyLeaveMinutes > 0) kindParts.push(`Pulang Cepat -${d.earlyLeaveMinutes}m`);
+      const notesStr =
+        [
+          kindParts.join(' · '),
+          d.rec.lateReason ? `Alasan: ${d.rec.lateReason}` : '',
+          d.rec.lateProofPhoto ? '[Ada Foto Bukti]' : '',
+          d.rec.notes || '',
+        ]
+          .filter(Boolean)
+          .join(' — ') || '-';
 
       wsLate.getRow(r).height = calcDynamicRowHeight(
         [
@@ -1682,8 +1747,13 @@ export async function exportAttendanceMatrixToExcel(params: {
         { startCol: 4, endCol: 4, val: d.emp.department, align: 'left', wrap: true },
         { startCol: 5, endCol: 5, val: d.emp.employeeCode, align: 'center' },
         { startCol: 6, endCol: 7, val: shiftStr, align: 'center', wrap: true },
-        { startCol: 8, endCol: 9, val: d.rec.checkIn || '-', align: 'center' },
-        { startCol: 10, endCol: 11, val: d.lateMinutes, align: 'center' },
+        {
+          startCol: 8,
+          endCol: 9,
+          val: `${d.rec.checkIn || '-'} / ${d.rec.checkOut || '-'}`,
+          align: 'center',
+        },
+        { startCol: 10, endCol: 11, val: d.shortageMinutes, align: 'center' },
         { startCol: 12, endCol: 16, val: notesStr, align: 'left', wrap: true },
       ];
 

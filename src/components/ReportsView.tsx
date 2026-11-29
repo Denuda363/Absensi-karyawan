@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
+  Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -20,6 +21,7 @@ import {
   AppSettings,
   AttendanceRecord,
   calculateDurationHours,
+  calculateEarlyLeaveMinutes,
   calculateLatenessMinutes,
   Employee,
   formatIndonesianDate,
@@ -64,6 +66,7 @@ interface EmployeeMonthlySummary {
   effectiveWorkDays: number;
   hadirCount: number;
   terlambatCount: number;
+  pulangCepatCount: number;
   izinTerlambatCount: number;
   izinSakitCount: number;
   alphaCount: number;
@@ -80,6 +83,8 @@ interface LateLogDetail {
   shiftEnd: string;
   toleranceMinutes: number;
   lateMinutes: number;
+  earlyLeaveMinutes: number;
+  shortageMinutes: number;
 }
 
 interface EmployeeLatenessSummary {
@@ -88,7 +93,11 @@ interface EmployeeLatenessSummary {
   shiftTimeLabel: string;
   toleranceMinutes: number;
   lateCount: number;
+  lateOnlyCount: number;
+  earlyLeaveCount: number;
   totalLateMinutes: number;
+  totalEarlyLeaveMinutes: number;
+  totalShortageMinutes: number;
   avgLateMinutes: number;
   maxLateMinutes: number;
   maxLateDate: string;
@@ -132,7 +141,7 @@ function calculateTimeDiffMinutes(start: string, end: string): number {
 function addMinutesToTimeStr(timeStr: string, minutesToAdd: number): string {
   const [sh, sm] = timeStr.split(':').map(Number);
   if (isNaN(sh) || isNaN(sm)) return '';
-  const total = (sh * 60 + sm + minutesToAdd) % (24 * 60);
+  const total = (((sh * 60 + sm + minutesToAdd) % (24 * 60)) + 24 * 60) % (24 * 60);
   const hh = String(Math.floor(total / 60)).padStart(2, '0');
   const mm = String(total % 60).padStart(2, '0');
   return `${hh}:${mm}`;
@@ -167,12 +176,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [formMethod, setFormMethod] = useState<LateSettlementMethod>('tambahan_jam_kerja');
   const [formDate, setFormDate] = useState<string>(getTodayDateStr());
   const [formMinutes, setFormMinutes] = useState<number>(30);
+  const [formExtraPlacement, setFormExtraPlacement] = useState<'awal_shift' | 'akhir_shift'>('akhir_shift');
   const [formExtraStart, setFormExtraStart] = useState<string>('');
   const [formExtraEnd, setFormExtraEnd] = useState<string>('');
   const [formDeductionAmount, setFormDeductionAmount] = useState<number>(0);
   const [formNotes, setFormNotes] = useState<string>('');
   const [formError, setFormError] = useState<string | null>(null);
   const [submittingSettlement, setSubmittingSettlement] = useState<boolean>(false);
+  const [photoPreviewModal, setPhotoPreviewModal] = useState<{
+    title: string;
+    subtitle?: string;
+    reason?: string;
+    photoUrl: string;
+  } | null>(null);
 
   const defaultRatePerMinute = settings?.lateDeductionPerMinute ?? 1000;
 
@@ -197,6 +213,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         const effectiveWorkDays = getMonthEffectiveWorkDays(emp, selectedMonth);
         const hadirCount = monthAtt.filter((r) => r.status === 'hadir').length;
         const terlambatCount = monthAtt.filter((r) => r.status === 'terlambat').length;
+        const pulangCepatCount = monthAtt.filter((r) => r.status === 'pulang_cepat').length;
         const izinTerlambatCount = monthAtt.filter(
           (r) => r.status === 'izin_terlambat'
         ).length;
@@ -216,7 +233,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           0
         );
 
-        const attendedTotal = hadirCount + terlambatCount + izinTerlambatCount;
+        const attendedTotal =
+          hadirCount + terlambatCount + pulangCepatCount + izinTerlambatCount;
         const recordedWorkLogs = attendedTotal + izinSakitCount + alphaCount;
         const attendancePct =
           recordedWorkLogs > 0
@@ -228,6 +246,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           effectiveWorkDays,
           hadirCount,
           terlambatCount,
+          pulangCepatCount,
           izinTerlambatCount,
           izinSakitCount,
           alphaCount,
@@ -241,10 +260,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   const aggregate = useMemo(() => {
     const totalPresent = summaries.reduce(
-      (acc, s) => acc + s.hadirCount + s.terlambatCount + s.izinTerlambatCount,
+      (acc, s) =>
+        acc +
+        s.hadirCount +
+        s.terlambatCount +
+        s.pulangCepatCount +
+        s.izinTerlambatCount,
       0
     );
     const totalLate = summaries.reduce((acc, s) => acc + s.terlambatCount, 0);
+    const totalPulangCepat = summaries.reduce(
+      (acc, s) => acc + s.pulangCepatCount,
+      0
+    );
     const totalIzinTerlambat = summaries.reduce(
       (acc, s) => acc + s.izinTerlambatCount,
       0
@@ -257,6 +285,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     return {
       totalPresent,
       totalLate,
+      totalPulangCepat,
       totalIzinTerlambat,
       totalWorkHours: Math.round(totalWorkHours * 10) / 10,
       totalOtHours: Math.round(totalOtHours * 10) / 10,
@@ -299,7 +328,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       .sort((a, b) => b.record.date.localeCompare(a.record.date));
   }, [scopedEmployees, attendanceRecords, selectedMonth, settings?.shifts]);
 
-  // Lateness computation (Rekap Karyawan Terlambat + Penggantian/Cicilan)
+  // Lateness & early leave shortage computation (Rekap Telat/Pulang Cepat + Penggantian/Cicilan)
   const { lateEmployeeSummaries, lateLogDetails, lateStats } = useMemo(() => {
     const details: LateLogDetail[] = [];
     const empSummaries: EmployeeLatenessSummary[] = [];
@@ -318,12 +347,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         (r) =>
           r.status === 'hadir' ||
           r.status === 'terlambat' ||
+          r.status === 'pulang_cepat' ||
           r.status === 'izin_terlambat'
       ).length;
 
       const empLateLogs: LateLogDetail[] = [];
 
       for (const rec of monthAtt) {
+        if (
+          rec.status !== 'hadir' &&
+          rec.status !== 'terlambat' &&
+          rec.status !== 'pulang_cepat'
+        ) {
+          continue;
+        }
         const recShift = rec.shiftName
           ? resolveAttendanceShift(emp, settings?.shifts, rec.shiftName)
           : resolveEmployeeDefaultShiftForDate(emp, rec.date, settings?.shifts);
@@ -334,10 +371,31 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             : 0;
         const isLateRecord =
           rec.status === 'terlambat' ||
-          (rec.status === 'hadir' && Boolean(rec.checkIn) && Boolean(recShift.shiftStart) && rawLate > tolerance);
+          ((rec.status === 'hadir' || rec.status === 'pulang_cepat') &&
+            Boolean(rec.checkIn) &&
+            Boolean(recShift.shiftStart) &&
+            rawLate > tolerance);
 
-        if (isLateRecord) {
+        const rawEarly =
+          rec.checkOut && recShift.shiftEnd
+            ? calculateEarlyLeaveMinutes(
+                rec.checkOut,
+                recShift.shiftEnd,
+                recShift.shiftStart
+              )
+            : 0;
+        const isEarlyRecord =
+          rec.status === 'pulang_cepat' ||
+          ((rec.status === 'hadir' || rec.status === 'terlambat') &&
+            Boolean(rec.checkOut) &&
+            Boolean(recShift.shiftEnd) &&
+            rawEarly > 0);
+
+        if (isLateRecord || isEarlyRecord) {
           const hasAssignedShift = isEmployeeShiftAssigned(recShift.shiftName);
+          const lateMinutes = isLateRecord ? rawLate : 0;
+          const earlyLeaveMinutes = isEarlyRecord ? rawEarly : 0;
+          const shortageMinutes = lateMinutes + earlyLeaveMinutes;
           const item: LateLogDetail = {
             record: rec,
             employee: emp,
@@ -345,7 +403,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             shiftStart: hasAssignedShift ? recShift.shiftStart : '',
             shiftEnd: hasAssignedShift ? recShift.shiftEnd : '',
             toleranceMinutes: tolerance,
-            lateMinutes: rawLate,
+            lateMinutes,
+            earlyLeaveMinutes,
+            shortageMinutes,
           };
           empLateLogs.push(item);
           details.push(item);
@@ -364,16 +424,28 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           (acc, l) => acc + l.lateMinutes,
           0
         );
+        const totalEarlyLeaveMinutes = empLateLogs.reduce(
+          (acc, l) => acc + l.earlyLeaveMinutes,
+          0
+        );
+        const totalShortageMinutes = totalLateMinutes + totalEarlyLeaveMinutes;
+        const lateOnlyCount = empLateLogs.filter(
+          (l) => l.lateMinutes > 0 || l.record.status === 'terlambat'
+        ).length;
+        const earlyLeaveCount = empLateLogs.filter(
+          (l) => l.earlyLeaveMinutes > 0 || l.record.status === 'pulang_cepat'
+        ).length;
         const maxEntry =
           empLateLogs.length > 0
             ? empLateLogs.reduce(
-                (best, curr) => (curr.lateMinutes > best.lateMinutes ? curr : best),
+                (best, curr) =>
+                  curr.shortageMinutes > best.shortageMinutes ? curr : best,
                 empLateLogs[0]
               )
             : null;
         const avgLateMinutes =
           empLateLogs.length > 0
-            ? Math.round(totalLateMinutes / empLateLogs.length)
+            ? Math.round(totalShortageMinutes / empLateLogs.length)
             : 0;
         const lateRatioPct =
           attendedDays > 0
@@ -401,7 +473,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         const totalSettledMinutes = workSettledMinutes + salarySettledMinutes;
         const remainingLateMinutes = Math.max(
           0,
-          totalLateMinutes - totalSettledMinutes
+          totalShortageMinutes - totalSettledMinutes
         );
 
         const recordedShiftNames = Array.from(
@@ -432,9 +504,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           shiftTimeLabel,
           toleranceMinutes: tolerance,
           lateCount: empLateLogs.length,
+          lateOnlyCount,
+          earlyLeaveCount,
           totalLateMinutes,
+          totalEarlyLeaveMinutes,
+          totalShortageMinutes,
           avgLateMinutes,
-          maxLateMinutes: maxEntry ? maxEntry.lateMinutes : 0,
+          maxLateMinutes: maxEntry ? maxEntry.shortageMinutes : 0,
           maxLateDate: maxEntry ? maxEntry.record.date : '—',
           attendedDays,
           lateRatioPct,
@@ -455,8 +531,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (b.remainingLateMinutes !== a.remainingLateMinutes) {
         return b.remainingLateMinutes - a.remainingLateMinutes;
       }
-      if (b.totalLateMinutes !== a.totalLateMinutes) {
-        return b.totalLateMinutes - a.totalLateMinutes;
+      if (b.totalShortageMinutes !== a.totalShortageMinutes) {
+        return b.totalShortageMinutes - a.totalShortageMinutes;
       }
       return a.employee.employeeCode.localeCompare(b.employee.employeeCode);
     });
@@ -465,11 +541,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       if (b.record.date !== a.record.date) {
         return b.record.date.localeCompare(a.record.date);
       }
-      return b.lateMinutes - a.lateMinutes;
+      return b.shortageMinutes - a.shortageMinutes;
     });
 
     const totalLateCount = details.length;
+    const totalLateOnlyCount = details.filter(
+      (d) => d.lateMinutes > 0 || d.record.status === 'terlambat'
+    ).length;
+    const totalEarlyLeaveCount = details.filter(
+      (d) => d.earlyLeaveMinutes > 0 || d.record.status === 'pulang_cepat'
+    ).length;
     const totalLateMinutes = details.reduce((acc, d) => acc + d.lateMinutes, 0);
+    const totalEarlyLeaveMinutes = details.reduce(
+      (acc, d) => acc + d.earlyLeaveMinutes,
+      0
+    );
+    const totalShortageMinutes = totalLateMinutes + totalEarlyLeaveMinutes;
     const totalSettledWorkMinutes = empSummaries.reduce(
       (acc, e) => acc + e.workSettledMinutes,
       0
@@ -496,8 +583,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       lateLogDetails: details,
       lateStats: {
         totalLateCount,
+        totalLateOnlyCount,
+        totalEarlyLeaveCount,
         lateEmployeeCount: empSummaries.filter((e) => e.lateCount > 0).length,
         totalLateMinutes,
+        totalEarlyLeaveMinutes,
+        totalShortageMinutes,
         totalSettledWorkMinutes,
         workInstallmentCount,
         totalSettledSalaryMinutes,
@@ -540,6 +631,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           item.employee.department.toLowerCase().includes(q) ||
           item.shiftName.toLowerCase().includes(q) ||
           item.record.date.includes(q) ||
+          (item.record.lateReason ?? '').toLowerCase().includes(q) ||
           (item.record.notes ?? '').toLowerCase().includes(q)
         );
       });
@@ -567,6 +659,79 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [employees, formEmpId]
   );
 
+  const resolveShiftBoundsForDate = (empId: string, dateStr: string) => {
+    const emp = employees.find((e) => e.id === empId);
+    const summary = lateEmployeeSummaries.find((s) => s.employee.id === empId);
+    if (emp && dateStr) {
+      const dayShift = resolveEmployeeDefaultShiftForDate(
+        emp,
+        dateStr,
+        settings?.shifts
+      );
+      if (dayShift.shiftStart && dayShift.shiftEnd) {
+        return {
+          shiftName: dayShift.shiftName,
+          shiftStart: dayShift.shiftStart,
+          shiftEnd: dayShift.shiftEnd,
+        };
+      }
+    }
+    const logShift = summary?.lateLogs[0];
+    if (logShift?.shiftStart && logShift?.shiftEnd) {
+      return {
+        shiftName: logShift.shiftName,
+        shiftStart: logShift.shiftStart,
+        shiftEnd: logShift.shiftEnd,
+      };
+    }
+    const weeklyShift = emp
+      ? getEmployeeWeeklyShiftSummary(emp.id, settings?.shifts).dayEntries.find(
+          (d) => d.shift
+        )?.shift
+      : null;
+    if (weeklyShift?.startTime && weeklyShift?.endTime) {
+      return {
+        shiftName: weeklyShift.name,
+        shiftStart: weeklyShift.startTime,
+        shiftEnd: weeklyShift.endTime,
+      };
+    }
+    if (emp && isEmployeeShiftAssigned(emp.shiftName) && emp.shiftStart && emp.shiftEnd) {
+      return {
+        shiftName: emp.shiftName,
+        shiftStart: emp.shiftStart,
+        shiftEnd: emp.shiftEnd,
+      };
+    }
+    return {
+      shiftName: 'Jam Kerja Default',
+      shiftStart: '08:00',
+      shiftEnd: '17:00',
+    };
+  };
+
+  const selectedFormShiftBounds = useMemo(
+    () => resolveShiftBoundsForDate(formEmpId, formDate),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [formEmpId, formDate, employees, lateEmployeeSummaries, settings?.shifts]
+  );
+
+  const computeExtraRangeForPlacement = (
+    placement: 'awal_shift' | 'akhir_shift',
+    minutes: number,
+    bounds: { shiftStart: string; shiftEnd: string }
+  ) => {
+    const cleanMin = Math.max(0, Math.round(minutes));
+    if (placement === 'awal_shift') {
+      const end = bounds.shiftStart || '08:00';
+      const start = cleanMin > 0 ? addMinutesToTimeStr(end, -cleanMin) : end;
+      return { start, end };
+    }
+    const start = bounds.shiftEnd || '17:00';
+    const end = cleanMin > 0 ? addMinutesToTimeStr(start, cleanMin) : start;
+    return { start, end };
+  };
+
   const openSettlementModal = (employeeId?: string) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
@@ -585,25 +750,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       employeeId ||
       scopedEmployees[0]?.id ||
       '';
-    const chosenEmp = employees.find((e) => e.id === chosenEmpId);
+    const todayDate = getTodayDateStr();
     const remaining = targetSummary?.remainingLateMinutes ?? 0;
     const defaultMinutes = remaining > 0 ? Math.min(30, remaining) : 30;
-    const chosenWeeklyShift = chosenEmp
-      ? getEmployeeWeeklyShiftSummary(chosenEmp.id, settings?.shifts).dayEntries.find(
-          (d) => d.shift
-        )?.shift
-      : null;
-    const shiftEnd =
-      targetSummary?.lateLogs[0]?.shiftEnd ||
-      chosenWeeklyShift?.endTime ||
-      '17:00';
+    const bounds = resolveShiftBoundsForDate(chosenEmpId, todayDate);
+    const defaultPlacement: 'awal_shift' | 'akhir_shift' = 'akhir_shift';
+    const range = computeExtraRangeForPlacement(defaultPlacement, defaultMinutes, bounds);
 
     setFormEmpId(chosenEmpId);
     setFormMethod('tambahan_jam_kerja');
-    setFormDate(getTodayDateStr());
+    setFormDate(todayDate);
     setFormMinutes(defaultMinutes);
-    setFormExtraStart(shiftEnd);
-    setFormExtraEnd(addMinutesToTimeStr(shiftEnd, defaultMinutes));
+    setFormExtraPlacement(defaultPlacement);
+    setFormExtraStart(range.start);
+    setFormExtraEnd(range.end);
     setFormDeductionAmount(defaultMinutes * defaultRatePerMinute);
     setFormNotes('');
     setFormError(null);
@@ -614,27 +774,50 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setFormEmpId(newEmpId);
     setFormError(null);
     const summary = lateEmployeeSummaries.find((s) => s.employee.id === newEmpId);
-    const emp = employees.find((e) => e.id === newEmpId);
     const remaining = summary?.remainingLateMinutes ?? 0;
     const nextMin = remaining > 0 ? Math.min(30, remaining) : 30;
     setFormMinutes(nextMin);
-    const weeklyShift = emp
-      ? getEmployeeWeeklyShiftSummary(emp.id, settings?.shifts).dayEntries.find(
-          (d) => d.shift
-        )?.shift
-      : null;
-    const shiftEnd = summary?.lateLogs[0]?.shiftEnd || weeklyShift?.endTime || '17:00';
-    setFormExtraStart(shiftEnd);
-    setFormExtraEnd(addMinutesToTimeStr(shiftEnd, nextMin));
+    const bounds = resolveShiftBoundsForDate(newEmpId, formDate);
+    const range = computeExtraRangeForPlacement(formExtraPlacement, nextMin, bounds);
+    setFormExtraStart(range.start);
+    setFormExtraEnd(range.end);
     setFormDeductionAmount(nextMin * defaultRatePerMinute);
+  };
+
+  const handleFormDateChange = (nextDate: string) => {
+    setFormDate(nextDate);
+    setFormError(null);
+    if (formMethod === 'tambahan_jam_kerja' && formEmpId && nextDate) {
+      const bounds = resolveShiftBoundsForDate(formEmpId, nextDate);
+      const range = computeExtraRangeForPlacement(formExtraPlacement, formMinutes, bounds);
+      setFormExtraStart(range.start);
+      setFormExtraEnd(range.end);
+    }
+  };
+
+  const handlePlacementChange = (placement: 'awal_shift' | 'akhir_shift') => {
+    setFormExtraPlacement(placement);
+    setFormError(null);
+    const bounds = resolveShiftBoundsForDate(formEmpId, formDate);
+    const range = computeExtraRangeForPlacement(placement, formMinutes, bounds);
+    setFormExtraStart(range.start);
+    setFormExtraEnd(range.end);
   };
 
   const handleMinutesChange = (val: number) => {
     const clean = Math.max(0, Math.round(val));
     setFormMinutes(clean);
     setFormError(null);
-    if (formMethod === 'tambahan_jam_kerja' && formExtraStart && clean > 0) {
-      setFormExtraEnd(addMinutesToTimeStr(formExtraStart, clean));
+    if (formMethod === 'tambahan_jam_kerja' && clean > 0) {
+      if (formExtraPlacement === 'awal_shift') {
+        const anchorEnd = formExtraEnd || selectedFormShiftBounds.shiftStart || '08:00';
+        setFormExtraEnd(anchorEnd);
+        setFormExtraStart(addMinutesToTimeStr(anchorEnd, -clean));
+      } else {
+        const anchorStart = formExtraStart || selectedFormShiftBounds.shiftEnd || '17:00';
+        setFormExtraStart(anchorStart);
+        setFormExtraEnd(addMinutesToTimeStr(anchorStart, clean));
+      }
     }
     setFormDeductionAmount(clean * defaultRatePerMinute);
   };
@@ -643,6 +826,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setFormExtraStart(nextStart);
     setFormExtraEnd(nextEnd);
     setFormError(null);
+    if (nextEnd && nextEnd === selectedFormShiftBounds.shiftStart && nextStart !== selectedFormShiftBounds.shiftEnd) {
+      setFormExtraPlacement('awal_shift');
+    } else if (nextStart && nextStart === selectedFormShiftBounds.shiftEnd) {
+      setFormExtraPlacement('akhir_shift');
+    }
     const diff = calculateTimeDiffMinutes(nextStart, nextEnd);
     if (diff > 0) {
       setFormMinutes(diff);
@@ -663,20 +851,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       return;
     }
     if (!formMinutes || formMinutes <= 0) {
-      setFormError('Jumlah menit keterlambatan yang diganti harus lebih dari 0.');
+      setFormError('Jumlah menit kekurangan jam yang diganti harus lebih dari 0.');
       return;
     }
 
     const remaining = selectedFormSummary?.remainingLateMinutes ?? 0;
     if (selectedFormSummary && remaining === 0) {
       setFormError(
-        `${selectedFormSummary.employee.name} tidak memiliki sisa tunggakan keterlambatan pada periode ini.`
+        `${selectedFormSummary.employee.name} tidak memiliki sisa tunggakan kekurangan jam pada periode ini.`
       );
       return;
     }
     if (selectedFormSummary && formMinutes > remaining) {
       setFormError(
-        `Jumlah menit (${formMinutes} mnt) melebihi sisa keterlambatan (${remaining} mnt).`
+        `Jumlah menit (${formMinutes} mnt) melebihi sisa kekurangan jam (${remaining} mnt).`
       );
       return;
     }
@@ -684,10 +872,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setSubmittingSettlement(true);
     try {
       const empName = selectedFormEmployee?.name || 'Karyawan';
+      const placementLabel =
+        formExtraPlacement === 'awal_shift' ? 'di awal shift' : 'setelah akhir shift';
+      const timeRangeDesc =
+        formExtraStart && formExtraEnd ? ` (${formExtraStart}–${formExtraEnd})` : '';
       const defaultNote =
         formMethod === 'tambahan_jam_kerja'
-          ? `Cicilan penggantian keterlambatan ${formMinutes} menit dengan tambahan jam kerja`
-          : `Penyelesaian keterlambatan ${formMinutes} menit via potongan gaji (${formatRupiah(
+          ? `Cicilan penggantian kekurangan jam ${formMinutes} menit ${placementLabel}${timeRangeDesc}`
+          : `Penyelesaian kekurangan jam ${formMinutes} menit via potongan gaji (${formatRupiah(
               formDeductionAmount
             )})`;
 
@@ -711,8 +903,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       const nextRemaining = Math.max(0, remaining - formMinutes);
       setBannerMessage(
         formMethod === 'tambahan_jam_kerja'
-          ? `Ganti keterlambatan ${empName} sebesar ${formMinutes} menit (Tambahan Jam Kerja) dicatat. Sisa tunggakan: ${nextRemaining} menit.`
-          : `Potongan gaji ${empName} untuk ${formMinutes} menit keterlambatan (${formatRupiah(
+          ? `Ganti kekurangan jam ${empName} sebesar ${formMinutes} menit (${
+              formExtraPlacement === 'awal_shift' ? 'Awal Shift' : 'Akhir Shift'
+            }${formExtraStart && formExtraEnd ? ` · ${formExtraStart}–${formExtraEnd}` : ''}) dicatat. Sisa tunggakan: ${nextRemaining} menit.`
+          : `Potongan gaji ${empName} untuk ${formMinutes} menit kekurangan jam (${formatRupiah(
               formDeductionAmount
             )}) dicatat. Sisa tunggakan: ${nextRemaining} menit.`
       );
@@ -762,6 +956,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       'Hadir',
       'Izin Terlambat',
       'Terlambat',
+      'Pulang Cepat',
       'Izin/Sakit',
       'Alpha',
       'Total Jam Kerja',
@@ -777,6 +972,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       s.hadirCount,
       s.izinTerlambatCount,
       s.terlambatCount,
+      s.pulangCepatCount,
       s.izinSakitCount,
       s.alphaCount,
       s.totalWorkHours.toFixed(1),
@@ -803,9 +999,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       'Shift',
       'Jam Shift',
       'Toleransi (Menit)',
-      'Kali Terlambat',
+      'Jumlah Kejadian',
       'Total Menit Terlambat',
-      'Rincian Tanggal & Menit Terlambat',
+      'Total Menit Pulang Cepat',
+      'Total Kekurangan Jam (Menit)',
+      'Rincian Tanggal & Kekurangan',
       'Ganti Tambahan Jam Kerja (Menit)',
       'Potongan Gaji (Menit)',
       'Nominal Potongan Gaji (Rp)',
@@ -814,7 +1012,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     ];
     const summaryRows = lateEmployeeSummaries.map((s) => {
       const datesText = s.lateLogs
-        .map((l) => `${l.record.date} (+${l.lateMinutes} mnt)`)
+        .map((l) => {
+          const parts: string[] = [];
+          if (l.lateMinutes > 0) parts.push(`+${l.lateMinutes}m telat`);
+          if (l.earlyLeaveMinutes > 0) parts.push(`-${l.earlyLeaveMinutes}m plg cepat`);
+          return `${l.record.date} (${parts.join(', ')})`;
+        })
         .join('; ');
       return [
         s.employee.employeeCode,
@@ -825,6 +1028,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         s.toleranceMinutes,
         s.lateCount,
         s.totalLateMinutes,
+        s.totalEarlyLeaveMinutes,
+        s.totalShortageMinutes,
         `"${datesText.replace(/"/g, '""')}"`,
         s.workSettledMinutes,
         s.salarySettledMinutes,
@@ -863,7 +1068,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       'Nama Shift',
       'Jam Shift',
       'Jam Masuk Aktual',
+      'Jam Keluar Aktual',
       'Terlambat (Menit)',
+      'Pulang Cepat (Menit)',
+      'Total Kekurangan (Menit)',
+      'Alasan Terlambat',
+      'Foto Bukti',
       'Catatan',
     ];
     const detailRows = lateLogDetails.map((d) => [
@@ -874,20 +1084,25 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       `"${d.shiftName.replace(/"/g, '""')}"`,
       d.shiftStart && d.shiftEnd ? `${d.shiftStart}-${d.shiftEnd}` : '-',
       d.record.checkIn || '-',
+      d.record.checkOut || '-',
       d.lateMinutes,
+      d.earlyLeaveMinutes,
+      d.shortageMinutes,
+      `"${(d.record.lateReason || '').replace(/"/g, '""')}"`,
+      d.record.lateProofPhoto ? 'Ada Foto' : '-',
       `"${(d.record.notes || '').replace(/"/g, '""')}"`,
     ]);
 
     const csv = [
-      `REKAP RINGKASAN & PENYELESAIAN KETERLAMBATAN KARYAWAN - ${selectedMonth}`,
+      `REKAP RINGKASAN & PENYELESAIAN KETERLAMBATAN / PULANG CEPAT KARYAWAN - ${selectedMonth}`,
       summaryHeader.join(','),
       ...summaryRows.map((r) => r.join(',')),
       '',
-      `RIWAYAT CICILAN & POTONGAN GAJI KETERLAMBATAN - ${selectedMonth}`,
+      `RIWAYAT CICILAN & POTONGAN GAJI KEKURANGAN JAM - ${selectedMonth}`,
       settlementHeader.join(','),
       ...settlementRows.map((r) => r.join(',')),
       '',
-      `RINCIAN LOG TANGGAL TERLAMBAT - ${selectedMonth}`,
+      `RINCIAN LOG TANGGAL TERLAMBAT & PULANG CEPAT - ${selectedMonth}`,
       detailHeader.join(','),
       ...detailRows.map((r) => r.join(',')),
     ].join('\n');
@@ -896,7 +1111,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `rekap-keterlambatan-${selectedMonth}.csv`;
+    link.download = `rekap-telat-pulang-cepat-${selectedMonth}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -975,7 +1190,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               }`}
             >
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-              <span className="truncate">Terlambat</span>
+              <span className="truncate">Telat &amp; Plg Cepat</span>
               <span
                 className={`font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded shrink-0 ${
                   lateStats.totalRemainingLateMinutes > 0
@@ -1047,7 +1262,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Catat Ganti Keterlambatan</span>
+                <span>Catat Ganti Kurang Jam</span>
               </button>
             )}
 
@@ -1207,17 +1422,24 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </Tilt3DCard>
               <Tilt3DCard className="surface-3d rounded-2xl p-3.5 sm:p-4 text-slate-900">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Keterlambatan</span>
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Telat &amp; Plg Cepat</span>
                   <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shrink-0">
                     <AlertTriangle className="w-3.5 h-3.5" />
                   </span>
                 </div>
                 <div className="mt-2 font-mono text-xl sm:text-2xl font-bold text-amber-700 tabular-nums">
-                  {aggregate.totalLate} <span className="text-xs font-normal text-slate-500">kali</span>
+                  {aggregate.totalLate + aggregate.totalPulangCepat}{' '}
+                  <span className="text-xs font-normal text-slate-500">kali</span>
                 </div>
-                {aggregate.totalIzinTerlambat > 0 && (
-                  <div className="mt-1 text-[11px] font-medium text-teal-700 font-mono tabular-nums">
-                    + {aggregate.totalIzinTerlambat} izin telat
+                {(aggregate.totalPulangCepat > 0 || aggregate.totalIzinTerlambat > 0) && (
+                  <div className="mt-1 text-[11px] font-medium text-slate-600 font-mono tabular-nums">
+                    {aggregate.totalPulangCepat > 0 && (
+                      <span className="text-orange-700">Plg Cepat {aggregate.totalPulangCepat}x</span>
+                    )}
+                    {aggregate.totalPulangCepat > 0 && aggregate.totalIzinTerlambat > 0 && ' · '}
+                    {aggregate.totalIzinTerlambat > 0 && (
+                      <span className="text-teal-700">Izin Telat {aggregate.totalIzinTerlambat}x</span>
+                    )}
                   </div>
                 )}
               </Tilt3DCard>
@@ -1313,7 +1535,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 tabular-nums pt-0.5">
                         <span>
-                          Izin Telat: <strong className="text-teal-700">{row.izinTerlambatCount}</strong> · Izin/Sakit: <strong className="text-sky-700">{row.izinSakitCount}</strong>
+                          Plg Cepat: <strong className="text-orange-700">{row.pulangCepatCount}</strong> · Izin Telat: <strong className="text-teal-700">{row.izinTerlambatCount}</strong> · Izin/Sakit: <strong className="text-sky-700">{row.izinSakitCount}</strong>
                         </span>
                         <span>
                           Kerja: <strong>{row.totalWorkHours.toFixed(1)}j</strong> · Lembur: <strong className="text-blue-700">{row.manualOvertimeHours.toFixed(1)}j</strong>
@@ -1334,6 +1556,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         <th className="py-3 px-3 text-right">Hadir</th>
                         <th className="py-3 px-3 text-right">Izin Telat</th>
                         <th className="py-3 px-3 text-right">Terlambat</th>
+                        <th className="py-3 px-3 text-right">Plg Cepat</th>
                         <th className="py-3 px-3 text-right">Izin/Sakit</th>
                         <th className="py-3 px-3 text-right">Alpha</th>
                         <th className="py-3 px-3 text-right">Jam Kerja</th>
@@ -1365,6 +1588,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-xs text-amber-700 tabular-nums">
                             {row.terlambatCount}
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono text-xs font-semibold text-orange-700 tabular-nums">
+                            {row.pulangCepatCount}
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-xs text-sky-700 tabular-nums">
                             {row.izinSakitCount}
@@ -1402,10 +1628,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-800 print:border-slate-200">
               <div>
                 <h2 className="font-display text-base sm:text-lg font-bold text-white print:text-slate-900 tracking-tight">
-                  Rekapitulasi &amp; Penyelesaian Keterlambatan — {formatIndonesianMonth(selectedMonth)}
+                  Rekapitulasi &amp; Penyelesaian Telat / Pulang Cepat — {formatIndonesianMonth(selectedMonth)}
                 </h2>
                 <p className="text-xs text-slate-400 print:text-slate-600 mt-0.5">
-                  Keterlambatan dapat diganti secara bertahap (dicicil) melalui tambahan jam kerja maupun diselesaikan via potongan gaji
+                  Kekurangan jam kerja akibat terlambat atau pulang cepat dapat diganti bertahap (dicicil) lewat tambahan jam kerja maupun potongan gaji
                 </p>
               </div>
               <span className="font-mono text-xs text-amber-300 print:text-slate-800 font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-slate-900/80 print:bg-slate-100 border border-slate-800 print:border-slate-200 self-start sm:self-auto">
@@ -1416,17 +1642,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <div className="relative mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
               <Tilt3DCard className="surface-3d rounded-2xl p-3.5 sm:p-4 text-slate-900">
                 <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-slate-500">
-                  <span className="truncate">Total Terlambat</span>
+                  <span className="truncate">Total Kekurangan Jam</span>
                   <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shrink-0">
                     <AlertTriangle className="w-3.5 h-3.5" />
                   </span>
                 </div>
                 <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-slate-900 tabular-nums leading-tight">
-                  {lateStats.totalLateMinutes}{' '}
+                  {lateStats.totalShortageMinutes}{' '}
                   <span className="block sm:inline text-[11px] sm:text-xs font-normal text-slate-500">
                     mnt ({lateStats.totalLateCount}x)
                   </span>
                 </div>
+                {(lateStats.totalLateMinutes > 0 || lateStats.totalEarlyLeaveMinutes > 0) && (
+                  <div className="mt-1 text-[10.5px] font-mono text-slate-600 tabular-nums">
+                    Telat {lateStats.totalLateMinutes}m · Plg Cepat {lateStats.totalEarlyLeaveMinutes}m
+                  </div>
+                )}
               </Tilt3DCard>
 
               <Tilt3DCard className="surface-3d rounded-2xl p-3.5 sm:p-4 text-slate-900">
@@ -1493,10 +1724,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Ringkasan &amp; Saldo Cicilan Keterlambatan Per Karyawan
+                  Ringkasan &amp; Saldo Cicilan Telat / Pulang Cepat Per Karyawan
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Pantau akumulasi keterlambatan, total yang sudah dicicil dengan jam kerja atau potongan gaji, serta sisa tunggakan
+                  Pantau akumulasi kekurangan jam (terlambat + pulang cepat), total yang sudah diganti dengan jam kerja atau potongan gaji, serta sisa tunggakan
                 </p>
               </div>
               <span className="font-mono text-xs text-slate-500 tabular-nums">
@@ -1553,11 +1784,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                         <div className="grid grid-cols-3 gap-2 text-center">
                           <div className="p-2 rounded-lg bg-amber-50/70 border border-amber-200/70">
-                            <div className="text-[10px] text-amber-800">Total Telat</div>
+                            <div className="text-[10px] text-amber-800">Total Kurang</div>
                             <div className="font-mono text-xs font-bold text-amber-900 tabular-nums">
-                              +{row.totalLateMinutes}m
+                              {row.totalShortageMinutes}m
                             </div>
-                            <div className="text-[10px] text-slate-500">{row.lateCount}x</div>
+                            <div className="text-[10px] text-slate-600 truncate">
+                              {row.totalLateMinutes > 0 ? `+${row.totalLateMinutes}t` : ''}
+                              {row.totalLateMinutes > 0 && row.totalEarlyLeaveMinutes > 0 ? ' · ' : ''}
+                              {row.totalEarlyLeaveMinutes > 0 ? `-${row.totalEarlyLeaveMinutes}p` : ''}
+                            </div>
                           </div>
                           <div className="p-2 rounded-lg bg-blue-50/70 border border-blue-200/70">
                             <div className="text-[10px] text-blue-800">Jam Kerja</div>
@@ -1594,7 +1829,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                               ) : (
                                 <>
                                   <ChevronDown className="w-3.5 h-3.5" />
-                                  <span>Lihat {row.lateLogs.length} tanggal telat</span>
+                                  <span>Lihat {row.lateLogs.length} kejadian</span>
                                 </>
                               )}
                             </button>
@@ -1608,17 +1843,44 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                   >
                                     <div className="min-w-0">
                                       <div className="font-mono font-semibold text-slate-800">
-                                        {entry.record.date} · masuk {entry.record.checkIn || '—'}
+                                        {entry.record.date} · {entry.record.checkIn || '—'}–{entry.record.checkOut || '—'}
                                       </div>
+                                      {entry.record.lateReason && (
+                                        <div className="text-[11px] text-amber-800 font-medium break-words">
+                                          Alasan: {entry.record.lateReason}
+                                        </div>
+                                      )}
                                       {entry.record.notes && (
                                         <div className="text-[11px] text-slate-500 truncate">
                                           {entry.record.notes}
                                         </div>
                                       )}
+                                      {entry.record.lateProofPhoto && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setPhotoPreviewModal({
+                                              title: `Foto Bukti · ${row.employee.name}`,
+                                              subtitle: `${entry.record.date} · Masuk ${entry.record.checkIn || '—'}`,
+                                              reason: entry.record.lateReason || entry.record.notes,
+                                              photoUrl: entry.record.lateProofPhoto!,
+                                            })
+                                          }
+                                          className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded hover:bg-amber-100 cursor-pointer"
+                                        >
+                                          <Camera className="w-3 h-3" />
+                                          <span>Lihat Foto Bukti</span>
+                                        </button>
+                                      )}
                                     </div>
-                                    <span className="font-mono font-semibold text-amber-800 shrink-0">
-                                      +{entry.lateMinutes}m
-                                    </span>
+                                    <div className="font-mono font-semibold shrink-0 text-right">
+                                      {entry.lateMinutes > 0 && (
+                                        <div className="text-amber-800">+{entry.lateMinutes}m telat</div>
+                                      )}
+                                      {entry.earlyLeaveMinutes > 0 && (
+                                        <div className="text-orange-700">-{entry.earlyLeaveMinutes}m plg cpt</div>
+                                      )}
+                                    </div>
                                   </div>
                                 ))}
                               </div>
@@ -1634,7 +1896,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Ganti / Cicil Keterlambatan</span>
+                            <span>Ganti / Cicil Kurang Jam</span>
                           </button>
                         )}
                       </div>
@@ -1649,8 +1911,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
                       <th className="py-3 px-4">Karyawan</th>
                       <th className="py-3 px-4">Shift &amp; Jadwal</th>
-                      <th className="py-3 px-4">Tanggal &amp; Menit Terlambat</th>
-                      <th className="py-3 px-3 text-right">Total Telat</th>
+                      <th className="py-3 px-4">Tanggal Telat &amp; Plg Cepat</th>
+                      <th className="py-3 px-3 text-right">Total Kurang</th>
                       <th className="py-3 px-3 text-right">Ganti Jam Kerja</th>
                       <th className="py-3 px-3 text-right">Potongan Gaji</th>
                       <th className="py-3 px-3 text-right">Sisa Tunggakan</th>
@@ -1691,11 +1953,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                       <div key={entry.record.id} className="flex items-center gap-2 whitespace-nowrap">
                                         <span className="text-slate-700">{entry.record.date}</span>
                                         <span className="text-slate-400">·</span>
-                                        <span className="font-semibold text-amber-800">
-                                          +{entry.lateMinutes} mnt
-                                        </span>
+                                        {entry.lateMinutes > 0 && (
+                                          <span className="font-semibold text-amber-800">
+                                            +{entry.lateMinutes}m telat
+                                          </span>
+                                        )}
+                                        {entry.earlyLeaveMinutes > 0 && (
+                                          <span className="font-semibold text-orange-700">
+                                            -{entry.earlyLeaveMinutes}m plg cpt
+                                          </span>
+                                        )}
                                         <span className="text-slate-400 text-[11px]">
-                                          (masuk {entry.record.checkIn || '—'})
+                                          ({entry.record.checkIn || '—'}–{entry.record.checkOut || '—'})
                                         </span>
                                       </div>
                                     ))}
@@ -1727,11 +1996,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                               )}
                             </td>
                             <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                              <div className="font-semibold text-amber-800">
-                                +{row.totalLateMinutes} mnt
+                              <div className="font-semibold text-slate-900">
+                                {row.totalShortageMinutes} mnt
                               </div>
                               <div className="text-[11px] text-slate-500">
-                                {row.lateCount}x · Terlama +{row.maxLateMinutes}m
+                                {row.totalLateMinutes > 0 && (
+                                  <span className="text-amber-700">Telat {row.totalLateMinutes}m</span>
+                                )}
+                                {row.totalLateMinutes > 0 && row.totalEarlyLeaveMinutes > 0 && ' · '}
+                                {row.totalEarlyLeaveMinutes > 0 && (
+                                  <span className="text-orange-700">Plg {row.totalEarlyLeaveMinutes}m</span>
+                                )}
                               </div>
                             </td>
                             <td className="py-3 px-3 text-right font-mono text-xs tabular-nums whitespace-nowrap">
@@ -1786,7 +2061,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             <tr className="bg-slate-50/80">
                               <td colSpan={isAttendanceAdmin ? 8 : 7} className="px-4 py-3 border-t border-slate-200/70">
                                 <div className="text-xs font-semibold text-slate-800 mb-2">
-                                  Rincian Keterlambatan {row.employee.name} ({row.lateLogs.length} kejadian)
+                                  Rincian Kekurangan Jam {row.employee.name} ({row.lateLogs.length} kejadian)
                                 </div>
                                 <div className="overflow-x-auto bg-white border border-slate-200 rounded-lg">
                                   <table className="w-full text-left border-collapse text-xs">
@@ -1795,8 +2070,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                         <th className="py-2 px-3">Tanggal</th>
                                         <th className="py-2 px-3">Shift</th>
                                         <th className="py-2 px-3">Jam Shift</th>
-                                        <th className="py-2 px-3">Jam Masuk Aktual</th>
-                                        <th className="py-2 px-3 text-right">Terlambat</th>
+                                        <th className="py-2 px-3">Masuk</th>
+                                        <th className="py-2 px-3">Keluar</th>
+                                        <th className="py-2 px-3 text-right">Telat</th>
+                                        <th className="py-2 px-3 text-right">Plg Cepat</th>
+                                        <th className="py-2 px-3 text-right">Total Kurang</th>
                                         <th className="py-2 px-3">Catatan</th>
                                       </tr>
                                     </thead>
@@ -1823,11 +2101,49 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                                           <td className="py-2 px-3 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                                             {entry.record.checkIn || '—'}
                                           </td>
+                                          <td className="py-2 px-3 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                                            {entry.record.checkOut || '—'}
+                                          </td>
                                           <td className="py-2 px-3 text-right font-mono font-semibold text-amber-800 tabular-nums whitespace-nowrap">
-                                            +{entry.lateMinutes} mnt
+                                            {entry.lateMinutes > 0 ? `+${entry.lateMinutes} mnt` : '—'}
+                                          </td>
+                                          <td className="py-2 px-3 text-right font-mono font-semibold text-orange-700 tabular-nums whitespace-nowrap">
+                                            {entry.earlyLeaveMinutes > 0 ? `-${entry.earlyLeaveMinutes} mnt` : '—'}
+                                          </td>
+                                          <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                                            {entry.shortageMinutes} mnt
                                           </td>
                                           <td className="py-2 px-3 text-slate-600">
-                                            {entry.record.notes || '—'}
+                                            <div className="flex flex-wrap items-center gap-2">
+                                              <span>
+                                                {[
+                                                  entry.record.lateReason
+                                                    ? `Alasan: ${entry.record.lateReason}`
+                                                    : '',
+                                                  entry.record.notes || '',
+                                                ]
+                                                  .filter(Boolean)
+                                                  .join(' · ') || '—'}
+                                              </span>
+                                              {entry.record.lateProofPhoto && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setPhotoPreviewModal({
+                                                      title: `Foto Bukti · ${row.employee.name}`,
+                                                      subtitle: `${entry.record.date} · Masuk ${entry.record.checkIn || '—'}`,
+                                                      reason:
+                                                        entry.record.lateReason || entry.record.notes,
+                                                      photoUrl: entry.record.lateProofPhoto!,
+                                                    })
+                                                  }
+                                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded hover:bg-amber-100 cursor-pointer"
+                                                >
+                                                  <Camera className="w-3 h-3" />
+                                                  <span>Foto</span>
+                                                </button>
+                                              )}
+                                            </div>
                                           </td>
                                         </tr>
                                       ))}
@@ -1852,10 +2168,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
                 <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Riwayat Cicilan Jam Kerja &amp; Potongan Gaji Keterlambatan
+                  Riwayat Cicilan Jam Kerja &amp; Potongan Gaji Kekurangan Jam
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Daftar transaksi penggantian keterlambatan yang dicatat Admin pada periode {formatIndonesianMonth(selectedMonth)}
+                  Daftar transaksi penggantian terlambat maupun pulang cepat yang dicatat Admin pada periode {formatIndonesianMonth(selectedMonth)}
                 </p>
               </div>
               <span className="font-mono text-xs text-slate-500 tabular-nums">
@@ -1907,7 +2223,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           <span className="font-mono text-[11px] text-slate-700">
                             {st.method === 'tambahan_jam_kerja'
                               ? st.extraWorkStart && st.extraWorkEnd
-                                ? `${st.extraWorkStart}–${st.extraWorkEnd}`
+                                ? (() => {
+                                    const empBounds = resolveShiftBoundsForDate(st.employeeId, st.date);
+                                    const pos =
+                                      st.extraWorkEnd === empBounds.shiftStart
+                                        ? ' · Awal Shift'
+                                        : st.extraWorkStart === empBounds.shiftEnd
+                                        ? ' · Akhir Shift'
+                                        : '';
+                                    return `${st.extraWorkStart}–${st.extraWorkEnd}${pos}`;
+                                  })()
                                 : 'Manual'
                               : formatRupiah(st.deductionAmount || 0)}
                           </span>
@@ -1981,7 +2306,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         <td className="py-3 px-4 font-mono text-xs text-slate-700 tabular-nums">
                           {st.method === 'tambahan_jam_kerja'
                             ? st.extraWorkStart && st.extraWorkEnd
-                              ? `${st.extraWorkStart} – ${st.extraWorkEnd}`
+                              ? (() => {
+                                  const empBounds = resolveShiftBoundsForDate(st.employeeId, st.date);
+                                  const pos =
+                                    st.extraWorkEnd === empBounds.shiftStart
+                                      ? ' · Awal Shift'
+                                      : st.extraWorkStart === empBounds.shiftEnd
+                                      ? ' · Akhir Shift'
+                                      : '';
+                                  return `${st.extraWorkStart} – ${st.extraWorkEnd}${pos}`;
+                                })()
                               : 'Jam tambahan manual'
                             : formatRupiah(st.deductionAmount || 0)}
                         </td>
@@ -2015,10 +2349,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
               <div>
                 <h3 className="font-display text-sm font-semibold text-slate-900">
-                  Rincian Log Tanggal Terlambat
+                  Rincian Log Tanggal Terlambat &amp; Pulang Cepat
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Catatan detail tanggal, shift kerja, jam masuk aktual, dan menit keterlambatan tiap kejadian
+                  Catatan detail tanggal, shift kerja, jam masuk/keluar aktual, dan menit kekurangan tiap kejadian
                 </p>
               </div>
 
@@ -2029,13 +2363,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       value={lateEmpFilter}
                       onChange={setLateEmpFilter}
                       allowAll
-                      allLabel="Semua Karyawan Terlambat"
+                      allLabel="Semua Karyawan Terlambat / Plg Cepat"
                       options={lateEmployeeSummaries.map((s) => ({
                         id: s.employee.id,
                         code: s.employee.employeeCode,
                         name: s.employee.name,
                         department: s.employee.department,
-                        subtitle: `${s.shiftLabel} · ${s.lateCount}x telat`,
+                        subtitle: `${s.shiftLabel} · ${s.lateCount}x (${s.totalShortageMinutes}m)`,
                       }))}
                       placeholder="Filter karyawan..."
                     />
@@ -2100,8 +2434,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             {filteredLateLogDetails.length === 0 ? (
               <div className="py-10 px-6 text-center text-xs text-slate-500">
                 {lateLogDetails.length === 0
-                  ? 'Belum ada log keterlambatan pada periode yang dipilih.'
-                  : 'Tidak ada log keterlambatan yang cocok dengan filter yang dipilih.'}
+                  ? 'Belum ada log keterlambatan atau pulang cepat pada periode yang dipilih.'
+                  : 'Tidak ada log yang cocok dengan filter yang dipilih.'}
               </div>
             ) : (
               <>
@@ -2121,16 +2455,52 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                               : ''}
                           </div>
                         </div>
-                        <span className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0 tabular-nums">
-                          +{item.lateMinutes} mnt
-                        </span>
+                        <div className="flex flex-col items-end gap-0.5 shrink-0 font-mono text-xs font-semibold tabular-nums">
+                          {item.lateMinutes > 0 && (
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                              +{item.lateMinutes}m telat
+                            </span>
+                          )}
+                          {item.earlyLeaveMinutes > 0 && (
+                            <span className="px-2 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200">
+                              -{item.earlyLeaveMinutes}m plg cepat
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="font-mono text-[11px] text-slate-600">
-                        {item.record.date} · Masuk aktual: <strong>{item.record.checkIn || '—'}</strong>
+                        {item.record.date} · Masuk <strong>{item.record.checkIn || '—'}</strong> · Keluar{' '}
+                        <strong>{item.record.checkOut || '—'}</strong>
                       </div>
-                      {item.record.notes && (
-                        <div className="text-xs text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-md border border-slate-100">
-                          {item.record.notes}
+                      {(item.record.lateReason || item.record.notes || item.record.lateProofPhoto) && (
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-md border border-slate-100">
+                          <span className="min-w-0 flex-1 break-words">
+                            {[
+                              item.record.lateReason
+                                ? `Alasan: ${item.record.lateReason}`
+                                : '',
+                              item.record.notes || '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || 'Foto bukti terlampir'}
+                          </span>
+                          {item.record.lateProofPhoto && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPhotoPreviewModal({
+                                  title: `Foto Bukti · ${item.employee.name}`,
+                                  subtitle: `${item.record.date} · Masuk ${item.record.checkIn || '—'}`,
+                                  reason: item.record.lateReason || item.record.notes,
+                                  photoUrl: item.record.lateProofPhoto!,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded hover:bg-amber-100 shrink-0 cursor-pointer"
+                            >
+                              <Camera className="w-3 h-3" />
+                              <span>Foto</span>
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -2145,8 +2515,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <th className="py-3 px-4">Tanggal</th>
                       <th className="py-3 px-4">Karyawan</th>
                       <th className="py-3 px-4">Shift &amp; Jam Kerja</th>
-                      <th className="py-3 px-4">Jam Masuk Aktual</th>
-                      <th className="py-3 px-4 text-right">Terlambat</th>
+                      <th className="py-3 px-4">Masuk / Keluar Aktual</th>
+                      <th className="py-3 px-4 text-right">Kekurangan Jam</th>
                       <th className="py-3 px-4">Catatan Admin</th>
                     </tr>
                   </thead>
@@ -2181,16 +2551,53 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             (tol. {item.toleranceMinutes}m)
                           </div>
                         </td>
-                        <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                          {item.record.checkIn || '—'}
+                        <td className="py-3 px-4 font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                          {item.record.checkIn || '—'} – {item.record.checkOut || '—'}
                         </td>
-                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums">
-                          <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                            +{item.lateMinutes} mnt
-                          </span>
+                        <td className="py-3 px-4 text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                          <div className="inline-flex flex-col items-end gap-1">
+                            {item.lateMinutes > 0 && (
+                              <span className="inline-block px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                                +{item.lateMinutes} mnt telat
+                              </span>
+                            )}
+                            {item.earlyLeaveMinutes > 0 && (
+                              <span className="inline-block px-2 py-0.5 rounded bg-orange-50 text-orange-800 border border-orange-200 font-semibold">
+                                -{item.earlyLeaveMinutes} mnt plg cepat
+                              </span>
+                            )}
+                          </div>
                         </td>
-                        <td className="py-3 px-4 text-xs text-slate-600 max-w-xs truncate">
-                          {item.record.notes || '—'}
+                        <td className="py-3 px-4 text-xs text-slate-600 max-w-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate flex-1" title={[item.record.lateReason ? `Alasan: ${item.record.lateReason}` : '', item.record.notes || ''].filter(Boolean).join(' · ')}>
+                              {[
+                                item.record.lateReason
+                                  ? `Alasan: ${item.record.lateReason}`
+                                  : '',
+                                item.record.notes || '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ') || (item.record.lateProofPhoto ? 'Foto bukti' : '—')}
+                            </span>
+                            {item.record.lateProofPhoto && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPhotoPreviewModal({
+                                    title: `Foto Bukti · ${item.employee.name}`,
+                                    subtitle: `${item.record.date} · Masuk ${item.record.checkIn || '—'}`,
+                                    reason: item.record.lateReason || item.record.notes,
+                                    photoUrl: item.record.lateProofPhoto!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded hover:bg-amber-100 shrink-0 cursor-pointer"
+                              >
+                                <Camera className="w-3 h-3" />
+                                <span>Foto</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -2344,10 +2751,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   id="settlement-modal-title"
                   className="font-display text-base font-semibold text-slate-900"
                 >
-                  Ganti / Cicil Keterlambatan Karyawan
+                  Ganti / Cicil Kekurangan Jam Kerja
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Periode {formatIndonesianMonth(selectedMonth)} — Dapat dicicil sebagian atau dilunasi sekaligus
+                  Periode {formatIndonesianMonth(selectedMonth)} — Ganti keterlambatan &amp; pulang cepat secara bertahap atau sekaligus
                 </p>
               </div>
               <button
@@ -2380,7 +2787,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     code: s.employee.employeeCode,
                     name: s.employee.name,
                     department: s.employee.department,
-                    subtitle: `${s.employee.department} · Telat ${s.totalLateMinutes} mnt`,
+                    subtitle: `${s.employee.department} · Kurang ${s.totalShortageMinutes} mnt${
+                      s.totalEarlyLeaveMinutes > 0 ? ` (Plg cepat ${s.totalEarlyLeaveMinutes}m)` : ''
+                    }`,
                     badgeText:
                       s.remainingLateMinutes === 0
                         ? 'Lunas'
@@ -2395,10 +2804,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               {selectedFormSummary && (
                 <div className="grid grid-cols-3 gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs">
                   <div>
-                    <div className="text-slate-500">Total Telat</div>
+                    <div className="text-slate-500">Total Kurang Jam</div>
                     <div className="font-mono font-bold text-slate-900 mt-0.5 tabular-nums">
-                      {selectedFormSummary.totalLateMinutes} mnt
+                      {selectedFormSummary.totalShortageMinutes} mnt
                     </div>
+                    {(selectedFormSummary.totalLateMinutes > 0 ||
+                      selectedFormSummary.totalEarlyLeaveMinutes > 0) && (
+                      <div className="text-[10px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                        Telat {selectedFormSummary.totalLateMinutes}m · Plg{' '}
+                        {selectedFormSummary.totalEarlyLeaveMinutes}m
+                      </div>
+                    )}
                   </div>
                   <div>
                     <div className="text-slate-500">Sudah Diganti</div>
@@ -2431,6 +2847,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     type="button"
                     onClick={() => {
                       setFormMethod('tambahan_jam_kerja');
+                      const range = computeExtraRangeForPlacement(
+                        formExtraPlacement,
+                        formMinutes,
+                        selectedFormShiftBounds
+                      );
+                      setFormExtraStart(range.start);
+                      setFormExtraEnd(range.end);
                       setFormError(null);
                     }}
                     className={`p-3 rounded-lg border text-left transition-colors cursor-pointer ${
@@ -2444,7 +2867,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span>Tambahan Jam Kerja</span>
                     </div>
                     <div className="text-[11px] text-slate-500 mt-1">
-                      Bekerja lebih lama (bisa dicicil bertahap)
+                      Ganti di awal shift atau setelah jam pulang
                     </div>
                   </button>
 
@@ -2480,7 +2903,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <input
                     type="date"
                     value={formDate}
-                    onChange={(e) => setFormDate(e.target.value)}
+                    onChange={(e) => handleFormDateChange(e.target.value)}
                     required
                     className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
@@ -2532,10 +2955,57 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
               {/* Method-specific fields */}
               {formMethod === 'tambahan_jam_kerja' ? (
-                <div className="p-3 bg-blue-50/50 border border-blue-200/80 rounded-lg space-y-2.5">
-                  <div className="text-xs font-medium text-blue-950">
-                    Rentang Jam Kerja Tambahan (Opsional — otomatis menghitung menit)
+                <div className="p-3.5 bg-blue-50/50 border border-blue-200/80 rounded-lg space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+                    <div className="text-xs font-semibold text-blue-950">
+                      Waktu Penggantian Jam Kerja
+                    </div>
+                    <span className="text-[11px] font-mono text-blue-800">
+                      {selectedFormShiftBounds.shiftName}: {selectedFormShiftBounds.shiftStart}–{selectedFormShiftBounds.shiftEnd}
+                    </span>
                   </div>
+
+                  {/* Placement Toggle: Awal Shift vs Akhir Shift */}
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePlacementChange('awal_shift')}
+                      className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                        formExtraPlacement === 'awal_shift'
+                          ? 'bg-blue-700 border-blue-700 text-white shadow-xs'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">Awal Shift</div>
+                      <div
+                        className={`text-[10.5px] font-mono mt-0.5 ${
+                          formExtraPlacement === 'awal_shift' ? 'text-blue-100' : 'text-slate-500'
+                        }`}
+                      >
+                        Sebelum masuk ({selectedFormShiftBounds.shiftStart})
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handlePlacementChange('akhir_shift')}
+                      className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                        formExtraPlacement === 'akhir_shift'
+                          ? 'bg-blue-700 border-blue-700 text-white shadow-xs'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">Akhir Shift</div>
+                      <div
+                        className={`text-[10.5px] font-mono mt-0.5 ${
+                          formExtraPlacement === 'akhir_shift' ? 'text-blue-100' : 'text-slate-500'
+                        }`}
+                      >
+                        Setelah pulang ({selectedFormShiftBounds.shiftEnd})
+                      </div>
+                    </button>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] text-slate-600 mb-1">
@@ -2563,6 +3033,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         className="w-full px-2.5 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                       />
                     </div>
+                  </div>
+
+                  <div className="text-[11px] text-blue-900/80">
+                    {formExtraPlacement === 'awal_shift'
+                      ? `Karyawan datang lebih awal sebelum jam mulai shift (${formExtraStart || '—'} s/d ${formExtraEnd || '—'}).`
+                      : `Karyawan menambah jam kerja setelah jam pulang shift (${formExtraStart || '—'} s/d ${formExtraEnd || '—'}).`}
                   </div>
                 </div>
               ) : (
@@ -2638,6 +3114,56 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Preview Foto Bukti Keterlambatan */}
+      {photoPreviewModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/75 no-print"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPhotoPreviewModal(null)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="font-display text-sm font-semibold text-slate-900 truncate">
+                  {photoPreviewModal.title}
+                </h4>
+                {photoPreviewModal.subtitle && (
+                  <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
+                    {photoPreviewModal.subtitle}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoPreviewModal(null)}
+                aria-label="Tutup pratinjau foto"
+                className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-900 flex items-center justify-center max-h-[68vh] overflow-hidden">
+              <img
+                src={photoPreviewModal.photoUrl}
+                alt={photoPreviewModal.title}
+                referrerPolicy="no-referrer"
+                className="max-h-[62vh] w-auto object-contain rounded-lg"
+              />
+            </div>
+            {photoPreviewModal.reason && (
+              <div className="px-4 py-3 bg-amber-50 border-t border-amber-200 text-xs text-amber-950">
+                <span className="font-semibold">Alasan: </span>
+                {photoPreviewModal.reason}
+              </div>
+            )}
           </div>
         </div>
       )}

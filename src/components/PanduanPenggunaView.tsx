@@ -79,14 +79,14 @@ const TOC_ENTRIES: TocEntry[] = [
   { code: '3.1', title: 'Membaca Ringkasan Kehadiran dan Grafik Tujuh Hari', page: '4', indent: true, anchorId: 'bab-3' },
   { code: '3.2', title: 'Pop-Up Notifikasi Non-Blur dan Notifikasi HP/PC (Gambar 3.1)', page: '4', indent: true, anchorId: 'bab-3' },
   { code: 'BAB IV', title: 'Mencatat Kehadiran di Matriks Daftar Hadir', page: '5', anchorId: 'bab-4' },
-  { code: '4.1', title: 'Mengenal Kode Absen dan 3 Cara Input Absensi (Gambar 4.1)', page: '5', indent: true, anchorId: 'bab-4' },
-  { code: '4.2', title: 'Ubah Warna di Keterangan, Log Harian, & Ekspor (Gambar 4.2)', page: '6', indent: true, anchorId: 'bab-4-warna' },
+  { code: '4.1', title: 'Kode Hadir, Pulang Cepat (P), & Input Foto Bukti Telat (Gambar 4.1)', page: '5', indent: true, anchorId: 'bab-4' },
+  { code: '4.2', title: 'Warna Keterangan, Kalender Libur Nasional, Log, & Ekspor (Gambar 4.2)', page: '6', indent: true, anchorId: 'bab-4-warna' },
   { code: 'BAB V', title: 'Mengatur Jadwal Shift dan Memindahkan Hari Libur', page: '7', anchorId: 'bab-5' },
   { code: '5.1', title: 'Penugasan Shift, Anti Double Shift, & Pindah Libur (Gambar 5.1)', page: '7', indent: true, anchorId: 'bab-5' },
   { code: 'BAB VI', title: 'Mengatur Jadwal Libur Individu dan Data Karyawan', page: '8', anchorId: 'bab-6' },
   { code: '6.1', title: 'Libur Rutin, Tanggal Khusus, Kalender, & Karyawan (Gambar 6.1)', page: '8', indent: true, anchorId: 'bab-6' },
-  { code: 'BAB VII', title: 'Rekap Bulanan dan Cara Mencicil Keterlambatan', page: '9', anchorId: 'bab-7' },
-  { code: '7.1', title: 'Evaluasi Kehadiran dan Ganti / Cicil Keterlambatan (Gambar 7.1)', page: '9', indent: true, anchorId: 'bab-7' },
+  { code: 'BAB VII', title: 'Rekap Bulanan, Pulang Cepat, & Ganti Kekurangan Jam', page: '9', anchorId: 'bab-7' },
+  { code: '7.1', title: 'Rekap Kurang Jam, Foto Bukti, & Ganti Awal/Akhir Shift (Gambar 7.1)', page: '9', indent: true, anchorId: 'bab-7' },
   { code: 'BAB VIII', title: 'Mengelola Keuangan Perusahaan (PIN Keuangan)', page: '10', anchorId: 'bab-8' },
   { code: '8.1', title: 'Kas Tunai, Rekening Bank, Transaksi, & Transfer (Gambar 8.1)', page: '10', indent: true, anchorId: 'bab-8' },
   { code: 'BAB IX', title: 'Menghitung Rekap Gaji dan Mencetak Slip Gaji', page: '11', anchorId: 'bab-9' },
@@ -811,28 +811,28 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
               subtitle="Mengenal Kode Kehadiran dan Tiga Cara Input Absensi Sehari-hari"
             />
 
-            <section className="space-y-1.5">
+            <section className="space-y-1">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                4.1 Mengenal Isi Tabel Matriks dan Arti Huruf Kode
+                4.1 Mengenal Kode Kehadiran (Termasuk Pulang Cepat)
               </h3>
               <p className="book-indent">
-                Halaman <strong>Matriks Daftar Hadir</strong> berbentuk tabel besar berisi nama seluruh karyawan di sebelah kiri dan tanggal 1 sampai akhir bulan di bagian atas. Huruf di dalam kotak tanggal menunjukkan status setiap hari: <strong>H</strong> (Hadir), <strong>T</strong> (Terlambat), <strong>IT</strong> (Izin Terlambat), <strong>I</strong> (Izin), <strong>S</strong> (Sakit), <strong>A</strong> (Alpha / Tanpa Kabar), dan <strong>L</strong> (Libur Karyawan).
+                Halaman <strong>Matriks Daftar Hadir</strong> menampilkan tabel karyawan dan tanggal 1 sampai akhir bulan. Kode huruf di tiap kotak tanggal berarti: <strong>H</strong> (Hadir), <strong>T</strong> (Terlambat), <strong>IT</strong> (Izin Terlambat resmi bebas denda), <strong>P</strong> (Pulang Cepat sebelum jam pulang shift), <strong>I</strong> (Izin), <strong>S</strong> (Sakit), <strong>A</strong> (Alpha / Tanpa Kabar), dan <strong>L</strong> (Libur Karyawan).
               </p>
             </section>
 
             <section className="space-y-1.5">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                4.2 Tiga Cara Praktis Mengisi Absensi (Wajib Aktifkan Admin Absensi Lebih Dulu)
+                4.2 Tiga Cara Input Absensi serta Alasan &amp; Foto Bukti Terlambat (Wajib Admin Absensi)
               </h3>
-              <ol className="list-decimal pl-6 space-y-1 text-[11.5px] text-slate-700">
+              <ol className="list-decimal pl-6 space-y-1 text-[11px] text-slate-700 leading-snug">
                 <li>
-                  <strong>Cara 1 — Pakai Tombol Input Absensi (Paling Lengkap):</strong> Klik tombol biru <strong>Input Absensi</strong> (<em>label ①</em>), cari nama karyawan, pilih tanggal dan shift, lalu isi jam datang/pulang, jam lembur, atau alasan izin terlambat.
+                  <strong>Cara 1 — Tombol Input Absensi &amp; Foto Bukti Telat:</strong> Klik <strong>Input Absensi</strong> (<em>label ①</em>), pilih karyawan, tanggal, shift, jam datang/pulang, dan lembur. Bila status <strong>Terlambat (T)</strong>, tersedia kolom <strong>Alasan Keterlambatan</strong> (pilihan cepat atau ketik sendiri) dan tombol <strong>Unggah Foto Bukti</strong> (otomatis dikompresi agar ringan). Untuk status <strong>Pulang Cepat (P)</strong>, isi jam keluar lebih awal dari jam shift.
                 </li>
                 <li>
-                  <strong>Cara 2 — Pakai Mode Klik Sel Cepat (Paling Cepat):</strong> Pilih status pada bilah <em>Mode Klik Sel</em> (<em>label ②</em>, misalnya klik <code>Hadir (H)</code>), lalu klik kotak tanggal di tabel (<em>label ③</em>) untuk langsung menyimpan tanpa membuka formulir.
+                  <strong>Cara 2 — Mode Klik Sel Cepat:</strong> Pilih status di bilah <em>Mode Klik Sel</em> (<em>label ②</em>, termasuk <code>Pulang Cepat (P)</code>), lalu klik kotak tanggal di tabel (<em>label ③</em>). Klik kanan kotak untuk membuka formulir edit lengkap.
                 </li>
                 <li>
-                  <strong>Cara 3 — Pakai Tombol Keyboard:</strong> Arahkan klik pada salah satu kotak tanggal di tabel, lalu tekan huruf <code>H</code>, <code>T</code>, <code>I</code>, <code>S</code>, <code>A</code>, <code>L</code>, atau tombol <code>Delete</code> untuk menghapus catatan hari itu (<em>label ④</em>).
+                  <strong>Cara 3 — Pintasan Keyboard:</strong> Klik salah satu kotak tanggal lalu tekan huruf <code>H</code>, <code>T</code>, <code>P</code>, <code>I</code>, <code>S</code>, <code>A</code>, <code>L</code>, atau tombol <code>Delete</code> untuk menghapus (<em>label ④</em>).
                 </li>
               </ol>
 
@@ -841,46 +841,40 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
           </div>
         </BookSheet>
 
-        {/* HALAMAN 6: BAB IV (2/2) - WARNA MATRIKS, LOG & EKSPOR */}
+        {/* HALAMAN 6: BAB IV (2/2) - WARNA MATRIKS, KALENDER LIBUR NASIONAL, LOG & EKSPOR */}
         <BookSheet
           id="bab-4-warna"
           companyName={companyName}
-          sectionTitle="Bab IV · Warna, Log & Ekspor"
+          sectionTitle="Bab IV · Warna, Kalender & Log"
           pageLabel="6"
         >
-          <div className="space-y-3.5">
+          <div className="space-y-3">
             <ChapterHeading
               kicker="Bab IV (Bagian 2)"
-              title="Mengubah Warna Matriks, Log Harian, dan Ekspor Laporan"
-              subtitle="Menyesuaikan Warna Langsung dari Keterangan serta Mencetak Laporan"
+              title="Warna Keterangan, Kalender Libur Nasional, Log, dan Ekspor"
+              subtitle="Ubah Warna Status, Cek Hari Libur Nasional, Lihat Foto Bukti, dan Unduh Excel"
             />
 
-            <section className="space-y-1.5">
+            <section className="space-y-1">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                4.3 Cara Mengubah Warna Matriks Langsung di Panel Keterangan
+                4.3 Cara Mengubah Warna Status Langsung di Panel Keterangan
               </h3>
-              <p className="book-indent">
-                Anda tidak perlu berpindah ke menu Pengaturan hanya untuk mengganti warna status di Matriks. Saat <strong>Admin Absensi</strong> aktif, ikuti langkah mudah berikut:
-              </p>
               <ol className="list-decimal pl-6 space-y-1 text-[11.5px] text-slate-700">
                 <li>
-                  Lihat kotak <strong>Keterangan</strong> di sisi kiri tabel Matriks (<em>label ① pada Gambar 4.2</em>).
+                  Lihat kotak <strong>Keterangan</strong> di sisi kiri Matriks (<em>label ① pada Gambar 4.2</em>), lalu klik baris status yang ingin diubah (termasuk <em>Terlambat</em> dan <em>Pulang Cepat</em>).
                 </li>
                 <li>
-                  Klik baris status yang ingin diganti warnanya (misalnya baris <em>HADIR</em>, <em>TERLAMBAT</em>, <em>SAKIT</em>, atau <em>LIBUR KARYAWAN</em>), atau klik tombol <strong>Warna</strong> di bagian atas kotak Keterangan.
-                </li>
-                <li>
-                  Pilih warna kotak dan warna huruf yang diinginkan pada jendela pemilih warna (<em>label ②</em>), lalu klik <strong>Simpan</strong>. Warna baru langsung berubah di layar, hasil cetak, dan file Excel.
+                  Pilih warna latar kotak dan warna huruf pada jendela warna (<em>label ②</em>), lalu klik <strong>Simpan</strong>. Warna langsung berlaku di layar, hasil cetak, dan Excel.
                 </li>
               </ol>
             </section>
 
-            <section className="space-y-1.5">
+            <section className="space-y-1">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                4.4 Membaca Log Absensi Harian, Cetak Lanskap, dan Unduh Excel
+                4.4 Ikon Kalender Libur Nasional, Foto Bukti di Log, Cetak, dan Excel
               </h3>
               <p className="book-indent">
-                Untuk melihat rincian jam masuk, jam pulang, total menit keterlambatan, dan catatan harian karyawan, klik sub-tab <strong>Log Absensi</strong> (<em>label ③</em>). Jika ingin mencetak tabel matriks sebulan penuh, klik tombol <strong>Cetak</strong> (<em>label ④</em>) dan pilih orientasi kertas mendatar (<em>Landscape</em>), atau klik <strong>Ekspor Excel</strong> untuk mengunduh file <code>.xlsx</code> lengkap dengan warna selnya.
+                Klik ikon <strong>Kalender</strong> di bilah atas Matriks (<em>label ③</em>) untuk membuka kalender bulanan lengkap beserta daftar <strong>Hari Libur Nasional &amp; Cuti Bersama</strong> Indonesia; klik tanggal di dalamnya untuk melompat ke <em>Log Absensi</em> atau langsung <em>Input Absensi</em>. Pada sub-tab <strong>Log Absensi</strong> (<em>label ④</em>), Anda dapat memeriksa jam kerja, alasan keterlambatan, dan klik tombol <strong>Foto / Foto Bukti</strong> untuk memperbesar bukti foto telat, maupun memakai tombol <strong>Cetak</strong> (<em>Landscape</em>) dan <strong>Ekspor Excel (.xlsx)</strong>.
               </p>
 
               <FigureMatrixColorAndExport />
@@ -973,42 +967,42 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
           </div>
         </BookSheet>
 
-        {/* HALAMAN 9: BAB VII - REKAP BULANAN & CICIL KETERLAMBATAN */}
+        {/* HALAMAN 9: BAB VII - REKAP BULANAN, PULANG CEPAT & GANTI KURANG JAM */}
         <BookSheet
           id="bab-7"
           companyName={companyName}
-          sectionTitle="Bab VII · Rekap & Cicil Telat"
+          sectionTitle="Bab VII · Rekap & Ganti Jam"
           pageLabel="9"
         >
-          <div className="space-y-3.5">
+          <div className="space-y-3">
             <ChapterHeading
               kicker="Bab VII"
-              title="Membaca Rekap Bulanan dan Mencicil Keterlambatan"
-              subtitle="Laporan Kehadiran Sebulan, Jam Lembur, dan Penyelesaian Menit Telat"
+              title="Rekap Bulanan, Pulang Cepat, dan Mengganti Kekurangan Jam"
+              subtitle="Evaluasi Kehadiran, Bukti Foto Terlambat, serta Penggantian Jam di Awal atau Akhir Shift"
             />
 
-            <section className="space-y-1.5">
+            <section className="space-y-1">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                7.1 Mengecek Persentase Hadir, Jam Kerja, dan Lembur Manual
+                7.1 Mengecek Persentase Hadir, Pulang Cepat, Jam Kerja, dan Lembur
               </h3>
               <p className="book-indent">
-                Menu <strong>Rekap Bulanan</strong> otomatis menghitung berapa hari wajib masuk tiap karyawan (sudah dikurangi hari liburnya), jumlah hadir, terlambat, izin, sakit, alpha, persentase kehadiran, total jam kerja, dan total jam lembur manual. Anda dapat menyaring laporan berdasarkan divisi, mencetaknya, atau mengunduh ke file Excel maupun CSV kapan saja.
+                Menu <strong>Rekap Bulanan</strong> otomatis menghitung hari wajib masuk tiap karyawan (sudah dikurangi liburnya), jumlah hadir, terlambat, pulang cepat (<strong>P</strong>), izin, sakit, alpha, persentase kehadiran, total jam kerja, dan jam lembur manual. Anda dapat menyaring per divisi, mencetak laporan, atau mengekspor ke Excel &amp; CSV.
               </p>
             </section>
 
             <section className="space-y-1.5">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                7.2 Cara Mencatat Penggantian / Cicilan Keterlambatan (Gambar 7.1)
+                7.2 Melihat Foto Bukti Telat &amp; Mengganti Kekurangan Jam (Gambar 7.1)
               </h3>
               <p className="book-indent">
-                Buka tab kedua bernama <strong>Data Keterlambatan &amp; Penggantian</strong> untuk melihat siapa saja yang memiliki menit keterlambatan (dihitung otomatis dari jam masuk dikurangi jam shift dan batas toleransinya, <em>label ①</em>). Saat <strong>Admin Absensi</strong> aktif, klik tombol <strong>Ganti / Cicil</strong> lalu pilih salah satu metode:
+                Buka tab <strong>Rekap Telat &amp; Pulang Cepat</strong> untuk melihat gabungan menit terlambat dan menit pulang lebih awal (<em>label ①</em>), lengkap dengan kolom <strong>Alasan</strong> dan tombol <strong>Foto / Lihat Foto Bukti</strong>. Saat <strong>Admin Absensi</strong> aktif, klik <strong>Ganti / Cicil Kurang Jam</strong> lalu pilih metode:
               </p>
-              <ul className="list-disc pl-6 space-y-1 text-[11.5px] text-slate-700">
+              <ul className="list-disc pl-6 space-y-1 text-[11px] text-slate-700 leading-snug">
                 <li>
-                  <strong>Tambahan Jam Kerja (Label ②):</strong> Karyawan mengganti menit telat dengan kerja ekstra di luar jam shift (catat tanggal serta jam mulai dan jam selesainya).
+                  <strong>Tambahan Jam Kerja — Awal Shift atau Akhir Shift (Label ②):</strong> Karyawan dapat mengganti kekurangan jam dengan datang lebih pagi <strong>Di Awal Shift</strong> (sebelum jam masuk, misal 07:15–08:00) atau lembur <strong>Setelah Akhir Shift</strong> (sesudah jam pulang, misal 17:00–17:45). Menit cicilan boleh dilakukan bertahap.
                 </li>
                 <li>
-                  <strong>Potongan Gaji (Label ③):</strong> Sisa menit keterlambatan dikonversi ke nominal rupiah sesuai tarif perusahaan, lalu otomatis terbaca oleh menu <strong>Rekap Gaji</strong>.
+                  <strong>Potongan Gaji (Label ③):</strong> Sisa menit kekurangan dikonversi ke rupiah sesuai tarif perusahaan dan otomatis terbaca oleh menu <strong>Rekap Gaji</strong>.
                 </li>
               </ul>
 
@@ -1090,7 +1084,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   <strong>Atur Profil Gaji Karyawan (Label ①):</strong> Buka profil gaji tiap karyawan untuk mengisi gaji pokok, tunjangan (jabatan, makan, transportasi), tarif upah lembur per jam, potongan tetap (misalnya cicilan kasbon), serta keikutsertaan BPJS Kesehatan dan BPJS Ketenagakerjaan.
                 </li>
                 <li>
-                  <strong>Perhitungan Otomatis (Label ②):</strong> Sistem langsung menggabungkan profil gaji tersebut dengan data kehadiran dari Matriks dan Rekap Bulanan: menambah uang lembur serta bonus, lalu mengurangi potongan Alpha dan potongan keterlambatan secara otomatis.
+                  <strong>Perhitungan Otomatis (Label ②):</strong> Sistem langsung menggabungkan profil gaji tersebut dengan data kehadiran dari Matriks dan Rekap Bulanan: menambah uang lembur serta bonus, lalu mengurangi potongan Alpha serta sisa kekurangan jam (terlambat dan pulang cepat) secara otomatis.
                 </li>
                 <li>
                   <strong>Kenaikan Gaji &amp; Riwayat:</strong> Apabila ada penyesuaian gaji, gunakan fitur <em>Kenaikan Gaji</em> (berdasarkan persentase atau nominal rupiah) agar perubahan tercatat rapi dalam riwayat.
@@ -1236,26 +1230,37 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                       Klik baris status di panel Keterangan, pilih warna latar dan huruf, lalu tekan <strong>Simpan</strong>.
                     </td>
                   </tr>
+                  <tr className="bg-slate-50/70">
+                    <td className="py-1.5 px-2.5 font-semibold text-slate-900">
+                      Status Pulang Cepat (P) atau Ganti Jam Awal Shift ditolak
+                    </td>
+                    <td className="py-1.5 px-2.5">
+                      Jam keluar tidak lebih awal dari shift, atau jam ganti Awal Shift melebihi jam masuk.
+                    </td>
+                    <td className="py-1.5 px-2.5">
+                      Pastikan jam keluar &lt; jam pulang shift untuk status <strong>P</strong>, dan waktu ganti <strong>Awal Shift</strong> selesai tepat di jam mulai shift.
+                    </td>
+                  </tr>
                   <tr>
                     <td className="py-1.5 px-2.5 font-semibold text-slate-900">
-                      Notifikasi tidak muncul di layar HP atau komputer
+                      Foto bukti terlambat gagal diunggah atau tidak tampil
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Izin notifikasi di browser belum diizinkan atau masih terblokir.
+                      Format file bukan gambar (JPG/PNG/WebP) atau ukuran file terlalu besar.
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Buka pop-up Pusat Notifikasi → tab <strong>Perangkat &amp; Preferensi</strong> → klik <strong>Izinkan Perangkat</strong>.
+                      Pilih foto format JPG/PNG/WebP (maks. 15 MB, sistem mengompresi otomatis). Klik tombol <strong>Foto</strong> di tab Log Absensi atau Rekap untuk memperbesar.
                     </td>
                   </tr>
                   <tr className="bg-slate-50/70">
                     <td className="py-1.5 px-2.5 font-semibold text-slate-900">
-                      Hasil cetak Matriks Absensi terpotong atau sampul buku berwarna putih
+                      Notifikasi tidak muncul atau hasil cetak/sampul PDF terpotong
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Arah kertas belum sesuai atau opsi warna latar cetak belum dicentang.
+                      Izin notifikasi belum aktif, arah kertas salah, atau warna cetak mati.
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Pilih <strong>Landscape</strong> untuk Matriks dan <strong>Portrait</strong> untuk Buku Panduan, aktifkan <em>Background Graphics</em>, atau gunakan tombol <strong>Export PDF Buku</strong>.
+                      Aktifkan izin di Pusat Notifikasi; pilih <strong>Landscape</strong> untuk Matriks dan <strong>Portrait</strong> untuk Buku Panduan (centang <em>Background Graphics</em> atau klik <strong>Export PDF Buku</strong>).
                     </td>
                   </tr>
                 </tbody>

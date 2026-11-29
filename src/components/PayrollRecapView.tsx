@@ -1447,6 +1447,14 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                             </span>
                           </>
                         )}
+                        {row.totalEarlyLeaveMinutes > 0 && (
+                          <>
+                            <span>•</span>
+                            <span className="text-orange-700">
+                              Plg Cepat {row.totalEarlyLeaveMinutes}m
+                            </span>
+                          </>
+                        )}
                         {row.alphaCount > 0 && (
                           <>
                             <span>•</span>
@@ -1628,11 +1636,18 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                           <div className="text-slate-500 mt-0.5">
                             Lembur {row.overtimeHours} jam
                           </div>
-                          {(row.totalLateMinutes > 0 || row.alphaCount > 0) && (
+                          {(row.totalShortageMinutes > 0 || row.alphaCount > 0) && (
                             <div className="text-[11px] text-amber-700 mt-0.5">
-                              {row.totalLateMinutes > 0 &&
-                                `Telat ${row.totalLateMinutes}m (sisa ${row.remainingLateMinutes}m)`}
-                              {row.totalLateMinutes > 0 && row.alphaCount > 0 && ' • '}
+                              {row.totalShortageMinutes > 0 && (
+                                <>
+                                  {row.totalLateMinutes > 0 && row.totalEarlyLeaveMinutes > 0
+                                    ? `Telat ${row.totalLateMinutes}m + Plg Cepat ${row.totalEarlyLeaveMinutes}m (sisa ${row.remainingLateMinutes}m)`
+                                    : row.totalEarlyLeaveMinutes > 0
+                                    ? `Plg Cepat ${row.totalEarlyLeaveMinutes}m (sisa ${row.remainingLateMinutes}m)`
+                                    : `Telat ${row.totalLateMinutes}m (sisa ${row.remainingLateMinutes}m)`}
+                                </>
+                              )}
+                              {row.totalShortageMinutes > 0 && row.alphaCount > 0 && ' • '}
                               {row.alphaCount > 0 && `Alpha ${row.alphaCount}h`}
                             </div>
                           )}
@@ -1679,7 +1694,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5 space-y-0.5">
                             {row.totalLateDeduction > 0 && (
-                              <div>Telat {formatRupiah(row.totalLateDeduction)}</div>
+                              <div>Kurang Jam {formatRupiah(row.totalLateDeduction)}</div>
                             )}
                             {row.alphaDeduction + row.izinDeduction > 0 && (
                               <div>
@@ -2193,7 +2208,11 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                   <div className="p-4 space-y-2.5">
                     <div className="flex justify-between">
                       <span className="text-slate-600">
-                        Potongan Keterlambatan ({payslipRow.totalLateMinutes} mnt total)
+                        {payslipRow.totalEarlyLeaveMinutes > 0 && payslipRow.totalLateMinutes > 0
+                          ? `Potongan Telat & Plg Cepat (${payslipRow.totalLateMinutes}m + ${payslipRow.totalEarlyLeaveMinutes}m)`
+                          : payslipRow.totalEarlyLeaveMinutes > 0
+                          ? `Potongan Pulang Cepat (${payslipRow.totalEarlyLeaveMinutes} mnt)`
+                          : `Potongan Keterlambatan (${payslipRow.totalLateMinutes} mnt total)`}
                       </span>
                       <span className="font-mono font-semibold text-red-700 tabular-nums">
                         {formatRupiah(payslipRow.totalLateDeduction)}

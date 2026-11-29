@@ -1,6 +1,57 @@
 {
   "employees": [
     {
+      "id": "emp_1795347862603_njxms",
+      "employeeCode": "KRY-101",
+      "name": "VANESSA",
+      "department": "Operasional",
+      "position": "FA",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        1
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T11:44:22.603+00:00",
+      "updatedAt": "2026-11-25T11:04:10.064+00:00"
+    },
+    {
+      "id": "emp_1795347876852_akxij",
+      "employeeCode": "KRY-102",
+      "name": "BU LINDRI",
+      "department": "Operasional",
+      "position": "FA",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        6
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T11:44:36.851+00:00",
+      "updatedAt": "2026-11-25T11:00:10.324+00:00"
+    },
+    {
+      "id": "emp_1795349345712_tnjgy",
+      "employeeCode": "KRY-122",
+      "name": "SYIFA",
+      "department": "Operasional",
+      "position": "FL",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        5
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:09:05.712+00:00",
+      "updatedAt": "2026-11-25T11:02:28.332+00:00"
+    },
+    {
       "id": "emp_1795349370064_je84j",
       "employeeCode": "KRY-123",
       "name": "ZULFA",
@@ -44,19 +95,87 @@
       "shiftStart": "07:00",
       "shiftEnd": "17:00",
       "offDays": [
-        6
+        0
       ],
       "customOffDates": [],
       "active": true,
       "createdAt": "2026-11-22T12:11:09.807+00:00",
-      "updatedAt": "2026-11-25T11:03:46.421+00:00"
+      "updatedAt": "2026-11-27T12:21:01.262+00:00"
     },
     {
-      "id": "emp_1795347862603_njxms",
-      "employeeCode": "KRY-101",
-      "name": "VANESSA",
+      "id": "emp_1795348555753_fibyr",
+      "employeeCode": "KRY-103",
+      "name": "ABIL",
       "department": "Operasional",
-      "position": "FA",
+      "position": "FAKTURIS",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        3
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T11:55:55.753+00:00",
+      "updatedAt": "2026-11-25T11:04:16.932+00:00"
+    },
+    {
+      "id": "emp_1795348618537_elql6",
+      "employeeCode": "KRY-104",
+      "name": "ACE",
+      "department": "Operasional",
+      "position": "LOGISTIK",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        5
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T11:56:58.536+00:00",
+      "updatedAt": "2026-11-25T11:04:21.872+00:00"
+    },
+    {
+      "id": "emp_1795348659576_w1922",
+      "employeeCode": "KRY-105",
+      "name": "BAYU",
+      "department": "Operasional",
+      "position": "LOGISTIK",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [],
+      "customOffDates": [
+        "2026-12-03"
+      ],
+      "active": true,
+      "createdAt": "2026-11-22T11:57:39.576+00:00",
+      "updatedAt": "2026-11-26T02:50:36.445+00:00"
+    },
+    {
+      "id": "emp_1795348702569_y30va",
+      "employeeCode": "KRY-106",
+      "name": "AGUNG",
+      "department": "Operasional",
+      "position": "DISPENSING",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        3
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T11:58:22.569+00:00",
+      "updatedAt": "2026-11-25T11:04:30.061+00:00"
+    },
+    {
+      "id": "emp_1795348723624_5hkl8",
+      "employeeCode": "KRY-107",
+      "name": "AYU",
+      "department": "Operasional",
+      "position": "FL",
       "shiftName": "Shift Pagi",
       "shiftStart": "07:00",
       "shiftEnd": "17:00",
@@ -65,25 +184,8 @@
       ],
       "customOffDates": [],
       "active": true,
-      "createdAt": "2026-11-22T11:44:22.603+00:00",
-      "updatedAt": "2026-11-25T11:04:10.064+00:00"
-    },
-    {
-      "id": "emp_1795347876852_akxij",
-      "employeeCode": "KRY-102",
-      "name": "BU LINDRI",
-      "department": "Operasional",
-      "position": "FA",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        6
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T11:44:36.851+00:00",
-      "updatedAt": "2026-11-25T11:00:10.324+00:00"
+      "createdAt": "2026-11-22T11:58:43.624+00:00",
+      "updatedAt": "2026-11-25T11:00:46.424+00:00"
     },
     {
       "id": "emp_1795349161120_jgeou",
@@ -188,123 +290,6 @@
       "updatedAt": "2026-11-25T11:02:00.772+00:00"
     },
     {
-      "id": "emp_1795349298608_5gr1j",
-      "employeeCode": "KRY-120",
-      "name": "RESHA",
-      "department": "Operasional",
-      "position": "DELIVERY",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        5
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:08:18.608+00:00",
-      "updatedAt": "2026-11-25T11:05:50.844+00:00"
-    },
-    {
-      "id": "emp_1795349323751_msmr5",
-      "employeeCode": "KRY-121",
-      "name": "SUSI",
-      "department": "Operasional",
-      "position": "DISPENSING",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        4
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:08:43.751+00:00",
-      "updatedAt": "2026-11-25T11:02:58.663+00:00"
-    },
-    {
-      "id": "emp_1795348555753_fibyr",
-      "employeeCode": "KRY-103",
-      "name": "ABIL",
-      "department": "Operasional",
-      "position": "FAKTURIS",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        3
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T11:55:55.753+00:00",
-      "updatedAt": "2026-11-25T11:04:16.932+00:00"
-    },
-    {
-      "id": "emp_1795348618537_elql6",
-      "employeeCode": "KRY-104",
-      "name": "ACE",
-      "department": "Operasional",
-      "position": "LOGISTIK",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        5
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T11:56:58.536+00:00",
-      "updatedAt": "2026-11-25T11:04:21.872+00:00"
-    },
-    {
-      "id": "emp_1795348659576_w1922",
-      "employeeCode": "KRY-105",
-      "name": "BAYU",
-      "department": "Operasional",
-      "position": "LOGISTIK",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T11:57:39.576+00:00",
-      "updatedAt": "2026-11-25T11:11:45.516+00:00"
-    },
-    {
-      "id": "emp_1795348702569_y30va",
-      "employeeCode": "KRY-106",
-      "name": "AGUNG",
-      "department": "Operasional",
-      "position": "DISPENSING",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        3
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T11:58:22.569+00:00",
-      "updatedAt": "2026-11-25T11:04:30.061+00:00"
-    },
-    {
-      "id": "emp_1795348723624_5hkl8",
-      "employeeCode": "KRY-107",
-      "name": "AYU",
-      "department": "Operasional",
-      "position": "FL",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        1
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T11:58:43.624+00:00",
-      "updatedAt": "2026-11-25T11:00:46.424+00:00"
-    },
-    {
       "id": "emp_1795348781792_soo2e",
       "employeeCode": "KRY-108",
       "name": "EGA",
@@ -320,38 +305,6 @@
       "active": true,
       "createdAt": "2026-11-22T11:59:41.792+00:00",
       "updatedAt": "2026-11-25T11:04:34.502+00:00"
-    },
-    {
-      "id": "emp_1795349345712_tnjgy",
-      "employeeCode": "KRY-122",
-      "name": "SYIFA",
-      "department": "Operasional",
-      "position": "FL",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        5
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:09:05.712+00:00",
-      "updatedAt": "2026-11-25T11:02:28.332+00:00"
-    },
-    {
-      "id": "emp_1795351115538_mlhpk",
-      "employeeCode": "KRY-128",
-      "name": "RIJAL",
-      "department": "Operasional",
-      "position": "DISPENSING",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:38:35.538+00:00",
-      "updatedAt": "2026-11-25T11:03:53.836+00:00"
     },
     {
       "id": "emp_1795348996937_kbsza",
@@ -439,6 +392,40 @@
       "updatedAt": "2026-11-25T11:04:59.888+00:00"
     },
     {
+      "id": "emp_1795349298608_5gr1j",
+      "employeeCode": "KRY-120",
+      "name": "RESHA",
+      "department": "Operasional",
+      "position": "DELIVERY",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        5
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:08:18.608+00:00",
+      "updatedAt": "2026-11-25T11:05:50.844+00:00"
+    },
+    {
+      "id": "emp_1795349323751_msmr5",
+      "employeeCode": "KRY-121",
+      "name": "SUSI",
+      "department": "Operasional",
+      "position": "DISPENSING",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        4
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:08:43.751+00:00",
+      "updatedAt": "2026-11-25T11:02:58.663+00:00"
+    },
+    {
       "id": "emp_1795349389952_82ela",
       "employeeCode": "KRY-124",
       "name": "TSABITA",
@@ -448,10 +435,12 @@
       "shiftStart": "07:00",
       "shiftEnd": "17:00",
       "offDays": [],
-      "customOffDates": [],
+      "customOffDates": [
+        "2026-12-03"
+      ],
       "active": true,
       "createdAt": "2026-11-22T12:09:49.952+00:00",
-      "updatedAt": "2026-11-25T11:18:56.754+00:00"
+      "updatedAt": "2026-11-26T02:50:51.525+00:00"
     },
     {
       "id": "emp_1795349432440_w4z3b",
@@ -471,6 +460,21 @@
       "updatedAt": "2026-11-25T11:03:33.787+00:00"
     },
     {
+      "id": "emp_1795351115538_mlhpk",
+      "employeeCode": "KRY-128",
+      "name": "RIJAL",
+      "department": "Operasional",
+      "position": "DISPENSING",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:38:35.538+00:00",
+      "updatedAt": "2026-11-25T11:03:53.836+00:00"
+    },
+    {
       "id": "emp_1795351129412_2pwny",
       "employeeCode": "KRY-129",
       "name": "DEANI",
@@ -487,6 +491,80 @@
     }
   ],
   "attendanceRecords": [
+    {
+      "id": "att_1795605797116_32zwq",
+      "employeeId": "emp_1795349015792_4wl55",
+      "employeeName": "FAJAR",
+      "date": "2026-11-25",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-11-25T11:23:17.116+00:00",
+      "updatedAt": "2026-11-25T11:23:17.116+00:00"
+    },
+    {
+      "id": "att_1795654479579_56pn6",
+      "employeeId": "emp_1795348702569_y30va",
+      "employeeName": "AGUNG",
+      "date": "2026-11-26",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:10",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-11-26T00:54:39.579+00:00",
+      "updatedAt": "2026-11-26T00:54:39.579+00:00"
+    },
+    {
+      "id": "att_1795683862411_sxmoy",
+      "employeeId": "emp_1795347862603_njxms",
+      "employeeName": "VANESSA",
+      "date": "2026-11-26",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-11-26T09:04:22.41+00:00",
+      "updatedAt": "2026-11-26T09:04:22.41+00:00"
+    },
+    {
+      "id": "att_1795601895492_e3lwf",
+      "employeeId": "emp_1795347862603_njxms",
+      "employeeName": "VANESSA",
+      "date": "2026-12-09",
+      "status": "libur",
+      "checkIn": "",
+      "checkOut": "",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-11-25T10:18:15.492+00:00",
+      "updatedAt": "2026-11-25T10:18:15.492+00:00"
+    },
+    {
+      "id": "att_1795922968557_es2ob",
+      "employeeId": "emp_1795349120352_mac5h",
+      "employeeName": "HERI",
+      "date": "2026-11-29",
+      "status": "terlambat",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:39",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-11-29T03:29:28.557+00:00",
+      "updatedAt": "2026-11-29T03:29:28.557+00:00"
+    },
     {
       "id": "att_1795605630993_avkg4",
       "employeeId": "emp_1795347862603_njxms",
@@ -574,35 +652,6 @@
       "recordedBy": "Admin HR",
       "createdAt": "2026-11-25T11:22:34.505+00:00",
       "updatedAt": "2026-11-25T11:22:34.505+00:00"
-    },
-    {
-      "id": "att_1795605797116_32zwq",
-      "employeeId": "emp_1795349015792_4wl55",
-      "employeeName": "FAJAR",
-      "date": "2026-11-25",
-      "status": "hadir",
-      "shiftName": "Shift Pagi",
-      "checkIn": "07:00",
-      "checkOut": "17:00",
-      "overtimeHours": 0,
-      "notes": "",
-      "recordedBy": "Admin HR",
-      "createdAt": "2026-11-25T11:23:17.116+00:00",
-      "updatedAt": "2026-11-25T11:23:17.116+00:00"
-    },
-    {
-      "id": "att_1795601895492_e3lwf",
-      "employeeId": "emp_1795347862603_njxms",
-      "employeeName": "VANESSA",
-      "date": "2026-12-09",
-      "status": "libur",
-      "checkIn": "",
-      "checkOut": "",
-      "overtimeHours": 0,
-      "notes": "",
-      "recordedBy": "Admin HR",
-      "createdAt": "2026-11-25T10:18:15.492+00:00",
-      "updatedAt": "2026-11-25T10:18:15.492+00:00"
     },
     {
       "id": "att_1795605761422_30a7u",
@@ -693,6 +742,21 @@
       "recordedBy": "Admin HR",
       "createdAt": "2026-11-25T11:23:34.685+00:00",
       "updatedAt": "2026-11-25T11:23:34.685+00:00"
+    },
+    {
+      "id": "att_1795683883677_0su85",
+      "employeeId": "emp_1795347876852_akxij",
+      "employeeName": "BU LINDRI",
+      "date": "2026-11-26",
+      "status": "hadir",
+      "shiftName": "Shift Siang",
+      "checkIn": "14:00",
+      "checkOut": "22:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-11-26T09:04:43.677+00:00",
+      "updatedAt": "2026-11-26T09:04:43.677+00:00"
     }
   ],
   "lateSettlements": [],
@@ -706,20 +770,20 @@
         "name": "Shift Pagi",
         "startTime": "07:00",
         "endTime": "17:00",
-        "lateToleranceMinutes": 10,
+        "lateToleranceMinutes": 15,
         "dailyMemberIds": {
-          "1": [
-            "emp_1795348555753_fibyr",
-            "emp_1795348618537_elql6",
+          "0": [
             "emp_1795349432440_w4z3b",
-            "emp_1795348702569_y30va",
             "emp_1795348723624_5hkl8",
-            "emp_1795351129412_2pwny",
-            "emp_1795349015792_4wl55",
-            "emp_1795349175449_czgbg",
-            "emp_1795347876852_akxij",
-            "emp_1795349469807_poa2j"
+            "emp_1795348781792_soo2e",
+            "emp_1795349120352_mac5h",
+            "emp_1795349285776_ipars",
+            "emp_1795349298608_5gr1j",
+            "emp_1795349323751_msmr5",
+            "emp_1795347862603_njxms",
+            "emp_1795349370064_je84j"
           ],
+          "1": [],
           "3": [],
           "4": [
             "emp_1795348618537_elql6",
@@ -731,6 +795,29 @@
             "emp_1795349345712_tnjgy",
             "emp_1795347862603_njxms",
             "emp_1795349370064_je84j"
+          ],
+          "5": [
+            "emp_1795348996937_kbsza",
+            "emp_1795348555753_fibyr",
+            "emp_1795349432440_w4z3b",
+            "emp_1795347876852_akxij",
+            "emp_1795351129412_2pwny",
+            "emp_1795349134752_itprz",
+            "emp_1795349263304_cst7d",
+            "emp_1795349285776_ipars",
+            "emp_1795349323751_msmr5"
+          ],
+          "6": [
+            "emp_1795348555753_fibyr",
+            "emp_1795348723624_5hkl8",
+            "emp_1795349100760_mg0bk",
+            "emp_1795349134752_itprz",
+            "emp_1795349196305_kp5t7",
+            "emp_1795349224760_3h74r",
+            "emp_1795349263304_cst7d",
+            "emp_1795349285776_ipars",
+            "emp_1795351115538_mlhpk",
+            "emp_1795349323751_msmr5"
           ]
         }
       },
@@ -739,25 +826,19 @@
         "name": "Shift Sela",
         "startTime": "10:00",
         "endTime": "20:00",
-        "lateToleranceMinutes": 10,
+        "lateToleranceMinutes": 15,
         "dailyMemberIds": {
-          "1": [
-            "emp_1795348659576_w1922",
+          "0": [
             "emp_1795348996937_kbsza",
-            "emp_1795349413570_384ib",
-            "emp_1795348781792_soo2e",
-            "emp_1795349100760_mg0bk",
-            "emp_1795349120352_mac5h",
-            "emp_1795349134752_itprz",
+            "emp_1795348618537_elql6",
+            "emp_1795348702569_y30va",
+            "emp_1795348659576_w1922",
+            "emp_1795351129412_2pwny",
+            "emp_1795349015792_4wl55",
             "emp_1795349161120_jgeou",
-            "emp_1795349224760_3h74r",
-            "emp_1795349263304_cst7d",
-            "emp_1795349285776_ipars",
-            "emp_1795349298608_5gr1j",
-            "emp_1795349345712_tnjgy",
-            "emp_1795347862603_njxms",
-            "emp_1795349370064_je84j"
+            "emp_1795349263304_cst7d"
           ],
+          "1": [],
           "4": [
             "emp_1795348996937_kbsza",
             "emp_1795348723624_5hkl8",
@@ -768,6 +849,29 @@
             "emp_1795349224760_3h74r",
             "emp_1795351115538_mlhpk",
             "emp_1795349469807_poa2j"
+          ],
+          "5": [
+            "emp_1795349413570_384ib",
+            "emp_1795349120352_mac5h",
+            "emp_1795349161120_jgeou",
+            "emp_1795349175449_czgbg",
+            "emp_1795349196305_kp5t7",
+            "emp_1795349224760_3h74r",
+            "emp_1795351115538_mlhpk",
+            "emp_1795349469807_poa2j",
+            "emp_1795349389952_82ela"
+          ],
+          "6": [
+            "emp_1795348618537_elql6",
+            "emp_1795348702569_y30va",
+            "emp_1795349413570_384ib",
+            "emp_1795349120352_mac5h",
+            "emp_1795349161120_jgeou",
+            "emp_1795349175449_czgbg",
+            "emp_1795349298608_5gr1j",
+            "emp_1795349469807_poa2j",
+            "emp_1795349389952_82ela",
+            "emp_1795347862603_njxms"
           ]
         }
       },
@@ -776,14 +880,19 @@
         "name": "Shift Siang",
         "startTime": "14:00",
         "endTime": "22:00",
-        "lateToleranceMinutes": 10,
+        "lateToleranceMinutes": 15,
         "dailyMemberIds": {
-          "1": [
-            "emp_1795349196305_kp5t7",
+          "0": [
+            "emp_1795348555753_fibyr",
+            "emp_1795347876852_akxij",
+            "emp_1795349413570_384ib",
+            "emp_1795349100760_mg0bk",
+            "emp_1795349134752_itprz",
             "emp_1795351115538_mlhpk",
-            "emp_1795349323751_msmr5",
+            "emp_1795349345712_tnjgy",
             "emp_1795349389952_82ela"
           ],
+          "1": [],
           "4": [
             "emp_1795348555753_fibyr",
             "emp_1795349432440_w4z3b",
@@ -792,6 +901,23 @@
             "emp_1795349120352_mac5h",
             "emp_1795349285776_ipars",
             "emp_1795349389952_82ela"
+          ],
+          "5": [
+            "emp_1795348702569_y30va",
+            "emp_1795348723624_5hkl8",
+            "emp_1795348659576_w1922",
+            "emp_1795348781792_soo2e",
+            "emp_1795349015792_4wl55",
+            "emp_1795347862603_njxms"
+          ],
+          "6": [
+            "emp_1795349432440_w4z3b",
+            "emp_1795348659576_w1922",
+            "emp_1795351129412_2pwny",
+            "emp_1795348781792_soo2e",
+            "emp_1795349015792_4wl55",
+            "emp_1795349345712_tnjgy",
+            "emp_1795349370064_je84j"
           ]
         }
       }
@@ -814,48 +940,52 @@
       "workDaysSummary": "",
       "vision": "Menjadi perusahaan distribusi dan layanan operasional terdepan yang mengutamakan kedisiplinan kerja, keandalan rantai pasok, dan kesejahteraan sumber daya manusia.",
       "mission": "Membangun budaya kerja yang akurat dan transparan, memberdayakan tim lintas divisi dengan standar operasional modern, serta menjaga kualitas pelayanan terbaik bagi seluruh mitra.",
-      "logoDataUrl": "",
+      "logoDataUrl": "data:image/png;base64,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",
       "branches": []
     },
     "matrixColors": {
       "hadir": {
-        "bg": "#548235",
+        "bg": "#1D4ED8",
         "text": "#FFFFFF"
       },
       "terlambat": {
-        "bg": "#D97706",
+        "bg": "#EA580C",
         "text": "#FFFFFF"
       },
       "izinTerlambat": {
-        "bg": "#0F766E",
+        "bg": "#FFF2CC",
+        "text": "#0F172A"
+      },
+      "pulangCepat": {
+        "bg": "#EA580C",
         "text": "#FFFFFF"
       },
       "izin": {
         "bg": "#FFF2CC",
-        "text": "#833C0C"
+        "text": "#0F172A"
       },
       "sakit": {
-        "bg": "#4338CA",
+        "bg": "#7E22CE",
         "text": "#FFFFFF"
       },
       "alpha": {
-        "bg": "#C00000",
+        "bg": "#B91C1C",
         "text": "#FFFFFF"
       },
       "libur": {
-        "bg": "#D9D9D9",
-        "text": "#1E293B"
-      },
-      "brandHeader": {
         "bg": "#FFC000",
         "text": "#0F172A"
       },
+      "brandHeader": {
+        "bg": "#F59E0B",
+        "text": "#111827"
+      },
       "groupHeader": {
-        "bg": "#D9E1F2",
+        "bg": "#CBD5E1",
         "text": "#0F172A"
       },
       "tableHeader": {
-        "bg": "#1F4E78",
+        "bg": "#0F172A",
         "text": "#FFFFFF"
       }
     }

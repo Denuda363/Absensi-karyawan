@@ -1,6 +1,7 @@
 import {
   AttendanceRecord,
   BpjsDeductionMode,
+  calculateEarlyLeaveMinutes,
   calculateLatenessMinutes,
   Employee,
   EmployeeFixedDeductionItem,
@@ -26,12 +27,15 @@ export interface EmployeePayrollCalculation {
   presentDays: number;
   hadirCount: number;
   terlambatCount: number;
+  pulangCepatCount: number;
   izinTerlambatCount: number;
   izinCount: number;
   sakitCount: number;
   alphaCount: number;
   overtimeHours: number;
   totalLateMinutes: number;
+  totalEarlyLeaveMinutes: number;
+  totalShortageMinutes: number;
   workSettledMinutes: number;
   salarySettledMinutes: number;
   recordedLateDeduction: number;
@@ -155,10 +159,12 @@ export function calculateEmployeePayroll(params: {
   const effectiveWorkDays = getMonthEffectiveWorkDays(employee, yearMonth);
   const hadirCount = monthRecords.filter((r) => r.status === 'hadir').length;
   const terlambatCount = monthRecords.filter((r) => r.status === 'terlambat').length;
+  const pulangCepatCount = monthRecords.filter((r) => r.status === 'pulang_cepat').length;
   const izinTerlambatCount = monthRecords.filter(
     (r) => r.status === 'izin_terlambat'
   ).length;
-  const presentDays = hadirCount + terlambatCount + izinTerlambatCount;
+  const presentDays =
+    hadirCount + terlambatCount + pulangCepatCount + izinTerlambatCount;
   const izinCount = monthRecords.filter((r) => r.status === 'izin').length;
   const sakitCount = monthRecords.filter((r) => r.status === 'sakit').length;
   const alphaCount = monthRecords.filter((r) => r.status === 'alpha').length;
@@ -167,9 +173,17 @@ export function calculateEmployeePayroll(params: {
       monthRecords.reduce((acc, r) => acc + (r.overtimeHours || 0), 0) * 10
     ) / 10;
 
-  // Lateness calculation unified with ReportsView & Excel export (integrated with LateSettlements)
+  // Lateness & early leave shortage calculation unified with ReportsView & Excel export
   let totalLateMinutes = 0;
+  let totalEarlyLeaveMinutes = 0;
   for (const r of monthRecords) {
+    if (
+      r.status !== 'hadir' &&
+      r.status !== 'terlambat' &&
+      r.status !== 'pulang_cepat'
+    ) {
+      continue;
+    }
     const recShift = r.shiftName
       ? resolveAttendanceShift(employee, shifts, r.shiftName)
       : resolveEmployeeDefaultShiftForDate(employee, r.date, shifts);
@@ -179,14 +193,33 @@ export function calculateEmployeePayroll(params: {
         : 0;
     const isLateRecord =
       r.status === 'terlambat' ||
-      (r.status === 'hadir' &&
+      ((r.status === 'hadir' || r.status === 'pulang_cepat') &&
         Boolean(r.checkIn) &&
         Boolean(recShift.shiftStart) &&
         rawLate > recShift.lateToleranceMinutes);
     if (isLateRecord) {
       totalLateMinutes += rawLate;
     }
+
+    const rawEarly =
+      r.checkOut && recShift.shiftEnd
+        ? calculateEarlyLeaveMinutes(
+            r.checkOut,
+            recShift.shiftEnd,
+            recShift.shiftStart
+          )
+        : 0;
+    const isEarlyRecord =
+      r.status === 'pulang_cepat' ||
+      ((r.status === 'hadir' || r.status === 'terlambat') &&
+        Boolean(r.checkOut) &&
+        Boolean(recShift.shiftEnd) &&
+        rawEarly > 0);
+    if (isEarlyRecord) {
+      totalEarlyLeaveMinutes += rawEarly;
+    }
   }
+  const totalShortageMinutes = totalLateMinutes + totalEarlyLeaveMinutes;
 
   const empSettlements = lateSettlements.filter(
     (s) => s.employeeId === employee.id && s.yearMonth === yearMonth
@@ -205,7 +238,7 @@ export function calculateEmployeePayroll(params: {
   }
 
   const totalSettledMinutes = workSettledMinutes + salarySettledMinutes;
-  const remainingLateMinutes = Math.max(0, totalLateMinutes - totalSettledMinutes);
+  const remainingLateMinutes = Math.max(0, totalShortageMinutes - totalSettledMinutes);
   const autoRemainingLateDeduction = payrollSettings.autoDeductRemainingLate
     ? Math.round(remainingLateMinutes * Math.max(0, lateDeductionPerMinute))
     : 0;
@@ -301,12 +334,15 @@ export function calculateEmployeePayroll(params: {
     presentDays,
     hadirCount,
     terlambatCount,
+    pulangCepatCount,
     izinTerlambatCount,
     izinCount,
     sakitCount,
     alphaCount,
     overtimeHours,
     totalLateMinutes,
+    totalEarlyLeaveMinutes,
+    totalShortageMinutes,
     workSettledMinutes,
     salarySettledMinutes,
     recordedLateDeduction,

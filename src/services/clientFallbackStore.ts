@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { sanitizeProofPhotoDataUrl } from '../utils/imageCompression';
 import {
   AppSettings,
   AttendanceRecord,
@@ -1444,6 +1445,8 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
         check_out: a.checkOut || '',
         overtime_hours: Number(a.overtimeHours || 0),
         notes: packNotesWithShift(a.notes || '', a.shiftName),
+        late_reason: a.lateReason || null,
+        late_proof_photo: a.lateProofPhoto ? sanitizeProofPhotoDataUrl(a.lateProofPhoto) || null : null,
         late_permit_reason: a.latePermitReason || null,
         late_permit_estimated_arrival: a.latePermitEstimatedArrival || null,
         late_permit_approved_by: a.latePermitApprovedBy || null,
@@ -1452,12 +1455,27 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
         updated_at: a.updatedAt || nowIso,
       });
     }
-    const r3 = await upsertBrowserSupabase(
+    const attRows = Array.from(attByKey.values());
+    let r3 = await upsertBrowserSupabase(
       sb,
       'attendance_records',
-      Array.from(attByKey.values()),
+      attRows,
       'employee_id,attendance_date'
     );
+    if (
+      r3.error &&
+      /(late_reason|late_proof_photo|PGRST204|column .* does not exist)/i.test(r3.error)
+    ) {
+      const legacyRows = attRows.map(
+        ({ late_reason: _lr, late_proof_photo: _lpp, ...rest }) => rest
+      );
+      r3 = await upsertBrowserSupabase(
+        sb,
+        'attendance_records',
+        legacyRows,
+        'employee_id,attendance_date'
+      );
+    }
     if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
     else synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
 
@@ -1832,6 +1850,10 @@ async function pullAllFromSupabaseBrowser(): Promise<{
           checkOut: String(a.check_out || ''),
           overtimeHours: Number(a.overtime_hours || 0),
           notes: unpacked.notes,
+          lateReason: a.late_reason ? String(a.late_reason) : undefined,
+          lateProofPhoto: a.late_proof_photo
+            ? sanitizeProofPhotoDataUrl(String(a.late_proof_photo)) || undefined
+            : undefined,
           latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
           latePermitEstimatedArrival: a.late_permit_estimated_arrival
             ? String(a.late_permit_estimated_arrival)
@@ -2246,6 +2268,10 @@ async function pullBrowserScopeFromSupabase(
             checkOut: String(a.check_out || ''),
             overtimeHours: Number(a.overtime_hours || 0),
             notes: unpacked.notes,
+            lateReason: a.late_reason ? String(a.late_reason) : undefined,
+            lateProofPhoto: a.late_proof_photo
+              ? sanitizeProofPhotoDataUrl(String(a.late_proof_photo)) || undefined
+              : undefined,
             latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
             latePermitEstimatedArrival: a.late_permit_estimated_arrival
               ? String(a.late_permit_estimated_arrival)
@@ -2781,6 +2807,8 @@ export async function clientCreateAttendanceRecord(payload: {
   checkOut: string;
   overtimeHours: number;
   notes: string;
+  lateReason?: string;
+  lateProofPhoto?: string;
   latePermitReason?: string;
   latePermitEstimatedArrival?: string;
   latePermitApprovedBy?: string;
@@ -2798,13 +2826,24 @@ export async function clientCreateAttendanceRecord(payload: {
   }
   const nowIso = new Date().toISOString();
   const isLatePermit = payload.status === 'izin_terlambat';
+  const canCarryLateProof =
+    payload.status === 'terlambat' || payload.status === 'pulang_cepat';
   const needsTime =
-    payload.status === 'hadir' || payload.status === 'terlambat' || isLatePermit;
+    payload.status === 'hadir' ||
+    payload.status === 'terlambat' ||
+    payload.status === 'pulang_cepat' ||
+    isLatePermit;
   const cleanShiftName =
     payload.shiftName !== undefined
       ? String(payload.shiftName || '').trim().slice(0, 40)
       : undefined;
   const cleanNotes = unpackShiftFromNotes(String(payload.notes || '')).notes.slice(0, 300);
+  const cleanLateReason = canCarryLateProof
+    ? String(payload.lateReason || '').trim().slice(0, 300) || undefined
+    : undefined;
+  const cleanLateProofPhoto = canCarryLateProof
+    ? sanitizeProofPhotoDataUrl(payload.lateProofPhoto) || undefined
+    : undefined;
 
   const existingIdx = db.attendanceRecords.findIndex(
     (r) => r.employeeId === emp.id && r.date === dateStr
@@ -2822,6 +2861,8 @@ export async function clientCreateAttendanceRecord(payload: {
       checkOut: needsTime ? String(payload.checkOut || '') : '',
       overtimeHours: Math.max(0, Math.min(16, Number(payload.overtimeHours || 0))),
       notes: cleanNotes,
+      lateReason: cleanLateReason,
+      lateProofPhoto: cleanLateProofPhoto,
       latePermitReason: isLatePermit
         ? String(payload.latePermitReason || '').trim().slice(0, 200)
         : undefined,
@@ -2850,6 +2891,8 @@ export async function clientCreateAttendanceRecord(payload: {
     checkOut: needsTime ? String(payload.checkOut || '') : '',
     overtimeHours: Math.max(0, Math.min(16, Number(payload.overtimeHours || 0))),
     notes: cleanNotes,
+    ...(cleanLateReason ? { lateReason: cleanLateReason } : {}),
+    ...(cleanLateProofPhoto ? { lateProofPhoto: cleanLateProofPhoto } : {}),
     ...(isLatePermit
       ? {
           latePermitReason: String(payload.latePermitReason || '').trim().slice(0, 200),
@@ -2879,6 +2922,8 @@ export async function clientUpdateAttendanceRecord(
     checkOut?: string;
     overtimeHours?: number;
     notes?: string;
+    lateReason?: string;
+    lateProofPhoto?: string;
     latePermitReason?: string;
     latePermitEstimatedArrival?: string;
     latePermitApprovedBy?: string;
@@ -2894,7 +2939,13 @@ export async function clientUpdateAttendanceRecord(
   const existing = db.attendanceRecords[idx];
   const nextStatus = payload.status ?? existing.status;
   const isLatePermit = nextStatus === 'izin_terlambat';
-  const needsTime = nextStatus === 'hadir' || nextStatus === 'terlambat' || isLatePermit;
+  const canCarryLateProof =
+    nextStatus === 'terlambat' || nextStatus === 'pulang_cepat';
+  const needsTime =
+    nextStatus === 'hadir' ||
+    nextStatus === 'terlambat' ||
+    nextStatus === 'pulang_cepat' ||
+    isLatePermit;
 
   const updated: AttendanceRecord = {
     ...existing,
@@ -2917,6 +2968,16 @@ export async function clientUpdateAttendanceRecord(
       payload.notes !== undefined
         ? unpackShiftFromNotes(String(payload.notes)).notes.slice(0, 300)
         : existing.notes,
+    lateReason: canCarryLateProof
+      ? payload.lateReason !== undefined
+        ? String(payload.lateReason).trim().slice(0, 300) || undefined
+        : existing.lateReason
+      : undefined,
+    lateProofPhoto: canCarryLateProof
+      ? payload.lateProofPhoto !== undefined
+        ? sanitizeProofPhotoDataUrl(payload.lateProofPhoto) || undefined
+        : existing.lateProofPhoto
+      : undefined,
     latePermitReason: isLatePermit
       ? payload.latePermitReason !== undefined
         ? String(payload.latePermitReason).trim().slice(0, 200)
@@ -3024,7 +3085,7 @@ export async function clientCreateLateSettlement(payload: {
   if (!emp) throw new HttpApiError(404, 'Karyawan tidak ditemukan.');
   const minutes = Math.round(Number(payload.minutesSettled || 0));
   if (!Number.isFinite(minutes) || minutes <= 0 || minutes > 10000) {
-    throw new HttpApiError(400, 'Jumlah menit keterlambatan yang diganti harus lebih dari 0.');
+    throw new HttpApiError(400, 'Jumlah menit yang diganti harus lebih dari 0.');
   }
   const isSalary = payload.method === 'potongan_gaji';
   const settlement: LateSettlement = {

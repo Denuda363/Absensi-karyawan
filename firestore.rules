@@ -141,6 +141,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'employeeId', 'employeeName', 'userId', 'date', 'status',
           'checkIn', 'checkOut', 'overtimeHours', 'entryType', 'notes',
+          'lateReason', 'lateProofPhoto',
           'latePermitReason', 'latePermitEstimatedArrival', 'latePermitApprovedBy',
           'recordedBy', 'createdAt', 'updatedAt'
         ])
@@ -149,12 +150,18 @@ service cloud.firestore {
         && data.employeeName is string && data.employeeName.size() >= 2 && data.employeeName.size() <= 100
         && isValidId(data.userId)
         && isValidDateStr(data.date)
-        && data.status in ['hadir', 'terlambat', 'izin_terlambat', 'izin', 'sakit', 'alpha', 'libur']
+        && data.status in ['hadir', 'terlambat', 'izin_terlambat', 'pulang_cepat', 'izin', 'sakit', 'alpha', 'libur']
         && isValidOptionalTimeStr(data.checkIn)
         && isValidOptionalTimeStr(data.checkOut)
         && (data.overtimeHours is int || data.overtimeHours is float) && data.overtimeHours >= 0 && data.overtimeHours <= 24
         && data.entryType in ['manual_karyawan', 'manual_admin']
         && data.notes is string && data.notes.size() <= 300
+        && (!('lateReason' in data) || (data.lateReason is string && data.lateReason.size() <= 300))
+        && (!('lateProofPhoto' in data) || (
+          data.lateProofPhoto is string
+          && data.lateProofPhoto.size() <= 260000
+          && (data.lateProofPhoto.size() == 0 || data.lateProofPhoto.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        ))
         && data.latePermitReason is string && data.latePermitReason.size() <= 200
         && isValidOptionalTimeStr(data.latePermitEstimatedArrival)
         && data.latePermitApprovedBy is string && data.latePermitApprovedBy.size() <= 100
@@ -556,7 +563,8 @@ service cloud.firestore {
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'employeeName', 'date', 'status', 'checkIn', 'checkOut', 'overtimeHours',
-              'entryType', 'notes', 'latePermitReason', 'latePermitEstimatedArrival',
+              'entryType', 'notes', 'lateReason', 'lateProofPhoto',
+              'latePermitReason', 'latePermitEstimatedArrival',
               'latePermitApprovedBy', 'recordedBy', 'updatedAt'
             ])
           ) ||
@@ -566,6 +574,7 @@ service cloud.firestore {
             incoming().recordedBy == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'checkIn', 'checkOut', 'overtimeHours', 'status', 'notes',
+              'lateReason', 'lateProofPhoto',
               'latePermitReason', 'latePermitEstimatedArrival', 'recordedBy', 'updatedAt'
             ])
           )

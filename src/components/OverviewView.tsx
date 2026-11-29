@@ -14,6 +14,7 @@ import {
   AppSettings,
   ATTENDANCE_STATUS_META,
   AttendanceRecord,
+  calculateEarlyLeaveMinutes,
   calculateLatenessMinutes,
   Employee,
   formatEmployeeShiftForDisplay,
@@ -107,10 +108,14 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
     const izinTerlambatCount = todayRecords.filter(
       (r) => r.status === 'izin_terlambat'
     ).length;
+    const pulangCepatCount = todayRecords.filter(
+      (r) => r.status === 'pulang_cepat'
+    ).length;
     const izinSakitAlpha = todayRecords.filter(
       (r) => r.status === 'izin' || r.status === 'sakit' || r.status === 'alpha'
     ).length;
-    const presentTotal = hadirCount + terlambatCount + izinTerlambatCount;
+    const presentTotal =
+      hadirCount + terlambatCount + izinTerlambatCount + pulangCepatCount;
     const target = employeesWorkingToday.length;
     const ratePct = target > 0 ? Math.round((presentTotal / target) * 100) : 0;
 
@@ -124,15 +129,34 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       return acc + calculateLatenessMinutes(rec.checkIn, shiftInfo.shiftStart);
     }, 0);
 
+    const totalEarlyLeaveMinutesToday = todayRecords.reduce((acc, rec) => {
+      if (rec.status !== 'pulang_cepat' || !rec.checkOut) return acc;
+      const emp = employees.find((e) => e.id === rec.employeeId);
+      if (!emp) return acc;
+      const shiftInfo = rec.shiftName
+        ? resolveAttendanceShift(emp, shifts, rec.shiftName)
+        : resolveEmployeeDefaultShiftForDate(emp, rec.date, shifts);
+      return (
+        acc +
+        calculateEarlyLeaveMinutes(
+          rec.checkOut,
+          shiftInfo.shiftEnd,
+          shiftInfo.shiftStart
+        )
+      );
+    }, 0);
+
     return {
       hadirCount,
       terlambatCount,
       izinTerlambatCount,
+      pulangCepatCount,
       izinSakitAlpha,
       presentTotal,
       target,
       ratePct,
       totalLateMinutesToday,
+      totalEarlyLeaveMinutesToday,
     };
   }, [todayRecords, employeesWorkingToday.length, employees, shifts]);
 
@@ -150,7 +174,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       const hadir = dayRecs.filter(
         (r) => r.status === 'hadir' || r.status === 'izin_terlambat'
       ).length;
-      const terlambat = dayRecs.filter((r) => r.status === 'terlambat').length;
+      const terlambat = dayRecs.filter(
+        (r) => r.status === 'terlambat' || r.status === 'pulang_cepat'
+      ).length;
       const absen = dayRecs.filter(
         (r) => r.status === 'izin' || r.status === 'sakit' || r.status === 'alpha'
       ).length;
@@ -217,7 +243,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         recToday &&
         (recToday.status === 'hadir' ||
           recToday.status === 'terlambat' ||
-          recToday.status === 'izin_terlambat')
+          recToday.status === 'izin_terlambat' ||
+          recToday.status === 'pulang_cepat')
       ) {
         entry.presentToday += 1;
       }
@@ -231,7 +258,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           if (
             r.status === 'hadir' ||
             r.status === 'terlambat' ||
-            r.status === 'izin_terlambat'
+            r.status === 'izin_terlambat' ||
+            r.status === 'pulang_cepat'
           ) {
             entry.monthPresent += 1;
           }
@@ -375,6 +403,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             {todayMetrics.totalLateMinutesToday > 0
               ? `Telat: +${todayMetrics.totalLateMinutesToday} mnt`
               : 'Belum ada telat'}
+            {todayMetrics.pulangCepatCount > 0 && (
+              <span className="text-orange-700 font-semibold">
+                {' '}
+                · {todayMetrics.pulangCepatCount} plg cepat (-{todayMetrics.totalEarlyLeaveMinutesToday}m)
+              </span>
+            )}
             {todayMetrics.izinTerlambatCount > 0 && (
               <span className="text-teal-700 font-semibold">
                 {' '}
@@ -450,7 +484,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" />
-                  Terlambat
+                  Telat / Plg Cepat
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-xs bg-sky-600 inline-block" />
@@ -542,7 +576,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                   Hadir {activeTrendDay.hadir}
                 </span>
                 <span className="text-amber-700 font-semibold">
-                  Terlambat {activeTrendDay.terlambat}
+                  Telat/Plg Cpt {activeTrendDay.terlambat}
                 </span>
                 <span className="text-sky-700 font-semibold">
                   Izin/Alpha {activeTrendDay.absen}

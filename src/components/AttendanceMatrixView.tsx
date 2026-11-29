@@ -3,10 +3,12 @@ import {
   AlertTriangle,
   CalendarDays,
   CalendarOff,
+  Camera,
   CheckCircle2,
   Clock,
   ClipboardList,
   Download,
+  Eye,
   FileSpreadsheet,
   LogIn,
   LogOut,
@@ -21,6 +23,7 @@ import {
   Sparkles,
   Table2,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -28,10 +31,12 @@ import {
   ATTENDANCE_STATUS_META,
   AttendanceRecord,
   AttendanceStatus,
+  calculateEarlyLeaveMinutes,
   calculateLatenessMinutes,
   calculateWorkDurationLabel,
   DEFAULT_MATRIX_COLORS,
   Employee,
+  evaluateEarlyLeave,
   evaluateLateness,
   formatEmployeeShiftForDisplay,
   formatIndonesianMonth,
@@ -46,6 +51,7 @@ import {
   isEmployeeOffDay,
   isEmployeeShiftAssigned,
   LATE_PERMIT_REASON_PRESETS,
+  LATE_REASON_PRESETS,
   LateSettlement,
   MATRIX_COLOR_PRESETS,
   MatrixColorSettings,
@@ -63,6 +69,10 @@ import {
   updateAttendanceRecord,
 } from '../services/attendanceService';
 import { exportAttendanceMatrixToExcel } from '../utils/excelAttendanceExport';
+import {
+  compressImageFileToDataUrl,
+  sanitizeProofPhotoDataUrl,
+} from '../utils/imageCompression';
 import {
   getHolidaysInMonth,
   NationalHoliday,
@@ -88,6 +98,7 @@ const STATUS_OPTIONS: AttendanceStatus[] = [
   'hadir',
   'terlambat',
   'izin_terlambat',
+  'pulang_cepat',
   'izin',
   'sakit',
   'alpha',
@@ -97,7 +108,7 @@ const STATUS_OPTIONS: AttendanceStatus[] = [
 function addMinutesToTime(timeStr: string, minutesToAdd: number): string {
   const [sh, sm] = timeStr.split(':').map(Number);
   if (isNaN(sh) || isNaN(sm)) return '09:00';
-  const total = (sh * 60 + sm + minutesToAdd) % (24 * 60);
+  const total = (((sh * 60 + sm + minutesToAdd) % (24 * 60)) + 24 * 60) % (24 * 60);
   const hh = String(Math.floor(total / 60)).padStart(2, '0');
   const mm = String(total % 60).padStart(2, '0');
   return `${hh}:${mm}`;
@@ -133,7 +144,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
 
   // Direct matrix table click/keyboard input mode
   const [matrixClickMode, setMatrixClickMode] = useState<
-    'detail' | 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'alpha' | 'libur' | 'hapus'
+    'detail' | 'hadir' | 'terlambat' | 'pulang_cepat' | 'izin' | 'sakit' | 'alpha' | 'libur' | 'hapus'
   >('detail');
   const [savingCellKey, setSavingCellKey] = useState<string | null>(null);
 
@@ -149,11 +160,22 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   const [inputCheckOut, setInputCheckOut] = useState<string>('17:00');
   const [inputOvertimeHours, setInputOvertimeHours] = useState<string>('0');
   const [inputNotes, setInputNotes] = useState<string>('');
+  const [inputLateReason, setInputLateReason] = useState<string>('');
+  const [inputLateProofPhoto, setInputLateProofPhoto] = useState<string>('');
+  const [inputPhotoBusy, setInputPhotoBusy] = useState<boolean>(false);
+  const [inputPhotoError, setInputPhotoError] = useState<string | null>(null);
   const [inputLatePermitReason, setInputLatePermitReason] = useState<string>('');
   const [inputLatePermitEstArrival, setInputLatePermitEstArrival] = useState<string>('09:00');
   const [inputLatePermitApprovedBy, setInputLatePermitApprovedBy] = useState<string>('Admin HR');
   const [inputSaving, setInputSaving] = useState<boolean>(false);
   const [inputError, setInputError] = useState<string | null>(null);
+
+  const [photoPreviewModal, setPhotoPreviewModal] = useState<{
+    title: string;
+    subtitle?: string;
+    reason?: string;
+    photoUrl: string;
+  } | null>(null);
 
   // Direct Matrix Color Editor Modal (triggered from Keterangan legend)
   const [colorModalOpen, setColorModalOpen] = useState<boolean>(false);
@@ -251,10 +273,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           const q = searchQuery.toLowerCase();
           const matchName = rec.employeeName.toLowerCase().includes(q);
           const matchNotes = (rec.notes || '').toLowerCase().includes(q);
+          const matchLateReason = (rec.lateReason || '').toLowerCase().includes(q);
           const matchPermit = (rec.latePermitReason || '').toLowerCase().includes(q);
           const matchCode = emp ? emp.employeeCode.toLowerCase().includes(q) : false;
           const matchDept = emp ? emp.department.toLowerCase().includes(q) : false;
-          if (!matchName && !matchNotes && !matchPermit && !matchCode && !matchDept) {
+          if (!matchName && !matchNotes && !matchLateReason && !matchPermit && !matchCode && !matchDept) {
             return false;
           }
         }
@@ -418,9 +441,17 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         setInputCheckIn(
           initialStatus === 'izin_terlambat' ? '' : activeShift.shiftStart
         );
-        setInputCheckOut(activeShift.shiftEnd);
+        setInputCheckOut(
+          initialStatus === 'pulang_cepat' && activeShift.shiftEnd
+            ? addMinutesToTime(activeShift.shiftEnd, -60)
+            : activeShift.shiftEnd
+        );
         setInputOvertimeHours('0');
         setInputNotes('');
+        setInputLateReason('');
+        setInputLateProofPhoto('');
+        setInputPhotoError(null);
+        setInputPhotoBusy(false);
         setInputLatePermitReason('');
         setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
         setInputLatePermitApprovedBy('Admin HR');
@@ -433,6 +464,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         setInputCheckOut(existing.checkOut || activeShift.shiftEnd);
         setInputOvertimeHours(String(existing.overtimeHours || 0));
         setInputNotes(existing.notes || '');
+        setInputLateReason(existing.lateReason || '');
+        setInputLateProofPhoto(sanitizeProofPhotoDataUrl(existing.lateProofPhoto));
+        setInputPhotoError(null);
+        setInputPhotoBusy(false);
         setInputLatePermitReason(existing.latePermitReason || '');
         setInputLatePermitEstArrival(
           existing.latePermitEstimatedArrival ||
@@ -446,12 +481,20 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         setInputCheckOut(activeShift.shiftEnd);
         setInputOvertimeHours('0');
         setInputNotes('');
+        setInputLateReason('');
+        setInputLateProofPhoto('');
+        setInputPhotoError(null);
+        setInputPhotoBusy(false);
         setInputLatePermitReason('');
         setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
         setInputLatePermitApprovedBy('Admin HR');
       }
     } else {
       setInputShiftName(settings?.shifts?.[0]?.name || '');
+      setInputLateReason('');
+      setInputLateProofPhoto('');
+      setInputPhotoError(null);
+      setInputPhotoBusy(false);
     }
     setInputError(null);
     setInputModalOpen(true);
@@ -575,6 +618,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       const emp = employees.find((e) => e.id === r.employeeId);
       const shiftLabel = r.shiftName || emp?.shiftName || '-';
       const noteParts = [
+        r.lateReason ? `Alasan Telat: ${r.lateReason}` : '',
+        r.lateProofPhoto ? 'Foto Bukti: Ada' : '',
         r.latePermitReason ? `Alasan Izin Telat: ${r.latePermitReason}` : '',
         r.latePermitApprovedBy ? `Disetujui: ${r.latePermitApprovedBy}` : '',
         r.notes || '',
@@ -630,9 +675,18 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         existing.checkIn ||
           (existing.status === 'izin_terlambat' ? '' : activeShift.shiftStart)
       );
-      setInputCheckOut(existing.checkOut || activeShift.shiftEnd);
+      setInputCheckOut(
+        existing.checkOut ||
+          (existing.status === 'pulang_cepat' && activeShift.shiftEnd
+            ? addMinutesToTime(activeShift.shiftEnd, -60)
+            : activeShift.shiftEnd)
+      );
       setInputOvertimeHours(String(existing.overtimeHours || 0));
       setInputNotes(existing.notes || '');
+      setInputLateReason(existing.lateReason || '');
+      setInputLateProofPhoto(sanitizeProofPhotoDataUrl(existing.lateProofPhoto));
+      setInputPhotoError(null);
+      setInputPhotoBusy(false);
       setInputLatePermitReason(existing.latePermitReason || '');
       setInputLatePermitEstArrival(
         existing.latePermitEstimatedArrival ||
@@ -646,6 +700,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputCheckOut(activeShift.shiftEnd);
       setInputOvertimeHours('0');
       setInputNotes('');
+      setInputLateReason('');
+      setInputLateProofPhoto('');
+      setInputPhotoError(null);
+      setInputPhotoBusy(false);
       setInputLatePermitReason('');
       setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
       setInputLatePermitApprovedBy('Admin HR');
@@ -749,15 +807,19 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       return;
     }
 
-    if (inputStatus === 'hadir' || inputStatus === 'terlambat') {
+    if (inputStatus === 'hadir' || inputStatus === 'terlambat' || inputStatus === 'pulang_cepat') {
       const nextCheckIn = shouldReplaceIn ? nextShift.shiftStart : inputCheckIn;
       if (shouldReplaceIn) {
         setInputCheckIn(nextShift.shiftStart);
       }
       if (shouldReplaceOut) {
-        setInputCheckOut(nextShift.shiftEnd);
+        setInputCheckOut(
+          inputStatus === 'pulang_cepat' && nextShift.shiftEnd
+            ? addMinutesToTime(nextShift.shiftEnd, -60)
+            : nextShift.shiftEnd
+        );
       }
-      if (nextCheckIn && nextShift.shiftStart) {
+      if (inputStatus !== 'pulang_cepat' && nextCheckIn && nextShift.shiftStart) {
         const evalRes = evaluateLateness(
           nextCheckIn,
           nextShift.shiftStart,
@@ -779,9 +841,33 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputError('Tanggal tidak valid.');
       return;
     }
-    if ((inputStatus === 'hadir' || inputStatus === 'terlambat') && !inputCheckIn) {
-      setInputError('Jam masuk wajib diisi untuk status Hadir atau Terlambat.');
+    if (
+      (inputStatus === 'hadir' ||
+        inputStatus === 'terlambat' ||
+        inputStatus === 'pulang_cepat') &&
+      !inputCheckIn
+    ) {
+      setInputError('Jam masuk wajib diisi untuk status Hadir, Terlambat, atau Pulang Cepat.');
       return;
+    }
+    if (inputStatus === 'pulang_cepat') {
+      if (!inputCheckOut) {
+        setInputError('Jam keluar wajib diisi untuk status Pulang Cepat.');
+        return;
+      }
+      if (activeInputShiftInfo?.shiftEnd) {
+        const earlyEval = evaluateEarlyLeave(
+          inputCheckOut,
+          activeInputShiftInfo.shiftEnd,
+          activeInputShiftInfo.shiftStart
+        );
+        if (!earlyEval.isEarlyLeave) {
+          setInputError(
+            `Jam keluar (${inputCheckOut}) harus lebih awal dari jam pulang shift (${activeInputShiftInfo.shiftEnd}) untuk status Pulang Cepat.`
+          );
+          return;
+        }
+      }
     }
     if (inputStatus === 'izin_terlambat') {
       if (!inputLatePermitReason.trim()) {
@@ -796,6 +882,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
 
     const parsedOt = Math.max(0, Math.min(16, Number(inputOvertimeHours) || 0));
     const isPermit = inputStatus === 'izin_terlambat';
+    const canCarryLateProof =
+      inputStatus === 'terlambat' || inputStatus === 'pulang_cepat';
+    const cleanLateReason = canCarryLateProof ? inputLateReason.trim().slice(0, 300) : '';
+    const cleanLateProofPhoto = canCarryLateProof
+      ? sanitizeProofPhotoDataUrl(inputLateProofPhoto)
+      : '';
     const rawShiftName = activeInputShiftInfo?.shiftName || inputShiftName || '';
     const resolvedShiftName = isEmployeeShiftAssigned(rawShiftName) ? rawShiftName : '';
     setInputSaving(true);
@@ -808,6 +900,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           checkOut: inputCheckOut,
           overtimeHours: parsedOt,
           notes: inputNotes,
+          lateReason: cleanLateReason,
+          lateProofPhoto: cleanLateProofPhoto,
           latePermitReason: isPermit ? inputLatePermitReason.trim() : '',
           latePermitEstimatedArrival: isPermit ? inputLatePermitEstArrival : '',
           latePermitApprovedBy: isPermit ? inputLatePermitApprovedBy.trim() : '',
@@ -822,6 +916,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           checkOut: inputCheckOut,
           overtimeHours: parsedOt,
           notes: inputNotes,
+          lateReason: cleanLateReason,
+          lateProofPhoto: cleanLateProofPhoto,
           latePermitReason: isPermit ? inputLatePermitReason.trim() : '',
           latePermitEstimatedArrival: isPermit ? inputLatePermitEstArrival : '',
           latePermitApprovedBy: isPermit ? inputLatePermitApprovedBy.trim() : '',
@@ -905,6 +1001,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputCheckOut(record.checkOut || activeShift.shiftEnd);
       setInputOvertimeHours(String(record.overtimeHours || 0));
       setInputNotes(record.notes || '');
+      setInputLateReason(record.lateReason || '');
+      setInputLateProofPhoto(sanitizeProofPhotoDataUrl(record.lateProofPhoto));
+      setInputPhotoError(null);
+      setInputPhotoBusy(false);
       setInputLatePermitReason(record.latePermitReason || '');
       setInputLatePermitEstArrival(
         record.latePermitEstimatedArrival ||
@@ -918,6 +1018,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputCheckOut(activeShift.shiftEnd);
       setInputOvertimeHours('0');
       setInputNotes('');
+      setInputLateReason('');
+      setInputLateProofPhoto('');
+      setInputPhotoError(null);
+      setInputPhotoBusy(false);
       setInputLatePermitReason('');
       setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
       setInputLatePermitApprovedBy('Admin HR');
@@ -926,11 +1030,29 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     setInputModalOpen(true);
   };
 
+  const handleLateProofFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setInputPhotoBusy(true);
+    setInputPhotoError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setInputLateProofPhoto(compressed);
+    } catch (err) {
+      setInputPhotoError(
+        err instanceof Error ? err.message : 'Gagal memproses foto bukti keterlambatan.'
+      );
+    } finally {
+      setInputPhotoBusy(false);
+    }
+  };
+
   const handleDirectCellAction = async (
     employee: Employee,
     date: string,
     existingRecord: AttendanceRecord | null,
-    action: 'hadir' | 'terlambat' | 'izin' | 'sakit' | 'alpha' | 'libur' | 'hapus'
+    action: 'hadir' | 'terlambat' | 'pulang_cepat' | 'izin' | 'sakit' | 'alpha' | 'libur' | 'hapus'
   ) => {
     if (!isAttendanceAdmin) return;
     const cellKey = `${employee.id}__${date}`;
@@ -963,20 +1085,37 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       const shiftNameForRecord = isEmployeeShiftAssigned(effectiveShift.shiftName)
         ? effectiveShift.shiftName
         : '';
-      const needsTimes = action === 'hadir' || action === 'terlambat';
+      const needsTimes =
+        action === 'hadir' || action === 'terlambat' || action === 'pulang_cepat';
       const defaultCheckIn =
         action === 'terlambat'
           ? effectiveShift.shiftStart
             ? addMinutesToTime(effectiveShift.shiftStart, 20)
             : ''
           : effectiveShift.shiftStart;
+      const defaultEarlyCheckOut = effectiveShift.shiftEnd
+        ? addMinutesToTime(effectiveShift.shiftEnd, -60)
+        : '16:00';
+      const resolvedCheckOut = !needsTimes
+        ? ''
+        : action === 'pulang_cepat'
+        ? existingRecord?.checkOut &&
+          effectiveShift.shiftEnd &&
+          calculateEarlyLeaveMinutes(
+            existingRecord.checkOut,
+            effectiveShift.shiftEnd,
+            effectiveShift.shiftStart
+          ) > 0
+          ? existingRecord.checkOut
+          : defaultEarlyCheckOut
+        : existingRecord?.checkOut || effectiveShift.shiftEnd;
 
       if (existingRecord) {
         await updateAttendanceRecord(existingRecord.id, {
           status: action,
           shiftName: shiftNameForRecord,
           checkIn: needsTimes ? existingRecord.checkIn || defaultCheckIn : '',
-          checkOut: needsTimes ? existingRecord.checkOut || effectiveShift.shiftEnd : '',
+          checkOut: resolvedCheckOut,
         });
       } else {
         await createAttendanceRecord({
@@ -985,7 +1124,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           status: action,
           shiftName: shiftNameForRecord,
           checkIn: needsTimes ? defaultCheckIn : '',
-          checkOut: needsTimes ? effectiveShift.shiftEnd : '',
+          checkOut: resolvedCheckOut,
           overtimeHours: 0,
           notes: '',
         });
@@ -1036,6 +1175,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     } else if (key === 't') {
       e.preventDefault();
       void handleDirectCellAction(employee, date, record, 'terlambat');
+    } else if (key === 'p') {
+      e.preventDefault();
+      void handleDirectCellAction(employee, date, record, 'pulang_cepat');
     } else if (key === 'i') {
       e.preventDefault();
       void handleDirectCellAction(employee, date, record, 'izin');
@@ -1059,7 +1201,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   const inputNeedsTimeFields =
     inputStatus === 'hadir' ||
     inputStatus === 'terlambat' ||
-    inputStatus === 'izin_terlambat';
+    inputStatus === 'izin_terlambat' ||
+    inputStatus === 'pulang_cepat';
   const companyName = settings?.companyName || 'KARYAPRESENSI';
   const companySubtitle = settings?.companySubtitle || 'HRIS PERUSAHAAN';
   const savedMatrixColors = useMemo(
@@ -1077,6 +1220,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     { key: 'hadir', label: 'HADIR', sample: 'H', category: 'status' },
     { key: 'terlambat', label: 'TERLAMBAT', sample: 'H', category: 'status' },
     { key: 'izinTerlambat', label: 'IZIN TELAT', sample: 'H', category: 'status' },
+    { key: 'pulangCepat', label: 'PULANG CEPAT', sample: 'H', category: 'status' },
     { key: 'izin', label: 'IZIN', sample: 'I', category: 'status' },
     { key: 'sakit', label: 'SAKIT', sample: 'S', category: 'status' },
     { key: 'alpha', label: 'ALPHA', sample: 'A', category: 'status' },
@@ -1580,6 +1724,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     { id: 'detail', label: 'Edit Detail', colorPair: null, activeCls: 'bg-slate-900 text-white border-slate-900' },
                     { id: 'hadir', label: 'Hadir (H)', colorPair: matrixColors.hadir, activeCls: 'font-bold border-slate-700' },
                     { id: 'terlambat', label: 'Terlambat (T)', colorPair: matrixColors.terlambat, activeCls: 'font-bold border-slate-700' },
+                    { id: 'pulang_cepat', label: 'Pulang Cepat (P)', colorPair: matrixColors.pulangCepat, activeCls: 'font-bold border-slate-700' },
                     { id: 'izin', label: 'Izin (I)', colorPair: matrixColors.izin, activeCls: 'font-bold border-amber-400' },
                     { id: 'sakit', label: 'Sakit (S)', colorPair: matrixColors.sakit, activeCls: 'font-bold border-slate-700' },
                     { id: 'alpha', label: 'Alpha (A)', colorPair: matrixColors.alpha, activeCls: 'font-bold border-slate-700' },
@@ -1614,7 +1759,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
               </div>
               <span className="text-[11px] text-slate-500">
                 {matrixClickMode === 'detail'
-                  ? 'Ketuk sel untuk edit lengkap (atau tekan H / I / S / A di keyboard).'
+                  ? 'Ketuk sel untuk edit lengkap (atau tekan H / T / P / I / S / A di keyboard).'
                   : `Mode Cepat aktif: ketuk sel tanggal mana saja untuk langsung menyimpan "${
                       matrixClickMode === 'hapus'
                         ? 'Hapus Catatan'
@@ -1800,6 +1945,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       { key: 'hadir', code: 'H', label: 'HADIR', borderClass: '' },
                       { key: 'terlambat', code: 'H', label: 'TERLAMBAT', borderClass: '' },
                       { key: 'izinTerlambat', code: 'H', label: 'IZIN TELAT', borderClass: '' },
+                      { key: 'pulangCepat', code: 'H', label: 'PULANG CEPAT', borderClass: '' },
                       { key: 'izin', code: 'I', label: 'IZIN', borderClass: 'border border-slate-300' },
                       { key: 'sakit', code: 'S', label: 'SAKIT', borderClass: '' },
                       { key: 'alpha', code: 'A', label: 'ALPHA', borderClass: '' },
@@ -1810,7 +1956,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     const rowClass = `w-full text-left px-2.5 py-1.5 print:px-1.5 print:py-0.5 border-b border-slate-200 xl:border-0 print:border-0 flex items-center justify-between gap-1.5 ${
                       isAttendanceAdmin ? 'hover:bg-blue-50/70 transition-colors cursor-pointer group' : ''
                     } ${idx % 2 === 0 ? 'border-r sm:border-r' : 'sm:border-r'} ${
-                      idx === 6 ? 'col-span-2 sm:col-span-1 border-b-0' : ''
+                      idx >= 6 ? 'border-b-0' : ''
                     }`;
                     const innerContent = (
                       <>
@@ -2038,6 +2184,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                   backgroundColor: matrixColors.izinTerlambat.bg,
                                   color: matrixColors.izinTerlambat.text,
                                 };
+                              } else if (cell.rec?.status === 'pulang_cepat') {
+                                cellStyle = {
+                                  backgroundColor: matrixColors.pulangCepat.bg,
+                                  color: matrixColors.pulangCepat.text,
+                                };
                               } else {
                                 cellStyle = {
                                   backgroundColor: matrixColors.hadir.bg,
@@ -2088,9 +2239,23 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                               cellShift &&
                               cell.rec.checkIn &&
                               (cell.rec.status === 'hadir' ||
-                                cell.rec.status === 'terlambat')
+                                cell.rec.status === 'terlambat' ||
+                                cell.rec.status === 'pulang_cepat')
                                 ? calculateLatenessMinutes(
                                     cell.rec.checkIn,
+                                    cellShift.shiftStart
+                                  )
+                                : 0;
+                            const earlyLeaveMinutes =
+                              cell.rec &&
+                              cellShift &&
+                              cell.rec.checkOut &&
+                              (cell.rec.status === 'hadir' ||
+                                cell.rec.status === 'terlambat' ||
+                                cell.rec.status === 'pulang_cepat')
+                                ? calculateEarlyLeaveMinutes(
+                                    cell.rec.checkOut,
+                                    cellShift.shiftEnd,
                                     cellShift.shiftStart
                                   )
                                 : 0;
@@ -2112,9 +2277,21 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                     ? ` · Est. ${cell.rec.latePermitEstimatedArrival}`
                                     : ''
                                 }${
-                                  cell.rec.status === 'terlambat' && lateMinutes > 0
-                                    ? ` (+${lateMinutes} mnt)`
+                                  (cell.rec.status === 'terlambat' ||
+                                    (cellShift && lateMinutes > cellShift.lateToleranceMinutes)) &&
+                                  lateMinutes > 0
+                                    ? ` (Telat +${lateMinutes} mnt)`
                                     : ''
+                                }${
+                                  earlyLeaveMinutes > 0
+                                    ? ` (Pulang Cepat -${earlyLeaveMinutes} mnt)`
+                                    : ''
+                                }${
+                                  cell.rec.lateReason
+                                    ? ` · Alasan: ${cell.rec.lateReason}`
+                                    : ''
+                                }${
+                                  cell.rec.lateProofPhoto ? ' [Ada Foto Bukti]' : ''
                                 }${
                                   cell.rec.status === 'izin_terlambat' &&
                                   cell.rec.latePermitReason
@@ -2334,8 +2511,24 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       : resolveEmployeeDefaultShiftForDate(emp, rec.date, settings?.shifts)
                     : null;
                   const lateMins =
-                    recShift && rec.checkIn && (rec.status === 'hadir' || rec.status === 'terlambat')
+                    recShift &&
+                    rec.checkIn &&
+                    (rec.status === 'hadir' ||
+                      rec.status === 'terlambat' ||
+                      rec.status === 'pulang_cepat')
                       ? calculateLatenessMinutes(rec.checkIn, recShift.shiftStart)
+                      : 0;
+                  const earlyMins =
+                    recShift &&
+                    rec.checkOut &&
+                    (rec.status === 'hadir' ||
+                      rec.status === 'terlambat' ||
+                      rec.status === 'pulang_cepat')
+                      ? calculateEarlyLeaveMinutes(
+                          rec.checkOut,
+                          recShift.shiftEnd,
+                          recShift.shiftStart
+                        )
                       : 0;
                   const canQuickArrive = rec.status === 'izin_terlambat' && !rec.checkIn;
                   const canQuickOut =
@@ -2343,8 +2536,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     Boolean(rec.checkIn) &&
                     (rec.status === 'hadir' ||
                       rec.status === 'terlambat' ||
+                      rec.status === 'pulang_cepat' ||
                       rec.status === 'izin_terlambat');
                   const combinedNote = [
+                    rec.lateReason ? `Alasan Telat: ${rec.lateReason}` : '',
                     rec.latePermitReason ? `Izin: ${rec.latePermitReason}` : '',
                     rec.latePermitApprovedBy ? `ACC: ${rec.latePermitApprovedBy}` : '',
                     rec.notes || '',
@@ -2391,7 +2586,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           </span>
                         )}
                         {lateMins > 0 && (
-                          <span className="text-amber-700 font-semibold">+{lateMins} mnt</span>
+                          <span className="text-amber-700 font-semibold">+{lateMins} mnt telat</span>
+                        )}
+                        {earlyMins > 0 && (
+                          <span className="text-orange-700 font-semibold">-{earlyMins} mnt plg cepat</span>
                         )}
                         {rec.overtimeHours > 0 && (
                           <span className="text-blue-700 font-semibold">
@@ -2400,10 +2598,29 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         )}
                       </div>
 
-                      {combinedNote && (
-                        <p className="text-xs text-slate-600 bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1.5">
-                          {combinedNote}
-                        </p>
+                      {(combinedNote || rec.lateProofPhoto) && (
+                        <div className="flex items-center justify-between gap-2.5 text-xs text-slate-600 bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1.5">
+                          <span className="min-w-0 flex-1 break-words">
+                            {combinedNote || 'Foto bukti keterlambatan terlampir'}
+                          </span>
+                          {rec.lateProofPhoto && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPhotoPreviewModal({
+                                  title: `Foto Bukti Terlambat · ${rec.employeeName}`,
+                                  subtitle: `${rec.date} · Masuk ${rec.checkIn || '—'}`,
+                                  reason: rec.lateReason || rec.notes,
+                                  photoUrl: rec.lateProofPhoto!,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md hover:bg-amber-100 shrink-0 cursor-pointer"
+                            >
+                              <Camera className="w-3.5 h-3.5" />
+                              <span>Foto Bukti</span>
+                            </button>
+                          )}
+                        </div>
                       )}
 
                       {isAttendanceAdmin && (
@@ -2485,8 +2702,24 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         : null;
                       const offOnDate = emp ? isEmployeeOffDay(emp, rec.date).isOff : false;
                       const lateMins =
-                        recShift && rec.checkIn && (rec.status === 'hadir' || rec.status === 'terlambat')
+                        recShift &&
+                        rec.checkIn &&
+                        (rec.status === 'hadir' ||
+                          rec.status === 'terlambat' ||
+                          rec.status === 'pulang_cepat')
                           ? calculateLatenessMinutes(rec.checkIn, recShift.shiftStart)
+                          : 0;
+                      const earlyMins =
+                        recShift &&
+                        rec.checkOut &&
+                        (rec.status === 'hadir' ||
+                          rec.status === 'terlambat' ||
+                          rec.status === 'pulang_cepat')
+                          ? calculateEarlyLeaveMinutes(
+                              rec.checkOut,
+                              recShift.shiftEnd,
+                              recShift.shiftStart
+                            )
                           : 0;
                       const permitTimeRef = rec.checkIn || rec.latePermitEstimatedArrival || '';
                       const permitMins =
@@ -2499,9 +2732,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         Boolean(rec.checkIn) &&
                         (rec.status === 'hadir' ||
                           rec.status === 'terlambat' ||
+                          rec.status === 'pulang_cepat' ||
                           rec.status === 'izin_terlambat');
 
                       const combinedNote = [
+                        rec.lateReason ? `Alasan Telat: ${rec.lateReason}` : '',
                         rec.latePermitReason ? `Izin: ${rec.latePermitReason}` : '',
                         rec.latePermitApprovedBy ? `ACC: ${rec.latePermitApprovedBy}` : '',
                         rec.notes || '',
@@ -2570,9 +2805,22 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                               <span className="text-teal-700 font-medium">
                                 {permitMins > 0 ? `Izin (+${permitMins} mnt)` : 'Izin Resmi'}
                               </span>
-                            ) : rec.status === 'hadir' || rec.status === 'terlambat' ? (
-                              lateMins > 0 ? (
-                                <span className="text-amber-700 font-medium">+{lateMins} mnt</span>
+                            ) : rec.status === 'hadir' ||
+                              rec.status === 'terlambat' ||
+                              rec.status === 'pulang_cepat' ? (
+                              lateMins > 0 || earlyMins > 0 ? (
+                                <div className="inline-flex flex-col items-end gap-0.5">
+                                  {lateMins > 0 && (
+                                    <span className="text-amber-700 font-medium">
+                                      +{lateMins} mnt telat
+                                    </span>
+                                  )}
+                                  {earlyMins > 0 && (
+                                    <span className="text-orange-700 font-medium">
+                                      -{earlyMins} mnt plg cepat
+                                    </span>
+                                  )}
+                                </div>
                               ) : (
                                 <span className="text-emerald-700">Tepat</span>
                               )
@@ -2593,13 +2841,33 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-4 max-w-xs">
-                            {combinedNote ? (
-                              <div className="text-xs text-slate-700 truncate" title={combinedNote}>
-                                {combinedNote}
-                              </div>
-                            ) : (
-                              <span className="text-xs text-slate-400">—</span>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {combinedNote ? (
+                                <div className="text-xs text-slate-700 truncate flex-1" title={combinedNote}>
+                                  {combinedNote}
+                                </div>
+                              ) : !rec.lateProofPhoto ? (
+                                <span className="text-xs text-slate-400">—</span>
+                              ) : null}
+                              {rec.lateProofPhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPhotoPreviewModal({
+                                      title: `Foto Bukti Terlambat · ${rec.employeeName}`,
+                                      subtitle: `${rec.date} · Masuk ${rec.checkIn || '—'}`,
+                                      reason: rec.lateReason || rec.notes,
+                                      photoUrl: rec.lateProofPhoto!,
+                                    })
+                                  }
+                                  title="Lihat foto bukti keterlambatan"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded hover:bg-amber-100 shrink-0 cursor-pointer"
+                                >
+                                  <Camera className="w-3 h-3" />
+                                  <span>Foto</span>
+                                </button>
+                              )}
+                            </div>
                           </td>
                           {isAttendanceAdmin && (
                             <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -2859,11 +3127,20 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       if (!existingRecordForInput) setInputCheckIn('');
                       setInputLatePermitEstArrival(addMinutesToTime(refStart, 60));
                       if (!inputCheckOut) setInputCheckOut(refEnd);
+                    } else if (nextSt === 'pulang_cepat') {
+                      if (!inputCheckIn) setInputCheckIn(refStart);
+                      if (
+                        !inputCheckOut ||
+                        !evaluateEarlyLeave(inputCheckOut, refEnd, refStart).isEarlyLeave
+                      ) {
+                        setInputCheckOut(addMinutesToTime(refEnd, -60));
+                      }
                     } else if (
                       (nextSt === 'hadir' || nextSt === 'terlambat') &&
                       !inputCheckIn
                     ) {
                       setInputCheckIn(refStart);
+                      if (!inputCheckOut) setInputCheckOut(refEnd);
                     }
                   }}
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
@@ -2993,7 +3270,31 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       <input
                         type="time"
                         value={inputCheckOut}
-                        onChange={(e) => setInputCheckOut(e.target.value)}
+                        onChange={(e) => {
+                          const nextCheckOut = e.target.value;
+                          setInputCheckOut(nextCheckOut);
+                          if (
+                            activeInputShiftInfo &&
+                            activeInputShiftInfo.shiftEnd &&
+                            (inputStatus === 'hadir' || inputStatus === 'pulang_cepat')
+                          ) {
+                            const earlyEval = evaluateEarlyLeave(
+                              nextCheckOut,
+                              activeInputShiftInfo.shiftEnd,
+                              activeInputShiftInfo.shiftStart
+                            );
+                            if (earlyEval.isEarlyLeave) {
+                              setInputStatus('pulang_cepat');
+                            } else if (inputStatus === 'pulang_cepat') {
+                              const lateEval = evaluateLateness(
+                                inputCheckIn,
+                                activeInputShiftInfo.shiftStart,
+                                activeInputShiftInfo.lateToleranceMinutes
+                              );
+                              setInputStatus(lateEval.isLate ? 'terlambat' : 'hadir');
+                            }
+                          }
+                        }}
                         className="w-full px-2.5 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                       />
                     </div>
@@ -3016,40 +3317,182 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                   {inputStatus !== 'izin_terlambat' &&
                     activeInputShiftInfo &&
                     activeInputShiftInfo.shiftStart &&
-                    inputCheckIn &&
+                    (inputCheckIn || inputCheckOut) &&
                     (() => {
-                    const evalRes = evaluateLateness(
-                      inputCheckIn,
-                      activeInputShiftInfo.shiftStart,
-                      activeInputShiftInfo.lateToleranceMinutes
-                    );
-                    return (
-                      <div
-                        className={`px-3 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 ${
-                          evalRes.isLate
-                            ? 'bg-amber-50 border-amber-200 text-amber-900'
-                            : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      const evalLate = inputCheckIn
+                        ? evaluateLateness(
+                            inputCheckIn,
+                            activeInputShiftInfo.shiftStart,
+                            activeInputShiftInfo.lateToleranceMinutes
+                          )
+                        : { rawLateMinutes: 0, isLate: false };
+                      const evalEarly =
+                        inputCheckOut && activeInputShiftInfo.shiftEnd
+                          ? evaluateEarlyLeave(
+                              inputCheckOut,
+                              activeInputShiftInfo.shiftEnd,
+                              activeInputShiftInfo.shiftStart
+                            )
+                          : { rawEarlyMinutes: 0, isEarlyLeave: false };
+                      const hasShortage = evalLate.isLate || evalEarly.isEarlyLeave;
+                      const summaryParts: string[] = [];
+                      if (evalLate.isLate) {
+                        summaryParts.push(`Terlambat +${evalLate.rawLateMinutes} mnt`);
+                      } else if (evalLate.rawLateMinutes > 0) {
+                        summaryParts.push(`Masuk dalam toleransi (+${evalLate.rawLateMinutes} mnt)`);
+                      }
+                      if (evalEarly.isEarlyLeave) {
+                        summaryParts.push(`Pulang Cepat -${evalEarly.rawEarlyMinutes} mnt`);
+                      }
+                      if (summaryParts.length === 0) {
+                        summaryParts.push('Tepat Waktu');
+                      }
+                      return (
+                        <div
+                          className={`px-3 py-2 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                            evalEarly.isEarlyLeave && !evalLate.isLate
+                              ? 'bg-orange-50 border-orange-200 text-orange-900'
+                              : hasShortage
+                              ? 'bg-amber-50 border-amber-200 text-amber-900'
+                              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          }`}
+                        >
+                          <span>
+                            {activeInputShiftInfo.shiftName}{' '}
+                            <span className="font-mono font-semibold">
+                              {activeInputShiftInfo.shiftStart}–{activeInputShiftInfo.shiftEnd}
+                            </span>
+                            {activeInputShiftInfo.lateToleranceMinutes > 0
+                              ? ` (toleransi ${activeInputShiftInfo.lateToleranceMinutes} mnt)`
+                              : ''}
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {summaryParts.join(' · ')}
+                          </span>
+                        </div>
+                      );
+                    })()}
+                </div>
+              )}
+
+              {(inputStatus === 'terlambat' ||
+                (inputStatus === 'pulang_cepat' &&
+                  (Boolean(inputLateReason.trim()) ||
+                    Boolean(inputLateProofPhoto) ||
+                    (Boolean(activeInputShiftInfo?.shiftStart && inputCheckIn) &&
+                      evaluateLateness(
+                        inputCheckIn,
+                        activeInputShiftInfo!.shiftStart,
+                        activeInputShiftInfo!.lateToleranceMinutes
+                      ).isLate)))) && (
+                <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-xl space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-amber-950">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Camera className="w-4 h-4 text-amber-700" />
+                      <span>Alasan &amp; Foto Bukti Keterlambatan</span>
+                    </span>
+                    <span className="text-[11px] font-semibold bg-white border border-amber-200 px-2 py-0.5 rounded text-amber-800">
+                      Opsional
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={inputLateReason}
+                    onChange={(e) => setInputLateReason(e.target.value)}
+                    placeholder="Tulis alasan keterlambatan (contoh: macet di tol, kendaraan bermasalah)..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-amber-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-600/20 focus:border-amber-600"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {LATE_REASON_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setInputLateReason(preset)}
+                        className={`px-2 py-0.5 text-[11px] rounded border cursor-pointer ${
+                          inputLateReason === preset
+                            ? 'bg-amber-700 text-white border-amber-700'
+                            : 'bg-white text-amber-900 border-amber-200 hover:bg-amber-100'
                         }`}
                       >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-950 bg-white border border-amber-300 rounded-lg hover:bg-amber-100/70 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5 text-amber-700" />
                         <span>
-                          {activeInputShiftInfo.shiftName}{' '}
-                          <span className="font-mono font-semibold">
-                            {activeInputShiftInfo.shiftStart}–{activeInputShiftInfo.shiftEnd}
-                          </span>
-                          {activeInputShiftInfo.lateToleranceMinutes > 0
-                            ? ` (toleransi ${activeInputShiftInfo.lateToleranceMinutes} mnt)`
-                            : ''}
+                          {inputPhotoBusy
+                            ? 'Mengompresi foto...'
+                            : inputLateProofPhoto
+                            ? 'Ganti Foto Bukti'
+                            : 'Unggah Foto Bukti'}
                         </span>
-                        <span className="font-mono font-semibold tabular-nums">
-                          {evalRes.isLate
-                            ? `Terlambat +${evalRes.rawLateMinutes} menit`
-                            : evalRes.rawLateMinutes > 0
-                            ? `Dalam toleransi (+${evalRes.rawLateMinutes} mnt)`
-                            : 'Tepat Waktu'}
-                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={inputPhotoBusy}
+                          onChange={handleLateProofFileChange}
+                          className="hidden"
+                        />
+                      </label>
+                      {inputLateProofPhoto && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPhotoPreviewModal({
+                                title: `Preview Foto Bukti · ${selectedInputEmployee?.name || 'Karyawan'}`,
+                                subtitle: `${inputDate} · Masuk ${inputCheckIn || '—'}`,
+                                reason: inputLateReason.trim() || inputNotes.trim(),
+                                photoUrl: inputLateProofPhoto,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-blue-700 bg-white border border-blue-200 rounded-lg hover:bg-blue-50 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Perbesar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInputLateProofPhoto('');
+                              setInputPhotoError(null);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus Foto</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {inputPhotoError && (
+                      <p className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                        {inputPhotoError}
+                      </p>
+                    )}
+                    {inputLateProofPhoto && (
+                      <div className="flex items-center gap-3 p-2 bg-white border border-amber-200 rounded-lg">
+                        <img
+                          src={inputLateProofPhoto}
+                          alt="Foto bukti keterlambatan"
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-16 object-cover rounded border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0 text-[11px] text-slate-600">
+                          <div className="font-semibold text-slate-800">
+                            Foto bukti siap disimpan
+                          </div>
+                          <div>
+                            Otomatis dikompresi agar ringan &amp; tersinkron ke Log serta Rekap Keterlambatan.
+                          </div>
+                        </div>
                       </div>
-                    );
-                  })()}
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -3410,6 +3853,56 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
             : undefined
         }
       />
+
+      {/* Lightbox Preview Foto Bukti Keterlambatan */}
+      {photoPreviewModal && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-950/75 no-print"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPhotoPreviewModal(null)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h4 className="font-display text-sm font-semibold text-slate-900 truncate">
+                  {photoPreviewModal.title}
+                </h4>
+                {photoPreviewModal.subtitle && (
+                  <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
+                    {photoPreviewModal.subtitle}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoPreviewModal(null)}
+                aria-label="Tutup pratinjau foto"
+                className="p-1.5 text-slate-500 hover:text-slate-800 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-900 flex items-center justify-center max-h-[68vh] overflow-hidden">
+              <img
+                src={photoPreviewModal.photoUrl}
+                alt={photoPreviewModal.title}
+                referrerPolicy="no-referrer"
+                className="max-h-[62vh] w-auto object-contain rounded-lg"
+              />
+            </div>
+            {photoPreviewModal.reason && (
+              <div className="px-4 py-3 bg-amber-50 border-t border-amber-200 text-xs text-amber-950">
+                <span className="font-semibold">Alasan: </span>
+                {photoPreviewModal.reason}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

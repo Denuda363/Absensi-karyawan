@@ -2,7 +2,9 @@ import React from 'react';
 import {
   ArrowRight,
   Bell,
+  CalendarDays,
   CalendarRange,
+  Camera,
   ChevronLeft,
   CircleDollarSign,
   Clock,
@@ -329,28 +331,28 @@ export const FigureDashboardAndNotif: React.FC = () => (
 /* 4.1 TIGA CARA INPUT ABSENSI DI MATRIKS */
 export const FigureMatrixInputMethods: React.FC = () => (
   <VisualBox
-    title="Tiga Cara Mudah Mengisi Absensi Karyawan di Matriks Daftar Hadir"
-    caption="Gambar 4.1 — Pengisian absensi dapat dilakukan lewat Formulir Lengkap (1), Mode Klik Sel Cepat (2), atau Tombol Keyboard (4)."
+    title="Tiga Cara Mudah Mengisi Absensi, Alasan & Foto Bukti Telat, serta Pulang Cepat"
+    caption="Gambar 4.1 — Pengisian dapat dilakukan lewat Formulir Lengkap (1, lengkap dengan alasan & foto bukti telat), Mode Klik Sel (2), atau Keyboard (4)."
     legends={[
-      { num: 1, text: 'Klik Input Absensi untuk mengisi jam masuk, jam pulang, lembur, dan alasan izin telat.' },
-      { num: 2, text: 'Pilih status di bilah Mode Klik Sel, lalu klik langsung kotak tanggal di tabel (3).', tone: 'emerald' },
-      { num: 3, text: 'Klik kotak tanggal mana saja pada baris karyawan untuk mengubah status hari itu.' },
-      { num: 4, text: 'Sorot kotak tanggal lalu tekan huruf H, T, I, S, A, L, atau Delete di keyboard.', tone: 'amber' },
+      { num: 1, text: 'Klik Input Absensi untuk isi jam datang/pulang, alasan & upload foto bukti telat, izin telat, atau pulang cepat.' },
+      { num: 2, text: 'Pilih status di Mode Klik Sel (H, T, Plg Cepat P, I, S, A, L), lalu klik langsung kotak tanggal (3).', tone: 'emerald' },
+      { num: 3, text: 'Klik kotak tanggal mana saja pada baris karyawan (klik kanan untuk edit jam, alasan, & foto bukti).' },
+      { num: 4, text: 'Sorot kotak tanggal lalu tekan huruf H, T, P, I, S, A, L, atau Delete di keyboard.', tone: 'amber' },
     ]}
   >
-    <div className="space-y-2.5 text-[10px]">
+    <div className="space-y-2 text-[10px]">
       <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200">
         <div className="flex items-center gap-1.5">
           <span className="px-2.5 py-1 rounded-lg bg-blue-700 text-white font-bold inline-flex items-center gap-1.5">
-            <PinBadge num={1} tone="amber" /> + Input Absensi / Izin Telat
+            <PinBadge num={1} tone="amber" /> + Input Absensi / Foto Telat
           </span>
         </div>
-        <div className="flex items-center gap-1.5 bg-white px-2 py-1 rounded-lg border border-emerald-300">
+        <div className="flex flex-wrap items-center gap-1 bg-white px-2 py-1 rounded-lg border border-emerald-300">
           <PinBadge num={2} tone="emerald" />
-          <span className="font-bold text-emerald-900">Mode Klik Sel:</span>
+          <span className="font-bold text-emerald-900">Mode Klik:</span>
           <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold">Hadir (H)</span>
-          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Sakit (S)</span>
-          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">Izin (I)</span>
+          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold">Telat (T)</span>
+          <span className="px-1.5 py-0.5 rounded bg-orange-100 text-orange-900 font-bold">Plg Cpt (P)</span>
         </div>
       </div>
 
@@ -358,7 +360,7 @@ export const FigureMatrixInputMethods: React.FC = () => (
         <div className="bg-slate-900 text-white px-2.5 py-1.5 flex items-center justify-between">
           <span className="font-bold">Tabel Matriks Daftar Hadir Bulanan</span>
           <span className="inline-flex items-center gap-1.5 text-[9.5px] text-amber-300">
-            <PinBadge num={4} tone="amber" /> Pintasan Keyboard: Tekan H / T / I / S / A / L
+            <PinBadge num={4} tone="amber" /> Keyboard: H / T / P / I / S / A / L
           </span>
         </div>
         <table className="w-full border-collapse text-center font-mono text-[10px]">
@@ -376,8 +378,12 @@ export const FigureMatrixInputMethods: React.FC = () => (
             <tr>
               <td className="py-1.5 px-2.5 text-left font-sans font-bold text-slate-900">Andi Pratama</td>
               <td className="p-1"><span className="block py-1 rounded bg-emerald-100 text-emerald-900 font-bold">H</span></td>
-              <td className="p-1"><span className="block py-1 rounded bg-amber-100 text-amber-900 font-bold">T</span></td>
-              <td className="p-1"><span className="block py-1 rounded bg-slate-200 text-slate-700 font-bold">L</span></td>
+              <td className="p-1">
+                <span className="inline-flex items-center justify-center gap-1 w-full py-1 rounded bg-amber-100 text-amber-900 font-bold">
+                  T <Camera className="w-2.5 h-2.5 text-amber-700" />
+                </span>
+              </td>
+              <td className="p-1"><span className="block py-1 rounded bg-orange-100 text-orange-900 font-bold">P</span></td>
               <td className="p-1">
                 <span className="inline-flex items-center justify-center gap-1 w-full py-1 rounded bg-emerald-100 text-emerald-900 font-bold ring-2 ring-blue-600">
                   H <PinBadge num={3} />
@@ -400,20 +406,20 @@ export const FigureMatrixInputMethods: React.FC = () => (
   </VisualBox>
 );
 
-/* 4.2 UBAH WARNA MATRIKS LANGSUNG & EKSPOR */
+/* 4.2 UBAH WARNA MATRIKS LANGSUNG, KALENDER LIBUR & EKSPOR */
 export const FigureMatrixColorAndExport: React.FC = () => (
   <VisualBox
-    title="Cara Mengubah Warna Matriks Langsung di Keterangan serta Cetak / Ekspor Excel"
-    caption="Gambar 4.2 — Klik baris warna pada panel Keterangan di sisi kiri matriks untuk mengganti warna tampilan, cetak, dan Excel sekaligus."
+    title="Ubah Warna di Keterangan, Ikon Kalender Libur Nasional, Log Bukti Foto, & Ekspor"
+    caption="Gambar 4.2 — Klik status di Keterangan (1) untuk ganti warna, buka ikon Kalender (3) untuk cek libur nasional, dan lihat foto bukti di Log (4)."
     legends={[
-      { num: 1, text: 'Saat Admin Absensi aktif, klik salah satu baris pada panel Keterangan di sebelah kiri matriks.' },
-      { num: 2, text: 'Pilih warna kotak dan warna huruf yang diinginkan di jendela pemilih warna, lalu simpan.', tone: 'amber' },
-      { num: 3, text: 'Gunakan tab Log Absensi untuk melihat jam datang, jam pulang, dan catatan harian.', tone: 'emerald' },
-      { num: 4, text: 'Klik Cetak untuk kertas A4 mendatar (Landscape) atau Ekspor Excel (.xlsx).' },
+      { num: 1, text: 'Klik baris status di panel Keterangan (termasuk Terlambat T & Pulang Cepat P) untuk ganti warna.' },
+      { num: 2, text: 'Pilih warna kotak dan huruf pada jendela warna (2), lalu Simpan untuk layar, cetak, & Excel.', tone: 'amber' },
+      { num: 3, text: 'Klik ikon Kalender di atas Matriks untuk melihat kalender penuh beserta Hari Libur Nasional.', tone: 'emerald' },
+      { num: 4, text: 'Buka tab Log Absensi untuk cek jam masuk/pulang, alasan telat & foto bukti, Cetak, atau Ekspor Excel.' },
     ]}
   >
     <div className="grid grid-cols-12 gap-3 items-stretch text-[10px]">
-      <div className="col-span-6 rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
+      <div className="col-span-6 rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1">
         <div className="flex items-center justify-between font-bold text-slate-900 pb-1 border-b border-slate-200">
           <span className="flex items-center gap-1.5">
             <Palette className="w-3.5 h-3.5 text-blue-700" /> Panel Keterangan
@@ -422,8 +428,8 @@ export const FigureMatrixColorAndExport: React.FC = () => (
         </div>
         {[
           { code: 'H', label: 'Hadir Tepat Waktu', bg: '#DCFCE7', fg: '#166534' },
-          { code: 'T', label: 'Terlambat', bg: '#FEF3C7', fg: '#92400E' },
-          { code: 'I', label: 'Izin Resmi', bg: '#DBEAFE', fg: '#1E40AF' },
+          { code: 'T', label: 'Terlambat (+Alasan/Foto)', bg: '#FEF3C7', fg: '#92400E' },
+          { code: 'P', label: 'Pulang Cepat', bg: '#FFEDD5', fg: '#9A3412' },
           { code: 'L', label: 'Libur Karyawan', bg: '#E2E8F0', fg: '#334155' },
         ].map((item, idx) => (
           <div
@@ -447,33 +453,33 @@ export const FigureMatrixColorAndExport: React.FC = () => (
       </div>
 
       <div className="col-span-6 flex flex-col justify-between gap-2">
-        <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 space-y-1.5">
+        <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-2 space-y-1.5">
           <div className="flex items-center justify-between font-bold text-amber-950">
-            <span>Jendela Pemilih Warna</span>
+            <span>Pemilih Warna Status</span>
             <PinBadge num={2} tone="amber" />
           </div>
-          <div className="flex items-center gap-2">
-            <span className="w-6 h-6 rounded bg-emerald-500 border border-white shadow-2xs" />
-            <span className="w-6 h-6 rounded bg-sky-500 border border-white shadow-2xs" />
-            <span className="w-6 h-6 rounded bg-amber-400 border border-white shadow-2xs" />
-            <span className="w-6 h-6 rounded bg-rose-500 border border-white shadow-2xs" />
-            <span className="ml-auto px-2 py-1 rounded bg-slate-900 text-white font-semibold text-[9px]">
+          <div className="flex items-center gap-1.5">
+            <span className="w-5 h-5 rounded bg-emerald-500 border border-white shadow-2xs" />
+            <span className="w-5 h-5 rounded bg-amber-400 border border-white shadow-2xs" />
+            <span className="w-5 h-5 rounded bg-orange-500 border border-white shadow-2xs" />
+            <span className="w-5 h-5 rounded bg-sky-500 border border-white shadow-2xs" />
+            <span className="ml-auto px-2 py-0.5 rounded bg-slate-900 text-white font-semibold text-[9px]">
               Simpan
             </span>
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-2.5 space-y-2">
-          <div className="flex items-center justify-between">
+        <div className="rounded-lg border border-slate-200 bg-white p-2 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="px-2 py-1 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold inline-flex items-center gap-1">
-              Tab Log Absensi <PinBadge num={3} tone="emerald" />
+              <CalendarDays className="w-3 h-3" /> Kalender Libur <PinBadge num={3} tone="emerald" />
             </span>
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 text-white font-semibold">
-              <Printer className="w-3 h-3" /> Cetak / Excel <PinBadge num={4} />
+              <Printer className="w-3 h-3" /> Log / Cetak <PinBadge num={4} />
             </span>
           </div>
-          <div className="text-[9.5px] text-slate-600">
-            Warna yang diubah langsung berlaku pada layar, hasil cetak PDF, dan file Excel.
+          <div className="text-[9.5px] text-slate-600 leading-snug">
+            Ikon Kalender menampilkan libur nasional lengkap; tab Log menampilkan tombol Foto Bukti Telat.
           </div>
         </div>
       </div>
@@ -627,27 +633,27 @@ export const FigureDayOffAndCalendar: React.FC = () => (
   </VisualBox>
 );
 
-/* 7.1 REKAP BULANAN & CICILAN KETERLAMBATAN */
+/* 7.1 REKAP BULANAN, PULANG CEPAT & GANTI KEKURANGAN JAM */
 export const FigureRecapAndLateSettlement: React.FC = () => (
   <VisualBox
-    title="Alur Penghitungan Keterlambatan dan Pilihan Penggantian (Cicilan)"
-    caption="Gambar 7.1 — Sistem menghitung selisih menit keterlambatan otomatis (1) lalu menyediakan dua cara penyelesaian (2 & 3)."
+    title="Hitung Telat & Pulang Cepat, Alasan + Foto Bukti, dan Ganti Jam (Awal / Akhir Shift)"
+    caption="Gambar 7.1 — Sistem menghitung total menit kurang jam (1), menampilkan alasan & foto bukti telat, serta menyediakan ganti jam awal/akhir shift (2) atau potong gaji (3)."
     legends={[
-      { num: 1, text: 'Menit telat dihitung dari jam datang dikurangi jam mulai shift dan batas toleransi.' },
-      { num: 2, text: 'Metode Tambahan Jam Kerja: karyawan menambah jam kerja di hari tertentu untuk melunasi telat.' },
-      { num: 3, text: 'Metode Potongan Gaji: menit telat diubah ke potongan rupiah dan otomatis masuk ke Rekap Gaji.', tone: 'emerald' },
+      { num: 1, text: 'Total kurang jam menggabungkan menit terlambat (setelah toleransi) dan menit pulang lebih awal + bukti foto.' },
+      { num: 2, text: 'Tambahan Jam Kerja dapat ditempatkan di Awal Shift (datang lebih awal) atau Akhir Shift (pulang lebih lama).' },
+      { num: 3, text: 'Potongan Gaji: sisa menit kekurangan dikonversi ke rupiah dan langsung masuk ke Rekap Gaji.', tone: 'emerald' },
     ]}
   >
     <div className="grid grid-cols-12 gap-2.5 items-stretch text-[10px]">
       <div className="col-span-4 p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-col justify-between">
         <div className="flex items-center justify-between font-bold text-slate-900">
-          <span>Perhitungan Otomatis</span>
+          <span>Kurang Jam + Bukti</span>
           <PinBadge num={1} />
         </div>
-        <div className="mt-1.5 space-y-1 text-[9.5px] text-slate-700">
-          <div>Shift Pagi: <strong>08:00</strong> (+ Toleransi 10 mnt)</div>
-          <div>Jam Datang: <strong>08:25</strong></div>
-          <div className="pt-1 font-bold text-amber-800">Hasil: Terlambat 15 Menit</div>
+        <div className="mt-1 space-y-0.5 text-[9.5px] text-slate-700">
+          <div>Telat: <strong>08:25</strong> (+15 mnt) · Foto</div>
+          <div>Plg Cepat: <strong>16:30</strong> (-30 mnt)</div>
+          <div className="pt-0.5 font-bold text-amber-800">Total Kurang: 45 Menit</div>
         </div>
       </div>
 
@@ -661,8 +667,8 @@ export const FigureRecapAndLateSettlement: React.FC = () => (
             <span>Ganti Jam Kerja</span>
             <PinBadge num={2} />
           </div>
-          <div className="text-[9.5px] text-blue-900 mt-1 leading-snug">
-            Isi tanggal &amp; jam lembur pengganti (misal 17:00–17:15) untuk melunasi menit telat tanpa potong gaji.
+          <div className="text-[9px] text-blue-900 mt-1 leading-snug">
+            Pilih <strong>Awal Shift</strong> (misal 07:15–08:00) atau <strong>Akhir Shift</strong> (17:00–17:45) untuk melunasi kekurangan.
           </div>
         </div>
 
@@ -671,8 +677,8 @@ export const FigureRecapAndLateSettlement: React.FC = () => (
             <span>Potongan Gaji</span>
             <PinBadge num={3} tone="emerald" />
           </div>
-          <div className="text-[9.5px] text-emerald-900 mt-1 leading-snug">
-            Nominal potongan (Rp) langsung dikirim ke modul Rekap Gaji bulan tersebut.
+          <div className="text-[9px] text-emerald-900 mt-1 leading-snug">
+            Nominal potongan (Rp) otomatis terbaca oleh modul Rekap Gaji bulan berjalan.
           </div>
         </div>
       </div>

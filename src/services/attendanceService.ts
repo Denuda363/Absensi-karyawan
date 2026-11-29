@@ -166,6 +166,8 @@ export async function createAttendanceRecord(payload: {
   checkOut: string;
   overtimeHours: number;
   notes: string;
+  lateReason?: string;
+  lateProofPhoto?: string;
   latePermitReason?: string;
   latePermitEstimatedArrival?: string;
   latePermitApprovedBy?: string;
@@ -201,7 +203,7 @@ export async function createAttendanceRecord(payload: {
     severity:
       rec.status === 'alpha'
         ? 'danger'
-        : rec.status === 'terlambat'
+        : rec.status === 'terlambat' || rec.status === 'pulang_cepat'
           ? 'warning'
           : 'success',
     actionType: 'create_attendance',
@@ -220,6 +222,8 @@ export async function updateAttendanceRecord(
     checkOut?: string;
     overtimeHours?: number;
     notes?: string;
+    lateReason?: string;
+    lateProofPhoto?: string;
     latePermitReason?: string;
     latePermitEstimatedArrival?: string;
     latePermitApprovedBy?: string;
@@ -256,7 +260,7 @@ export async function updateAttendanceRecord(
     severity:
       rec.status === 'alpha'
         ? 'danger'
-        : rec.status === 'terlambat'
+        : rec.status === 'terlambat' || rec.status === 'pulang_cepat'
           ? 'warning'
           : 'info',
     actionType: 'update_attendance',

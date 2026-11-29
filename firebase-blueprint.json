@@ -241,7 +241,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["hadir", "terlambat", "izin_terlambat", "izin", "sakit", "alpha", "libur"]
+          "enum": ["hadir", "terlambat", "izin_terlambat", "pulang_cepat", "izin", "sakit", "alpha", "libur"]
         },
         "checkIn": {
           "type": "string",
@@ -263,6 +263,15 @@
         "notes": {
           "type": "string",
           "maxLength": 300
+        },
+        "lateReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "lateProofPhoto": {
+          "type": "string",
+          "maxLength": 260000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$|^$"
         },
         "latePermitReason": {
           "type": "string",

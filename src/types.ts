@@ -2,6 +2,7 @@ export type AttendanceStatus =
   | 'hadir'
   | 'terlambat'
   | 'izin_terlambat'
+  | 'pulang_cepat'
   | 'izin'
   | 'sakit'
   | 'alpha'
@@ -70,6 +71,7 @@ export interface MatrixColorSettings {
   hadir: MatrixColorPair;
   terlambat: MatrixColorPair;
   izinTerlambat: MatrixColorPair;
+  pulangCepat: MatrixColorPair;
   izin: MatrixColorPair;
   sakit: MatrixColorPair;
   alpha: MatrixColorPair;
@@ -83,6 +85,7 @@ export const DEFAULT_MATRIX_COLORS: MatrixColorSettings = {
   hadir: { bg: '#548235', text: '#FFFFFF' },
   terlambat: { bg: '#D97706', text: '#FFFFFF' },
   izinTerlambat: { bg: '#0F766E', text: '#FFFFFF' },
+  pulangCepat: { bg: '#EA580C', text: '#FFFFFF' },
   izin: { bg: '#FFF2CC', text: '#833C0C' },
   sakit: { bg: '#4338CA', text: '#FFFFFF' },
   alpha: { bg: '#C00000', text: '#FFFFFF' },
@@ -109,6 +112,7 @@ export const MATRIX_COLOR_PRESETS: {
       hadir: { bg: '#0F766E', text: '#FFFFFF' },
       terlambat: { bg: '#D97706', text: '#FFFFFF' },
       izinTerlambat: { bg: '#0284C7', text: '#FFFFFF' },
+      pulangCepat: { bg: '#E11D48', text: '#FFFFFF' },
       izin: { bg: '#E0F2FE', text: '#0369A1' },
       sakit: { bg: '#6366F1', text: '#FFFFFF' },
       alpha: { bg: '#DC2626', text: '#FFFFFF' },
@@ -125,6 +129,7 @@ export const MATRIX_COLOR_PRESETS: {
       hadir: { bg: '#DCFCE7', text: '#166534' },
       terlambat: { bg: '#FEF3C7', text: '#92400E' },
       izinTerlambat: { bg: '#CCFBF1', text: '#115E59' },
+      pulangCepat: { bg: '#FFEDD5', text: '#9A3412' },
       izin: { bg: '#E0F2FE', text: '#075985' },
       sakit: { bg: '#EDE9FE', text: '#5B21B6' },
       alpha: { bg: '#FEE2E2', text: '#991B1B' },
@@ -141,6 +146,7 @@ export const MATRIX_COLOR_PRESETS: {
       hadir: { bg: '#15803D', text: '#FFFFFF' },
       terlambat: { bg: '#EA580C', text: '#FFFFFF' },
       izinTerlambat: { bg: '#0E7490', text: '#FFFFFF' },
+      pulangCepat: { bg: '#C2410C', text: '#FFFFFF' },
       izin: { bg: '#FACC15', text: '#111827' },
       sakit: { bg: '#7E22CE', text: '#FFFFFF' },
       alpha: { bg: '#B91C1C', text: '#FFFFFF' },
@@ -173,6 +179,7 @@ export function normalizeMatrixColors(
     hadir: pickPair(src.hadir, DEFAULT_MATRIX_COLORS.hadir),
     terlambat: pickPair(src.terlambat, DEFAULT_MATRIX_COLORS.terlambat),
     izinTerlambat: pickPair(src.izinTerlambat, DEFAULT_MATRIX_COLORS.izinTerlambat),
+    pulangCepat: pickPair(src.pulangCepat, DEFAULT_MATRIX_COLORS.pulangCepat),
     izin: pickPair(src.izin, DEFAULT_MATRIX_COLORS.izin),
     sakit: pickPair(src.sakit, DEFAULT_MATRIX_COLORS.sakit),
     alpha: pickPair(src.alpha, DEFAULT_MATRIX_COLORS.alpha),
@@ -235,6 +242,15 @@ export interface Employee {
   updatedAt?: string;
 }
 
+export const LATE_REASON_PRESETS = [
+  'Macet di jalan',
+  'Kendala kendaraan / mogok',
+  'Cuaca hujan deras',
+  'Urusan keluarga mendadak',
+  'Sakit ringan / ke klinik',
+  'Bangun kesiangan',
+] as const;
+
 export interface AttendanceRecord {
   id: string;
   employeeId: string;
@@ -246,6 +262,8 @@ export interface AttendanceRecord {
   checkOut: string; // HH:mm or ''
   overtimeHours: number;
   notes: string;
+  lateReason?: string;
+  lateProofPhoto?: string; // Compressed JPEG/PNG/WebP data URL
   latePermitReason?: string;
   latePermitEstimatedArrival?: string; // HH:mm
   latePermitApprovedBy?: string;
@@ -458,6 +476,12 @@ export const ATTENDANCE_STATUS_META: Record<
     colorClass: 'text-teal-700',
     bgClass: 'bg-teal-50',
     borderClass: 'border-teal-200',
+  },
+  pulang_cepat: {
+    label: 'Pulang Cepat',
+    colorClass: 'text-orange-700',
+    bgClass: 'bg-orange-50',
+    borderClass: 'border-orange-200',
   },
   izin: {
     label: 'Izin',
@@ -675,6 +699,38 @@ export function calculateLatenessMinutes(checkIn: string, shiftStart: string): n
   const [sh, sm] = shiftStart.split(':').map(Number);
   if ([ih, im, sh, sm].some(isNaN)) return 0;
   const diff = ih * 60 + im - (sh * 60 + sm);
+  return diff > 0 ? diff : 0;
+}
+
+export function calculateEarlyLeaveMinutes(
+  checkOut: string,
+  shiftEnd: string,
+  shiftStart?: string
+): number {
+  if (!checkOut || !shiftEnd) return 0;
+  const [oh, om] = checkOut.split(':').map(Number);
+  const [eh, em] = shiftEnd.split(':').map(Number);
+  if ([oh, om, eh, em].some(isNaN)) return 0;
+  let outMin = oh * 60 + om;
+  let endMin = eh * 60 + em;
+
+  if (shiftStart) {
+    const [sh, sm] = shiftStart.split(':').map(Number);
+    if (!isNaN(sh) && !isNaN(sm)) {
+      const startMin = sh * 60 + sm;
+      const isOvernight = endMin <= startMin;
+      if (isOvernight) {
+        endMin += 24 * 60;
+        if (outMin < startMin) {
+          outMin += 24 * 60;
+        }
+      } else if (outMin < startMin - 120) {
+        return 0;
+      }
+    }
+  }
+
+  const diff = endMin - outMin;
   return diff > 0 ? diff : 0;
 }
 
@@ -959,6 +1015,18 @@ export function evaluateLateness(
   };
 }
 
+export function evaluateEarlyLeave(
+  checkOut: string,
+  shiftEnd: string,
+  shiftStart?: string
+): { rawEarlyMinutes: number; isEarlyLeave: boolean } {
+  const rawEarlyMinutes = calculateEarlyLeaveMinutes(checkOut, shiftEnd, shiftStart);
+  return {
+    rawEarlyMinutes,
+    isEarlyLeave: rawEarlyMinutes > 0,
+  };
+}
+
 export function getDaysInMonth(yearMonth: string): string[] {
   const parts = yearMonth.split('-').map(Number);
   if (parts.length !== 2 || parts.some(isNaN)) return [];
@@ -984,6 +1052,7 @@ export function statusToMatrixCode(status: AttendanceStatus): MatrixCellCode {
     case 'hadir':
     case 'terlambat':
     case 'izin_terlambat':
+    case 'pulang_cepat':
       return 'H';
     case 'izin':
       return 'I';

@@ -1379,6 +1379,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       { key: 'hadir', label: 'Hadir Tepat', sample: 'H' },
                       { key: 'terlambat', label: 'Terlambat', sample: 'H' },
                       { key: 'izinTerlambat', label: 'Izin Telat', sample: 'H' },
+                      { key: 'pulangCepat', label: 'Pulang Cepat', sample: 'H' },
                       { key: 'izin', label: 'Izin', sample: 'I' },
                       { key: 'sakit', label: 'Sakit', sample: 'S' },
                       { key: 'alpha', label: 'Alpha', sample: 'A' },
@@ -1611,6 +1612,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             </td>
                             <td
                               style={{ backgroundColor: matrixColors.izinTerlambat.bg, color: matrixColors.izinTerlambat.text }}
+                              className="border border-slate-400 text-center font-bold py-1"
+                            >
+                              H
+                            </td>
+                            <td
+                              style={{ backgroundColor: matrixColors.pulangCepat.bg, color: matrixColors.pulangCepat.text }}
                               className="border border-slate-400 text-center font-bold py-1"
                             >
                               H
