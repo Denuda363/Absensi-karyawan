@@ -46,6 +46,8 @@ import {
   SalaryRaiseRecord,
   ShiftConfig,
   unpackShiftFromNotes,
+  WarningLetter,
+  WarningLetterLevel,
 } from '../types';
 
 const app = initializeApp(firebaseConfig);
@@ -289,6 +291,7 @@ export const INSPECTABLE_COLLECTIONS = [
   'employees',
   'attendance',
   'lateSettlements',
+  'warningLetters',
   'payrollSettings',
   'payrollProfiles',
   'payrollAdjustments',
@@ -371,6 +374,7 @@ function buildAppSettingsDocData(settings: AppSettings) {
     industry: String(cp.industry || '').slice(0, 120),
     taxId: String(cp.taxId || '').slice(0, 60),
     nib: String(cp.nib || '').slice(0, 60),
+    sipa: String(cp.sipa || '').slice(0, 60),
     establishedYear: String(cp.establishedYear || '').slice(0, 10),
     phone: String(cp.phone || '').slice(0, 40),
     email: String(cp.email || '').slice(0, 100),
@@ -402,6 +406,7 @@ function buildAppSettingsDocData(settings: AppSettings) {
     companyName: String(settings.companyName || 'KARYAPRESENSI').trim().slice(0, 120) || 'KARYAPRESENSI',
     companySubtitle: String(settings.companySubtitle || 'HRIS PERUSAHAAN').trim().slice(0, 120),
     lateDeductionPerMinute: Math.max(0, Number(settings.lateDeductionPerMinute || 0)),
+    mealAllowancePerDay: Math.max(0, Math.round(Number(settings.mealAllowancePerDay ?? 10000))),
     shiftCount: shifts.length,
     shifts,
     companyProfile,
@@ -484,6 +489,45 @@ function buildLateSettlementDocData(ls: LateSettlement, existingCreatedAt?: unkn
     deductionAmount: Math.max(0, Number(ls.deductionAmount || 0)),
     notes: String(ls.notes || '').slice(0, 300),
     recordedBy: String(ls.recordedBy || 'Admin HR').trim().slice(0, 128) || 'Admin HR',
+    createdAt: existingCreatedAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
+function buildWarningLetterDocData(wl: WarningLetter, existingCreatedAt?: unknown) {
+  const docId = sanitizeFirestoreId(wl.id, 'sp');
+  const validLevel: WarningLetterLevel =
+    wl.level === 'SP-2' || wl.level === 'SP-3' || wl.level === 'Umum' ? wl.level : 'SP-1';
+  const cleanViolations = Array.isArray(wl.violations)
+    ? wl.violations.map((v) => String(v || '').trim().slice(0, 300)).filter(Boolean).slice(0, 20)
+    : [];
+  return {
+    id: docId,
+    letterNumber: (String(wl.letterNumber || 'No. 1/HRD/I/2026').trim() || 'No. 1/HRD/I/2026').slice(0, 80),
+    level: validLevel,
+    title: (String(wl.title || 'Surat Peringatan').trim() || 'Surat Peringatan').slice(0, 120),
+    employeeId: sanitizeFirestoreId(wl.employeeId || 'manual', 'emp'),
+    employeeName: (String(wl.employeeName || 'Karyawan').trim() || 'Karyawan').slice(0, 100),
+    employeePosition: String(wl.employeePosition || '').trim().slice(0, 80),
+    letterDate: /^\d{4}-\d{2}-\d{2}$/.test(String(wl.letterDate || '').trim())
+      ? String(wl.letterDate).trim()
+      : '',
+    city: String(wl.city || '').trim().slice(0, 80),
+    useBlankDate: Boolean(wl.useBlankDate),
+    companyHeaderName: (String(wl.companyHeaderName || 'Perusahaan').trim() || 'Perusahaan').slice(0, 120),
+    companyHeaderAddress: String(wl.companyHeaderAddress || '').trim().slice(0, 250),
+    companyHeaderLicense: String(wl.companyHeaderLicense || '').trim().slice(0, 120),
+    showLogo: Boolean(wl.showLogo),
+    recipientIntro: String(wl.recipientIntro || '').trim().slice(0, 300),
+    violationsIntro: String(wl.violationsIntro || '').trim().slice(0, 300),
+    violations: cleanViolations.length > 0 ? cleanViolations : ['Melanggar tata tertib perusahaan'],
+    closingParagraph1: String(wl.closingParagraph1 || '').trim().slice(0, 600),
+    closingParagraph2: String(wl.closingParagraph2 || '').trim().slice(0, 400),
+    recipientSignLabel: String(wl.recipientSignLabel || 'Penerima SP').trim().slice(0, 60),
+    issuerSignLabel: String(wl.issuerSignLabel || 'Pembuat SP').trim().slice(0, 60),
+    issuerName: String(wl.issuerName || 'Owner').trim().slice(0, 100),
+    notes: String(wl.notes || '').trim().slice(0, 300),
+    recordedBy: String(wl.recordedBy || 'Admin HR').trim().slice(0, 128) || 'Admin HR',
     createdAt: existingCreatedAt || serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -736,6 +780,7 @@ export interface AutoInitFirestorePayload {
   employees: Employee[];
   attendanceRecords: AttendanceRecord[];
   lateSettlements: LateSettlement[];
+  warningLetters?: WarningLetter[];
   payrollSettings?: PayrollSettings;
   payrollProfiles?: EmployeeSalaryProfile[];
   payrollAdjustments?: PayrollAdjustment[];
@@ -877,6 +922,31 @@ export async function autoInitializeFirestoreCollections(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'lateSettlements');
+  }
+
+  // 5b. Warning Letters
+  if (payload.warningLetters && payload.warningLetters.length > 0) {
+    try {
+      const wlSnap = await getDocs(collection(db, 'warningLetters'));
+      const existingMap = new Map<string, DocumentData>();
+      for (const d of wlSnap.docs) existingMap.set(d.id, d.data());
+      if (wlSnap.empty || force) {
+        const ops = payload.warningLetters.map((wl) => {
+          const docId = sanitizeFirestoreId(wl.id, 'sp');
+          return {
+            collectionName: 'warningLetters',
+            docId,
+            data: buildWarningLetterDocData(wl, existingMap.get(docId)?.createdAt),
+          };
+        });
+        if (ops.length > 0) {
+          syncedDocsCount += await commitBatchedWrites(ops);
+          if (wlSnap.empty) createdCollections.push('warningLetters');
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'warningLetters');
+    }
   }
 
   // 6. Payroll Settings
@@ -1153,6 +1223,7 @@ export interface PulledFirestoreState {
   employees: Employee[];
   attendanceRecords: AttendanceRecord[];
   lateSettlements: LateSettlement[];
+  warningLetters: WarningLetter[];
   payrollSettings: PayrollSettings | null;
   payrollProfiles: EmployeeSalaryProfile[];
   payrollAdjustments: PayrollAdjustment[];
@@ -1178,7 +1249,9 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
       settings = {
         companyName: String(d.companyName || 'KARYAPRESENSI'),
         companySubtitle: String(d.companySubtitle || 'HRIS PERUSAHAAN'),
-        lateDeductionPerMinute: Number(d.lateDeductionPerMinute || 1000),
+        lateDeductionPerMinute: Number(d.lateDeductionPerMinute ?? 1000),
+        mealAllowancePerDay:
+          d.mealAllowancePerDay !== undefined ? Number(d.mealAllowancePerDay) : 10000,
         shifts: Array.isArray(d.shifts) ? (d.shifts as ShiftConfig[]) : [],
         companyProfile: d.companyProfile ? (d.companyProfile as CompanyProfile) : undefined,
         ...(d.matrixColors ? { matrixColors: d.matrixColors as AppSettings['matrixColors'] } : {}),
@@ -1269,6 +1342,45 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'lateSettlements');
+  }
+
+  let warningLetters: WarningLetter[] = [];
+  try {
+    const snap = await getDocs(collection(db, 'warningLetters'));
+    warningLetters = snap.docs.map((d) => {
+      const x = d.data();
+      return {
+        id: String(x.id || d.id),
+        letterNumber: String(x.letterNumber || ''),
+        level:
+          x.level === 'SP-2' || x.level === 'SP-3' || x.level === 'Umum' ? x.level : 'SP-1',
+        title: String(x.title || 'Surat Peringatan'),
+        employeeId: String(x.employeeId || ''),
+        employeeName: String(x.employeeName || ''),
+        employeePosition: String(x.employeePosition || ''),
+        letterDate: String(x.letterDate || ''),
+        city: String(x.city || ''),
+        useBlankDate: Boolean(x.useBlankDate),
+        companyHeaderName: String(x.companyHeaderName || ''),
+        companyHeaderAddress: String(x.companyHeaderAddress || ''),
+        companyHeaderLicense: String(x.companyHeaderLicense || ''),
+        showLogo: Boolean(x.showLogo),
+        recipientIntro: String(x.recipientIntro || ''),
+        violationsIntro: String(x.violationsIntro || ''),
+        violations: Array.isArray(x.violations) ? x.violations.map(String) : [],
+        closingParagraph1: String(x.closingParagraph1 || ''),
+        closingParagraph2: String(x.closingParagraph2 || ''),
+        recipientSignLabel: String(x.recipientSignLabel || 'Penerima SP'),
+        issuerSignLabel: String(x.issuerSignLabel || 'Pembuat SP'),
+        issuerName: String(x.issuerName || 'Owner'),
+        notes: String(x.notes || ''),
+        recordedBy: String(x.recordedBy || 'Admin HR'),
+        createdAt: timestampToIso(x.createdAt),
+        updatedAt: timestampToIso(x.updatedAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'warningLetters');
   }
 
   let payrollSettings: PayrollSettings | null = null;
@@ -1502,6 +1614,7 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     employees,
     attendanceRecords,
     lateSettlements,
+    warningLetters,
     payrollSettings,
     payrollProfiles,
     payrollAdjustments,
@@ -1597,6 +1710,17 @@ export async function upsertLateSettlementFirestore(ls: LateSettlement): Promise
 
 export async function deleteLateSettlementFirestore(settlementId: string): Promise<void> {
   await removeDocIfAuthed('lateSettlements', sanitizeFirestoreId(settlementId, 'ls'));
+}
+
+export async function upsertWarningLetterFirestore(wl: WarningLetter): Promise<void> {
+  const docId = sanitizeFirestoreId(wl.id, 'sp');
+  await upsertDocWithImmutableCreatedAt('warningLetters', docId, (createdAt) =>
+    buildWarningLetterDocData(wl, createdAt)
+  );
+}
+
+export async function deleteWarningLetterFirestore(letterId: string): Promise<void> {
+  await removeDocIfAuthed('warningLetters', sanitizeFirestoreId(letterId, 'sp'));
 }
 
 export async function syncPayrollSettingsToFirestore(ps: PayrollSettings): Promise<void> {
@@ -1759,6 +1883,7 @@ export async function resetFirestoreData(
   let deletedDocs = 0;
   deletedDocs += await deleteAllDocsInFirestoreCollection('attendance');
   deletedDocs += await deleteAllDocsInFirestoreCollection('lateSettlements');
+  deletedDocs += await deleteAllDocsInFirestoreCollection('warningLetters');
 
   if (mode === 'except_employees' || mode === 'all') {
     deletedDocs += await deleteAllDocsInFirestoreCollection('payrollStatuses');
@@ -1837,6 +1962,7 @@ export interface FirestoreRealtimeSnapshotHandlers {
   onEmployees?: (employees: Employee[], meta: { isInitial: boolean }) => void;
   onAttendance?: (records: AttendanceRecord[], meta: { isInitial: boolean }) => void;
   onLateSettlements?: (settlements: LateSettlement[], meta: { isInitial: boolean }) => void;
+  onWarningLetters?: (letters: WarningLetter[], meta: { isInitial: boolean }) => void;
   onPayrollChanged?: (meta: { isInitial: boolean }) => void;
   onFinanceChanged?: (meta: { isInitial: boolean }) => void;
 }
@@ -2017,6 +2143,56 @@ export function subscribeFirestoreRealtime(
             };
           });
           handlers.onLateSettlements?.(list, { isInitial });
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.GET, path);
+        }
+      );
+      unsubs.push(unsub);
+    }
+
+    if (handlers.onWarningLetters) {
+      let initialized = false;
+      const path = 'warningLetters';
+      const unsub = onSnapshot(
+        collection(db, path),
+        (snap) => {
+          const isInitial = !initialized;
+          initialized = true;
+          if (snap.metadata.hasPendingWrites) return;
+          const list: WarningLetter[] = snap.docs.map((d) => {
+            const x = d.data();
+            return {
+              id: String(x.id || d.id),
+              letterNumber: String(x.letterNumber || ''),
+              level:
+                x.level === 'SP-2' || x.level === 'SP-3' || x.level === 'Umum' ? x.level : 'SP-1',
+              title: String(x.title || 'Surat Peringatan'),
+              employeeId: String(x.employeeId || ''),
+              employeeName: String(x.employeeName || ''),
+              employeePosition: String(x.employeePosition || ''),
+              letterDate: String(x.letterDate || ''),
+              city: String(x.city || ''),
+              useBlankDate: Boolean(x.useBlankDate),
+              companyHeaderName: String(x.companyHeaderName || ''),
+              companyHeaderAddress: String(x.companyHeaderAddress || ''),
+              companyHeaderLicense: String(x.companyHeaderLicense || ''),
+              showLogo: Boolean(x.showLogo),
+              recipientIntro: String(x.recipientIntro || ''),
+              violationsIntro: String(x.violationsIntro || ''),
+              violations: Array.isArray(x.violations) ? x.violations.map(String) : [],
+              closingParagraph1: String(x.closingParagraph1 || ''),
+              closingParagraph2: String(x.closingParagraph2 || ''),
+              recipientSignLabel: String(x.recipientSignLabel || 'Penerima SP'),
+              issuerSignLabel: String(x.issuerSignLabel || 'Pembuat SP'),
+              issuerName: String(x.issuerName || 'Owner'),
+              notes: String(x.notes || ''),
+              recordedBy: String(x.recordedBy || 'Admin HR'),
+              createdAt: timestampToIso(x.createdAt),
+              updatedAt: timestampToIso(x.updatedAt),
+            };
+          });
+          handlers.onWarningLetters?.(list, { isInitial });
         },
         (error) => {
           handleFirestoreError(error, OperationType.GET, path);

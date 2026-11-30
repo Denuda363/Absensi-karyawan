@@ -78,6 +78,7 @@ interface PayrollRecapViewProps {
   lateSettlements: LateSettlement[];
   settings: AppSettings;
   adminToken?: string | null;
+  isSuperuser?: boolean;
 }
 
 const DEFAULT_PAYROLL_SETTINGS: PayrollSettings = {
@@ -119,7 +120,9 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   lateSettlements,
   settings,
   adminToken,
+  isSuperuser = false,
 }) => {
+  const manualLockedRef = useRef<boolean>(false);
   // Security Gate State (token lives strictly in React memory; cleared on lock/unmount)
   const [payrollToken, setPayrollToken] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState<string>('');
@@ -239,6 +242,9 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   }, []);
 
   const handleForceLock = useCallback(async (reason?: string) => {
+    if (!reason) {
+      manualLockedRef.current = true;
+    }
     const activeToken = tokenRef.current;
     setPayrollToken(null);
     setPayrollData(null);
@@ -301,6 +307,34 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     return () => unsub();
   }, [payrollToken, loadPayrollData]);
 
+  useEffect(() => {
+    if (!isSuperuser) {
+      manualLockedRef.current = false;
+      return;
+    }
+    if (!adminToken || payrollToken || manualLockedRef.current) return;
+    let cancelled = false;
+    setUnlocking(true);
+    setUnlockError(null);
+    void unlockPayrollWithAdminSession(adminToken)
+      .then(async (result) => {
+        if (cancelled) return;
+        setPayrollToken(result.token);
+        setPinInput('');
+        setShowPin(false);
+        await loadPayrollData(result.token);
+      })
+      .catch(() => {
+        // keep lock screen on unexpected error
+      })
+      .finally(() => {
+        if (!cancelled) setUnlocking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuperuser, adminToken, payrollToken, loadPayrollData]);
+
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pinInput.trim()) {
@@ -311,6 +345,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     setUnlockError(null);
     try {
       const result = await unlockPayrollWithPin(pinInput.trim());
+      manualLockedRef.current = false;
       setPayrollToken(result.token);
       setPinInput('');
       setShowPin(false);
@@ -333,6 +368,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     setUnlockError(null);
     try {
       const result = await unlockPayrollWithAdminSession(adminToken);
+      manualLockedRef.current = false;
       setPayrollToken(result.token);
       setPinInput('');
       setShowPin(false);

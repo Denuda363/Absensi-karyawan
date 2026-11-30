@@ -18,6 +18,7 @@ import {
   clientSyncSupabaseDatabase,
   clientTestDatabaseConnection,
   clientTestSupabaseConnection,
+  clientUnlockDatabaseFromAdmin,
   clientUnlockDatabaseWithPin,
 } from './clientFallbackStore';
 
@@ -53,6 +54,23 @@ export async function unlockDatabaseWithPin(
         body: JSON.stringify({ pin }),
       }),
     () => clientUnlockDatabaseWithPin(pin)
+  );
+}
+
+export async function unlockDatabaseFromAdminSession(
+  adminToken: string
+): Promise<{ token: string; expiresAt: number }> {
+  return runDatabaseApi(
+    () =>
+      fetch('/api/database/unlock-from-admin', {
+        method: 'POST',
+        headers: {
+          'X-Admin-Token': adminToken,
+          'X-Attendance-Token': adminToken,
+          'X-Finance-Token': adminToken,
+        },
+      }),
+    () => clientUnlockDatabaseFromAdmin(adminToken)
   );
 }
 

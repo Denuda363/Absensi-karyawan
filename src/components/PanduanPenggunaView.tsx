@@ -25,6 +25,7 @@ import {
   FigureSettingsDualPin,
   FigureShiftAndMoveOff,
   FigureSystemWorkflow,
+  FigureWarningLetter,
 } from './ManualVisualGuides';
 
 interface PanduanPenggunaViewProps {
@@ -47,14 +48,15 @@ const BOOK_ANCHORS: BookSectionAnchor[] = [
   { id: 'bab-2-visual', shortLabel: 'Bab II (Langkah)', fullTitle: 'Bab II · Cara Membuka Mode Admin', page: '3' },
   { id: 'bab-3', shortLabel: 'Bab III', fullTitle: 'Bab III · Dashboard & Notifikasi', page: '4' },
   { id: 'bab-4', shortLabel: 'Bab IV (Input)', fullTitle: 'Bab IV · Mengisi Matriks Absensi', page: '5' },
-  { id: 'bab-4-warna', shortLabel: 'Bab IV (Warna)', fullTitle: 'Bab IV · Warna, Log & Ekspor', page: '6' },
+  { id: 'bab-4-warna', shortLabel: 'Bab IV (Warna)', fullTitle: 'Bab IV · Warna, Uang Makan & Ekspor', page: '6' },
   { id: 'bab-5', shortLabel: 'Bab V', fullTitle: 'Bab V · Jadwal Shift & Pindah Libur', page: '7' },
   { id: 'bab-6', shortLabel: 'Bab VI', fullTitle: 'Bab VI · Jadwal Libur & Karyawan', page: '8' },
-  { id: 'bab-7', shortLabel: 'Bab VII', fullTitle: 'Bab VII · Rekap & Cicil Telat', page: '9' },
-  { id: 'bab-8', shortLabel: 'Bab VIII', fullTitle: 'Bab VIII · Keuangan Perusahaan', page: '10' },
-  { id: 'bab-9', shortLabel: 'Bab IX', fullTitle: 'Bab IX · Rekap Gaji & Slip Gaji', page: '11' },
-  { id: 'bab-10', shortLabel: 'Bab X', fullTitle: 'Bab X · Profil & Pengaturan', page: '12' },
-  { id: 'bab-11', shortLabel: 'Bab XI', fullTitle: 'Bab XI · Penyelesaian Masalah', page: '13' },
+  { id: 'bab-7', shortLabel: 'Bab VII', fullTitle: 'Bab VII · Rekap & Ganti Jam', page: '9' },
+  { id: 'bab-8-sp', shortLabel: 'Bab VIII (SP)', fullTitle: 'Bab VIII · Surat Peringatan (SP)', page: '10' },
+  { id: 'bab-8', shortLabel: 'Bab IX', fullTitle: 'Bab IX · Keuangan Perusahaan', page: '11' },
+  { id: 'bab-9', shortLabel: 'Bab X', fullTitle: 'Bab X · Rekap Gaji & Slip Gaji', page: '12' },
+  { id: 'bab-10', shortLabel: 'Bab XI', fullTitle: 'Bab XI · Profil & Pengaturan', page: '13' },
+  { id: 'bab-11', shortLabel: 'Bab XII', fullTitle: 'Bab XII · Penyelesaian Masalah', page: '14' },
 ];
 
 interface TocEntry {
@@ -80,20 +82,22 @@ const TOC_ENTRIES: TocEntry[] = [
   { code: '3.2', title: 'Pop-Up Notifikasi Non-Blur dan Notifikasi HP/PC (Gambar 3.1)', page: '4', indent: true, anchorId: 'bab-3' },
   { code: 'BAB IV', title: 'Mencatat Kehadiran di Matriks Daftar Hadir', page: '5', anchorId: 'bab-4' },
   { code: '4.1', title: 'Kode Hadir, Pulang Cepat (P), & Input Foto Bukti Telat (Gambar 4.1)', page: '5', indent: true, anchorId: 'bab-4' },
-  { code: '4.2', title: 'Warna Keterangan, Kalender Libur Nasional, Log, & Ekspor (Gambar 4.2)', page: '6', indent: true, anchorId: 'bab-4-warna' },
+  { code: '4.2', title: 'Warna, Kalender Libur, Rekapan Uang Makan, & Excel (Gambar 4.2)', page: '6', indent: true, anchorId: 'bab-4-warna' },
   { code: 'BAB V', title: 'Mengatur Jadwal Shift dan Memindahkan Hari Libur', page: '7', anchorId: 'bab-5' },
   { code: '5.1', title: 'Penugasan Shift, Anti Double Shift, & Pindah Libur (Gambar 5.1)', page: '7', indent: true, anchorId: 'bab-5' },
   { code: 'BAB VI', title: 'Mengatur Jadwal Libur Individu dan Data Karyawan', page: '8', anchorId: 'bab-6' },
   { code: '6.1', title: 'Libur Rutin, Tanggal Khusus, Kalender, & Karyawan (Gambar 6.1)', page: '8', indent: true, anchorId: 'bab-6' },
   { code: 'BAB VII', title: 'Rekap Bulanan, Pulang Cepat, & Ganti Kekurangan Jam', page: '9', anchorId: 'bab-7' },
   { code: '7.1', title: 'Rekap Kurang Jam, Foto Bukti, & Ganti Awal/Akhir Shift (Gambar 7.1)', page: '9', indent: true, anchorId: 'bab-7' },
-  { code: 'BAB VIII', title: 'Mengelola Keuangan Perusahaan (PIN Keuangan)', page: '10', anchorId: 'bab-8' },
-  { code: '8.1', title: 'Kas Tunai, Rekening Bank, Transaksi, & Transfer (Gambar 8.1)', page: '10', indent: true, anchorId: 'bab-8' },
-  { code: 'BAB IX', title: 'Menghitung Rekap Gaji dan Mencetak Slip Gaji', page: '11', anchorId: 'bab-9' },
-  { code: '9.1', title: 'Gaji Pokok, Lembur, BPJS, Bayar Gaji, & Slip Resmi (Gambar 9.1)', page: '11', indent: true, anchorId: 'bab-9' },
-  { code: 'BAB X', title: 'Profil Perusahaan, Pengaturan PIN Ganda, dan Backup', page: '12', anchorId: 'bab-10' },
-  { code: '10.1', title: 'Profil Perusahaan, Shift, Ganti PIN, & Backup JSON (Gambar 10.1)', page: '12', indent: true, anchorId: 'bab-10' },
-  { code: 'BAB XI', title: 'Penyelesaian Masalah (Troubleshooting) dan Kolofon', page: '13', anchorId: 'bab-11' },
+  { code: 'BAB VIII', title: 'Surat Peringatan (SP) Resmi — Khusus Mode Admin', page: '10', anchorId: 'bab-8-sp' },
+  { code: '8.1', title: 'Pencarian Karyawan, Ukuran Kertas (A4/F4/Kustom), & Arsip (Gambar 8.1)', page: '10', indent: true, anchorId: 'bab-8-sp' },
+  { code: 'BAB IX', title: 'Mengelola Keuangan Perusahaan (PIN Keuangan)', page: '11', anchorId: 'bab-8' },
+  { code: '9.1', title: 'Kas Tunai, Rekening Bank, Transaksi, & Transfer (Gambar 9.1)', page: '11', indent: true, anchorId: 'bab-8' },
+  { code: 'BAB X', title: 'Menghitung Rekap Gaji dan Mencetak Slip Gaji', page: '12', anchorId: 'bab-9' },
+  { code: '10.1', title: 'Gaji Pokok, Lembur, BPJS, Bayar Gaji, & Slip Resmi (Gambar 10.1)', page: '12', indent: true, anchorId: 'bab-9' },
+  { code: 'BAB XI', title: 'Profil Perusahaan, Tarif Uang Makan, PIN Ganda, & Backup', page: '13', anchorId: 'bab-10' },
+  { code: '11.1', title: 'Profil (SIPA/NIB), Jam Shift, Uang Makan, Ganti PIN, & JSON (Gambar 11.1)', page: '13', indent: true, anchorId: 'bab-10' },
+  { code: 'BAB XII', title: 'Penyelesaian Masalah (Troubleshooting) dan Kolofon', page: '14', anchorId: 'bab-11' },
 ];
 
 interface SheetChromeProps {
@@ -619,10 +623,10 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   <strong>Bagian 2 — Jadwal Shift &amp; Libur:</strong> Berisi <em>Jadwal Shift</em> (dengan aturan anti-bentrok dan fitur pindah libur) serta <em>Jadwal Libur</em> individu dan data karyawan.
                 </li>
                 <li>
-                  <strong>Bagian 3 — Rekap, Gaji &amp; Keuangan:</strong> Berisi <em>Rekap Bulanan</em> (jam kerja, lembur, dan cicilan telat) yang terhubung ke <em>Keuangan Perusahaan</em> dan <em>Rekap Gaji</em>.
+                  <strong>Bagian 3 — Rekap, SP, Gaji &amp; Keuangan:</strong> Berisi <em>Rekap Bulanan</em> (jam kerja, lembur, dan cicilan telat) serta <em>Surat Peringatan (SP)</em> khusus Mode Admin Absensi, yang terhubung ke <em>Keuangan Perusahaan</em> dan <em>Rekap Gaji</em>.
                 </li>
                 <li>
-                  <strong>Bagian 4 — Profil, Panduan &amp; Pengaturan:</strong> Berisi <em>Profil Perusahaan</em>, <em>Panduan Pengguna</em> ini, serta <em>Pengaturan</em> jam shift, warna matriks, PIN, dan cadangan data.
+                  <strong>Bagian 4 — Profil, Panduan &amp; Pengaturan:</strong> Berisi <em>Profil Perusahaan</em>, <em>Panduan Pengguna</em> ini, serta <em>Pengaturan</em> jam shift, tarif uang makan harian, warna matriks, PIN ganda, dan cadangan data.
                 </li>
               </ul>
 
@@ -679,21 +683,21 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                       <td className="py-2 px-3 font-bold text-slate-900">Mode Biasa</td>
                       <td className="py-2 px-3 font-mono text-center">Tidak perlu</td>
                       <td className="py-2 px-3">
-                        Hanya melihat Dashboard, Matriks, Jadwal Shift, Jadwal Libur, Rekap Bulanan, Profil Perusahaan, dan Panduan Pengguna. Bisa cetak dan unduh Excel.
+                        Hanya melihat Dashboard, Matriks (termasuk rekapan uang makan), Jadwal Shift, Jadwal Libur, Rekap Bulanan, Profil Perusahaan, dan Panduan. Bisa cetak dan unduh Excel/PDF. Menu Surat Peringatan (SP), Pengaturan, Keuangan, dan Rekap Gaji disembunyikan.
                       </td>
                     </tr>
                     <tr className="bg-blue-50/50">
                       <td className="py-2 px-3 font-bold text-blue-950">Admin Absensi</td>
                       <td className="py-2 px-3 font-mono font-bold text-blue-900 text-center">1234</td>
                       <td className="py-2 px-3">
-                        Membuka tombol input/ubah/hapus Absensi, Data Karyawan, Jadwal Shift, Pindah Libur, Warna Matriks, Profil Perusahaan, serta menampilkan menu <strong>Pengaturan</strong>.
+                        Membuka tombol input/ubah/hapus Absensi, Data Karyawan, Jadwal Shift, Pindah Libur, menu <strong>Surat Peringatan (SP)</strong>, Warna Matriks, Profil Perusahaan, serta menu <strong>Pengaturan</strong>.
                       </td>
                     </tr>
                     <tr className="bg-emerald-50/50">
                       <td className="py-2 px-3 font-bold text-emerald-950">Admin Keuangan</td>
                       <td className="py-2 px-3 font-mono font-bold text-emerald-900 text-center">123456</td>
                       <td className="py-2 px-3">
-                        Menampilkan dan membuka dua menu rahasia: <strong>Keuangan Perusahaan</strong> dan <strong>Rekap Gaji Karyawan</strong>. Tidak dapat mengubah Pengaturan atau Absensi.
+                        Menampilkan dan membuka dua menu rahasia: <strong>Keuangan Perusahaan</strong> dan <strong>Rekap Gaji Karyawan</strong>. Tidak dapat mengubah Pengaturan, SP, atau Absensi.
                       </td>
                     </tr>
                   </tbody>
@@ -740,7 +744,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   <strong>Pilih Jenis Admin (atau Otomatis):</strong> Di jendela yang muncul (<em>lihat label ④ pada Gambar 2.1</em>), pilih tab <em>Otomatis</em> jika ingin sistem langsung mengenali PIN Anda, atau pilih langsung <em>Admin Absensi</em> / <em>Admin Keuangan</em>.
                 </li>
                 <li>
-                  <strong>Ketik Angka PIN lalu Aktifkan:</strong> Masukkan <strong>1234</strong> untuk membuka input absensi dan menu <strong>Pengaturan</strong> (<em>label ②</em>), atau masukkan <strong>123456</strong> untuk membuka menu <strong>Keuangan &amp; Gaji</strong> (<em>label ③</em>), lalu tekan tombol <strong>Verifikasi &amp; Aktifkan</strong>.
+                  <strong>Ketik Angka PIN lalu Aktifkan:</strong> Masukkan <strong>1234</strong> untuk membuka input absensi, menu <strong>Surat Peringatan (SP)</strong>, dan menu <strong>Pengaturan</strong> (<em>label ②</em>), atau masukkan <strong>123456</strong> untuk membuka menu <strong>Keuangan &amp; Gaji</strong> (<em>label ③</em>), lalu tekan tombol <strong>Verifikasi &amp; Aktifkan</strong>.
                 </li>
                 <li>
                   <strong>Membuka Kedua Peran Sekaligus:</strong> Setelah masuk sebagai Admin Absensi, Anda tetap dapat mengklik <strong>Buka Admin Keuangan</strong> di bawah Sidebar untuk mengaktifkan keduanya bersamaan, dan dapat mengunci salah satunya atau keluar semua saat selesai bekerja.
@@ -871,10 +875,10 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
 
             <section className="space-y-1">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                4.4 Ikon Kalender Libur Nasional, Foto Bukti di Log, Cetak, dan Excel
+                4.4 Ikon Kalender Libur Nasional, Log Bukti Foto, &amp; Rekapan Uang Makan 1 Bulan
               </h3>
               <p className="book-indent">
-                Klik ikon <strong>Kalender</strong> di bilah atas Matriks (<em>label ③</em>) untuk membuka kalender bulanan lengkap beserta daftar <strong>Hari Libur Nasional &amp; Cuti Bersama</strong> Indonesia; klik tanggal di dalamnya untuk melompat ke <em>Log Absensi</em> atau langsung <em>Input Absensi</em>. Pada sub-tab <strong>Log Absensi</strong> (<em>label ④</em>), Anda dapat memeriksa jam kerja, alasan keterlambatan, dan klik tombol <strong>Foto / Foto Bukti</strong> untuk memperbesar bukti foto telat, maupun memakai tombol <strong>Cetak</strong> (<em>Landscape</em>) dan <strong>Ekspor Excel (.xlsx)</strong>.
+                Klik ikon <strong>Kalender</strong> di bilah atas Matriks (<em>label ③</em>) untuk membuka kalender bulanan lengkap beserta daftar <strong>Hari Libur Nasional &amp; Cuti Bersama</strong> Indonesia; klik tanggal di dalamnya untuk melompat ke <em>Log Absensi</em> atau langsung <em>Input Absensi</em>. Pada sub-tab <strong>Log Absensi</strong> (<em>label ④</em>), Anda dapat memeriksa jam kerja, alasan keterlambatan, dan klik tombol <strong>Foto / Foto Bukti</strong> untuk memperbesar bukti foto telat. Saat mencetak (<strong>Cetak</strong> — <em>Landscape</em>) maupun klik <strong>Ekspor Excel (.xlsx)</strong>, sistem juga otomatis menyertakan tabel <strong>Rekapan Uang Makan Karyawan Dalam 1 Bulan</strong> berdasarkan jumlah hari hadir (<code>H</code>) dikalikan tarif uang makan harian dari menu Pengaturan.
               </p>
 
               <FigureMatrixColorAndExport />
@@ -1011,16 +1015,62 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
           </div>
         </BookSheet>
 
-        {/* HALAMAN 10: BAB VIII - KEUANGAN PERUSAHAAN */}
+        {/* HALAMAN 10: BAB VIII - SURAT PERINGATAN (SP) RESMI */}
+        <BookSheet
+          id="bab-8-sp"
+          companyName={companyName}
+          sectionTitle="Bab VIII · Surat Peringatan (SP)"
+          pageLabel="10"
+        >
+          <div className="space-y-3">
+            <ChapterHeading
+              kicker="Bab VIII · Khusus Mode Admin Absensi"
+              title="Membuat dan Mencetak Surat Peringatan (SP)"
+              subtitle="Pencarian Karyawan, Tarik Pelanggaran Absensi, Pengaturan Ukuran Kertas, & Arsip"
+              accentClass="text-amber-700"
+            />
+
+            <div className="rounded-xl border border-amber-300 bg-amber-50/80 p-2.5 text-[11px] text-amber-950 flex items-start gap-2 book-avoid-break">
+              <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <p className="leading-snug">
+                <strong>Khusus Mode Admin:</strong> Menu <strong>Surat Peringatan (SP)</strong> hanya muncul di Sidebar dan hanya dapat diakses setelah Anda masuk ke <strong>Mode Admin Absensi</strong>.
+              </p>
+            </div>
+
+            <section className="space-y-1.5">
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                8.1 Langkah Menyusun, Mengatur Ukuran Kertas, dan Mencetak SP (Gambar 8.1)
+              </h3>
+              <ol className="list-decimal pl-6 space-y-1 text-[11px] text-slate-700 leading-snug">
+                <li>
+                  <strong>Cari &amp; Pilih Karyawan (Label ①):</strong> Klik kotak <em>Pilih Karyawan</em> lalu ketik <strong>nama, jabatan, NIK, atau divisi</strong> untuk mencari cepat, atau pilih <em>Input Nama &amp; Jabatan Manual</em>. Klik <strong>Tarik ke Poin Pelanggaran</strong> untuk memasukkan riwayat Alpha, Terlambat, dan Pulang Cepat secara otomatis, atau tambah poin dari template cepat.
+                </li>
+                <li>
+                  <strong>Kop Resmi &amp; Privasi Identitas (Label ③):</strong> Kop surat otomatis mengambil nama, alamat, logo (opsional), dan nomor <strong>SIPA</strong> dari Profil Perusahaan (<strong>NIB</strong> tidak ditampilkan di kop SP dan kolom <strong>Divisi</strong> tidak ditampilkan pada identitas penerima). Bagian tanda tangan <em>Penerima SP</em> dan <em>Pembuat SP</em> sudah rata tengah rapi.
+                </li>
+                <li>
+                  <strong>Pilih Ukuran Kertas Cetak &amp; PDF (Label ②):</strong> Di atas pratinjau dokumen, pilih ukuran kertas sesuai kebutuhan printer Anda: <strong>A4</strong> (210×297 mm), <strong>F4 / Folio</strong> (215×330 mm), <strong>Letter</strong>, <strong>Legal</strong>, <strong>A5</strong>, atau <strong>Lainnya (mm)</strong> untuk mengetik lebar dan tinggi kertas sendiri.
+                </li>
+                <li>
+                  <strong>Simpan, Cetak, &amp; Export PDF (Label ④):</strong> Klik <strong>Simpan ke Arsip</strong> agar tercatat, lalu klik <strong>Cetak</strong> atau <strong>Export PDF</strong> yang otomatis mengikuti ukuran kertas pilihan Anda.
+                </li>
+              </ol>
+
+              <FigureWarningLetter />
+            </section>
+          </div>
+        </BookSheet>
+
+        {/* HALAMAN 11: BAB IX - KEUANGAN PERUSAHAAN */}
         <BookSheet
           id="bab-8"
           companyName={companyName}
-          sectionTitle="Bab VIII · Keuangan Perusahaan"
-          pageLabel="10"
+          sectionTitle="Bab IX · Keuangan Perusahaan"
+          pageLabel="11"
         >
           <div className="space-y-3.5">
             <ChapterHeading
-              kicker="Bab VIII · Khusus Admin Keuangan"
+              kicker="Bab IX · Khusus Admin Keuangan"
               title="Mengelola Keuangan Perusahaan"
               subtitle="Pencatatan Saldo Kas Tunai, Rekening Bank, Pemasukan, Pengeluaran, dan Transfer"
               accentClass="text-emerald-800"
@@ -1035,7 +1085,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
 
             <section className="space-y-2">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                8.1 Cara Menggunakan Buku Kas Perusahaan (Gambar 8.1)
+                9.1 Cara Menggunakan Buku Kas Perusahaan (Gambar 9.1)
               </h3>
               <ol className="list-decimal pl-6 space-y-1.5 text-[11.5px] text-slate-700">
                 <li>
@@ -1057,16 +1107,16 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
           </div>
         </BookSheet>
 
-        {/* HALAMAN 11: BAB IX - REKAP GAJI & SLIP GAJI */}
+        {/* HALAMAN 12: BAB X - REKAP GAJI & SLIP GAJI */}
         <BookSheet
           id="bab-9"
           companyName={companyName}
-          sectionTitle="Bab IX · Rekap & Slip Gaji"
-          pageLabel="11"
+          sectionTitle="Bab X · Rekap & Slip Gaji"
+          pageLabel="12"
         >
           <div className="space-y-3.5">
             <ChapterHeading
-              kicker="Bab IX · Khusus Admin Keuangan"
+              kicker="Bab X · Khusus Admin Keuangan"
               title="Menghitung Rekap Gaji dan Mencetak Slip Gaji"
               subtitle="Perhitungan Gaji Otomatis dari Data Kehadiran hingga Pembayaran Resmi"
               accentClass="text-emerald-800"
@@ -1074,7 +1124,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
 
             <section className="space-y-2">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                9.1 Langkah Menyusun, Membayar, dan Mencetak Slip Gaji (Gambar 9.1)
+                10.1 Langkah Menyusun, Membayar, dan Mencetak Slip Gaji (Gambar 10.1)
               </h3>
               <p className="book-indent">
                 Menu <strong>Rekap Gaji</strong> membantu Admin Keuangan menghitung gaji bulanan seluruh karyawan secara cepat dan akurat tanpa menghitung manual satu per satu:
@@ -1099,35 +1149,35 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
           </div>
         </BookSheet>
 
-        {/* HALAMAN 12: BAB X - PROFIL PERUSAHAAN & PENGATURAN SISTEM */}
+        {/* HALAMAN 13: BAB XI - PROFIL PERUSAHAAN & PENGATURAN SISTEM */}
         <BookSheet
           id="bab-10"
           companyName={companyName}
-          sectionTitle="Bab X · Profil & Pengaturan"
-          pageLabel="12"
+          sectionTitle="Bab XI · Profil & Pengaturan"
+          pageLabel="13"
         >
           <div className="space-y-3">
             <ChapterHeading
-              kicker="Bab X"
+              kicker="Bab XI"
               title="Profil Perusahaan dan Pengaturan Sistem"
-              subtitle="Mengelola Identitas Perusahaan, Jam Shift, Mengganti PIN Ganda, dan Backup Data"
+              subtitle="Identitas SIPA/NIB, Jam Shift, Tarif Uang Makan, PIN Ganda, dan Backup Data"
             />
 
             <section className="space-y-1">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                10.1 Memperbarui Profil Perusahaan dan Lokasi Cabang
+                11.1 Memperbarui Profil Perusahaan dan Lokasi Cabang
               </h3>
               <p className="book-indent">
-                Halaman <strong>Profil Perusahaan</strong> menampilkan nama perusahaan, logo, bidang usaha, NPWP/NIB, alamat pusat, nomor telepon, visi, misi, sebaran divisi, dan daftar kantor cabang. Saat <strong>Admin Absensi</strong> aktif, seluruh keterangan dan daftar cabang ini dapat disunting serta langsung tampil di kepala laporan cetak dan sampul buku panduan ini.
+                Halaman <strong>Profil Perusahaan</strong> menampilkan nama perusahaan, logo, bidang usaha, NPWP/NIB/SIPA, alamat pusat, nomor telepon, visi, misi, sebaran divisi, dan daftar kantor cabang. Saat <strong>Admin Absensi</strong> aktif, seluruh keterangan dan daftar cabang ini dapat disunting serta langsung tampil di kepala laporan cetak (NIB tetap dirahasiakan dari kop SP, sedangkan SIPA ditampilkan di kop SP) dan sampul buku panduan ini.
               </p>
             </section>
 
             <section className="space-y-1.5 pt-1 border-t border-slate-200">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                10.2 Mengatur Shift, Mengganti PIN Absensi vs. PIN Keuangan, dan Backup (Gambar 10.1)
+                11.2 Mengatur Shift, Uang Makan Harian, PIN Ganda, dan Backup (Gambar 11.1)
               </h3>
               <p className="book-indent">
-                Menu <strong>Pengaturan</strong> hanya muncul ketika Anda membuka kunci dengan <strong>PIN Absensi</strong>. Di dalamnya tersedia: (a) pengaturan jam masuk, jam pulang, dan batas toleransi telat per shift; (b) pengaturan tarif potongan telat per menit dan skema warna matriks; (c) kartu <strong>Keamanan &amp; PIN Akses Terpisah</strong> untuk mengganti <strong>PIN Absensi</strong> (<em>label ①</em>) dan <strong>PIN Keuangan</strong> (<em>label ②</em>) sepanjang 4–12 digit angka dengan syarat kedua PIN wajib berbeda; serta (d) tombol <strong>Unduh Backup JSON</strong> (<em>label ③</em>) untuk menyimpan cadangan aman sebelum melakukan <em>Restore</em> atau <em>Reset Data</em>.
+                Menu <strong>Pengaturan</strong> hanya muncul ketika Anda membuka kunci dengan <strong>PIN Absensi</strong>. Pada tab <strong>Shift &amp; Uang Makan</strong> tersedia: (a) pengaturan jam masuk, jam pulang, batas toleransi telat per shift, dan tarif denda telat per menit; (b) pengaturan <strong>Tarif Uang Makan Karyawan per Hari</strong> (bawaan <strong>Rp 10.000/hari</strong> beserta tombol pilihan cepat) yang otomatis menghitung <em>Rekapan Uang Makan 1 Bulan</em> pada Matriks, Cetak Matriks, dan Excel; (c) kartu <strong>Keamanan &amp; PIN Akses Terpisah</strong> untuk mengganti <strong>PIN Absensi</strong> dan <strong>PIN Keuangan</strong> sepanjang 4–12 digit angka yang wajib berbeda (<em>label ②</em>); serta (d) tombol <strong>Unduh Backup JSON</strong> (<em>label ③</em>) sebelum melakukan <em>Restore</em> atau <em>Reset Data</em>.
               </p>
 
               <FigureSettingsDualPin />
@@ -1135,16 +1185,16 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
           </div>
         </BookSheet>
 
-        {/* HALAMAN 13: BAB XI - PENYELESAIAN MASALAH & KOLOFON */}
+        {/* HALAMAN 14: BAB XII - PENYELESAIAN MASALAH & KOLOFON */}
         <BookSheet
           id="bab-11"
           companyName={companyName}
-          sectionTitle="Bab XI · Penyelesaian Masalah"
-          pageLabel="13"
+          sectionTitle="Bab XII · Penyelesaian Masalah"
+          pageLabel="14"
         >
           <div className="space-y-3">
             <ChapterHeading
-              kicker="Bab XI"
+              kicker="Bab XII"
               title="Penyelesaian Masalah (Troubleshooting) dan Penutup"
               subtitle="Solusi Cepat Kendala Operasional dan Informasi Pengembang"
               accentClass="text-rose-700"
@@ -1177,13 +1227,13 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   </tr>
                   <tr className="bg-slate-50/70">
                     <td className="py-1.5 px-2.5 font-semibold text-slate-900">
-                      Menu Pengaturan tidak ada di Sidebar
+                      Menu Surat Peringatan (SP) atau Pengaturan tidak ada di Sidebar
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Belum masuk Admin Absensi (atau baru masuk Admin Keuangan).
+                      Belum masuk Mode Admin Absensi (atau baru masuk Admin Keuangan).
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Menu Pengaturan hanya muncul dengan <strong>PIN Absensi</strong> (<code>1234</code>). Aktifkan peran Admin Absensi.
+                      Menu SP dan Pengaturan hanya muncul dengan <strong>PIN Absensi</strong> (<code>1234</code>). Aktifkan peran Admin Absensi.
                     </td>
                   </tr>
                   <tr>
@@ -1253,6 +1303,17 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                     </td>
                   </tr>
                   <tr className="bg-slate-50/70">
+                    <td className="py-1.5 px-2.5 font-semibold text-slate-900">
+                      Ukuran kertas cetak Surat Peringatan (SP) bukan A4 / F4 yang diinginkan
+                    </td>
+                    <td className="py-1.5 px-2.5">
+                      Pemilih ukuran kertas di atas pratinjau SP belum diganti atau setelan printer berbeda.
+                    </td>
+                    <td className="py-1.5 px-2.5">
+                      Klik tombol <strong>A4</strong>, <strong>F4 / Folio</strong>, <strong>Letter</strong>, <strong>Legal</strong>, <strong>A5</strong>, atau <strong>Lainnya (mm)</strong> di atas pratinjau SP sebelum klik Cetak atau Export PDF.
+                    </td>
+                  </tr>
+                  <tr>
                     <td className="py-1.5 px-2.5 font-semibold text-slate-900">
                       Notifikasi tidak muncul atau hasil cetak/sampul PDF terpotong
                     </td>

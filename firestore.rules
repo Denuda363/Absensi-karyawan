@@ -87,18 +87,21 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'companyName', 'companySubtitle', 'lateDeductionPerMinute',
-          'shiftCount', 'shifts', 'companyProfile', 'updatedAt'
+          'mealAllowancePerDay', 'shiftCount', 'shifts', 'companyProfile',
+          'matrixColors', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
         && data.companySubtitle is string && data.companySubtitle.size() <= 120
         && (data.lateDeductionPerMinute is int || data.lateDeductionPerMinute is float) && data.lateDeductionPerMinute >= 0
+        && (!('mealAllowancePerDay' in data) || ((data.mealAllowancePerDay is int || data.mealAllowancePerDay is float) && data.mealAllowancePerDay >= 0 && data.mealAllowancePerDay <= 10000000))
         && (data.shiftCount is int || data.shiftCount is float) && data.shiftCount >= 0 && data.shiftCount <= 20
         && data.shifts is list && data.shifts.size() <= 20
         && (data.shifts.size() == 0 || data.shifts[0] is map)
         && data.companyProfile is map && data.companyProfile.keys().size() <= 25
         && (!('branches' in data.companyProfile) || (data.companyProfile.branches is list && data.companyProfile.branches.size() <= 30 && (data.companyProfile.branches.size() == 0 || data.companyProfile.branches[0] is map)))
         && (!('logoDataUrl' in data.companyProfile) || (data.companyProfile.logoDataUrl is string && data.companyProfile.logoDataUrl.size() <= 300000))
+        && (!('matrixColors' in data) || (data.matrixColors is map && data.matrixColors.keys().size() <= 20))
         && data.updatedAt is timestamp;
     }
 
@@ -191,6 +194,53 @@ service cloud.firestore {
         && isValidOptionalTimeStr(data.extraWorkStart)
         && isValidOptionalTimeStr(data.extraWorkEnd)
         && (data.deductionAmount is int || data.deductionAmount is float) && data.deductionAmount >= 0
+        && data.notes is string && data.notes.size() <= 300
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWarningLetter(data) {
+      return data.keys().hasAll([
+          'id', 'letterNumber', 'level', 'title', 'employeeId', 'employeeName',
+          'employeePosition', 'letterDate', 'city', 'useBlankDate',
+          'companyHeaderName', 'companyHeaderAddress', 'companyHeaderLicense',
+          'showLogo', 'recipientIntro', 'violationsIntro', 'violations',
+          'closingParagraph1', 'closingParagraph2', 'recipientSignLabel',
+          'issuerSignLabel', 'issuerName', 'notes', 'recordedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'letterNumber', 'level', 'title', 'employeeId', 'employeeName',
+          'employeePosition', 'letterDate', 'city', 'useBlankDate',
+          'companyHeaderName', 'companyHeaderAddress', 'companyHeaderLicense',
+          'showLogo', 'recipientIntro', 'violationsIntro', 'violations',
+          'closingParagraph1', 'closingParagraph2', 'recipientSignLabel',
+          'issuerSignLabel', 'issuerName', 'notes', 'recordedBy',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.letterNumber is string && data.letterNumber.size() >= 1 && data.letterNumber.size() <= 80
+        && data.level in ['SP-1', 'SP-2', 'SP-3', 'Umum']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidId(data.employeeId)
+        && data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100
+        && data.employeePosition is string && data.employeePosition.size() <= 80
+        && data.letterDate is string && (data.letterDate.size() == 0 || isValidDateStr(data.letterDate))
+        && data.city is string && data.city.size() <= 80
+        && data.useBlankDate is bool
+        && data.companyHeaderName is string && data.companyHeaderName.size() >= 1 && data.companyHeaderName.size() <= 120
+        && data.companyHeaderAddress is string && data.companyHeaderAddress.size() <= 250
+        && data.companyHeaderLicense is string && data.companyHeaderLicense.size() <= 120
+        && data.showLogo is bool
+        && data.recipientIntro is string && data.recipientIntro.size() <= 300
+        && data.violationsIntro is string && data.violationsIntro.size() <= 300
+        && data.violations is list && data.violations.size() >= 1 && data.violations.size() <= 20 && data.violations[0] is string
+        && data.closingParagraph1 is string && data.closingParagraph1.size() <= 600
+        && data.closingParagraph2 is string && data.closingParagraph2.size() <= 400
+        && data.recipientSignLabel is string && data.recipientSignLabel.size() <= 60
+        && data.issuerSignLabel is string && data.issuerSignLabel.size() <= 60
+        && data.issuerName is string && data.issuerName.size() <= 100
         && data.notes is string && data.notes.size() <= 300
         && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 128
         && data.createdAt is timestamp
@@ -485,7 +535,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'companyName', 'companySubtitle', 'lateDeductionPerMinute',
-          'shiftCount', 'shifts', 'companyProfile', 'updatedAt'
+          'mealAllowancePerDay', 'shiftCount', 'shifts', 'companyProfile',
+          'matrixColors', 'updatedAt'
         ]);
       allow delete: if false;
     }
@@ -607,6 +658,34 @@ service cloud.firestore {
           'extraWorkStart', 'extraWorkEnd', 'deductionAmount', 'notes', 'recordedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(settlementId) && isAdmin();
+    }
+
+    match /warningLetters/{letterId} {
+      allow get: if isValidId(letterId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isVerified()
+        && isValidId(letterId)
+        && isValidWarningLetter(incoming())
+        && isAdmin()
+        && incoming().id == letterId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(letterId)
+        && isValidWarningLetter(incoming())
+        && isAdmin()
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'letterNumber', 'level', 'title', 'employeeId', 'employeeName',
+          'employeePosition', 'letterDate', 'city', 'useBlankDate',
+          'companyHeaderName', 'companyHeaderAddress', 'companyHeaderLicense',
+          'showLogo', 'recipientIntro', 'violationsIntro', 'violations',
+          'closingParagraph1', 'closingParagraph2', 'recipientSignLabel',
+          'issuerSignLabel', 'issuerName', 'notes', 'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(letterId) && isAdmin();
     }
 
     match /payrollSettings/{settingId} {

@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  FileWarning,
   KeyRound,
   Landmark,
   LayoutDashboard,
@@ -28,6 +29,7 @@ import {
   isEmployeeOffDay,
   LateSettlement,
   NavSection,
+  WarningLetter,
 } from './types';
 import { fetchDatabaseState } from './services/attendanceService';
 import {
@@ -61,6 +63,7 @@ import { PayrollRecapView } from './components/PayrollRecapView';
 import { FinanceView } from './components/FinanceView';
 import { ShiftScheduleView } from './components/ShiftScheduleView';
 import { PanduanPenggunaView } from './components/PanduanPenggunaView';
+import { SuratPeringatanView } from './components/SuratPeringatanView';
 import { RealtimeClock } from './components/RealtimeClock';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import {
@@ -77,6 +80,7 @@ const NAV_ICONS: Record<NavSection, React.ComponentType<{ className?: string }>>
   'jadwal-shift': Clock,
   'jadwal-libur': CalendarRange,
   rekap: FileSpreadsheet,
+  'surat-peringatan': FileWarning,
   keuangan: CircleDollarSign,
   'rekap-gaji': Wallet,
   'profil-perusahaan': Landmark,
@@ -104,6 +108,10 @@ const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   rekap: {
     title: 'Rekapitulasi Bulanan',
     subtitle: 'Laporan kehadiran, keterlambatan karyawan, jam kerja, dan lembur manual siap cetak & ekspor',
+  },
+  'surat-peringatan': {
+    title: 'Surat Peringatan (SP)',
+    subtitle: 'Menu khusus Admin: buat Surat Peringatan resmi kop SIPA, pilih ukuran kertas (A4/F4/lainnya), cetak & PDF',
   },
   keuangan: {
     title: 'Keuangan Perusahaan',
@@ -138,6 +146,7 @@ function AppWorkspace() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [lateSettlements, setLateSettlements] = useState<LateSettlement[]>([]);
+  const [warningLetters, setWarningLetters] = useState<WarningLetter[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -156,6 +165,7 @@ function AppWorkspace() {
   // Mode Biasa (Hanya Lihat) vs Dual-PIN Mode Admin (Absensi & Pengaturan vs Keuangan & Gaji)
   const [attendanceToken, setAttendanceToken] = useState<string | null>(null);
   const [financeToken, setFinanceToken] = useState<string | null>(null);
+  const [isSuperuserSession, setIsSuperuserSession] = useState<boolean>(false);
   const isAttendanceAdmin = Boolean(attendanceToken);
   const isFinanceAdmin = Boolean(financeToken);
   const [adminModalOpen, setAdminModalOpen] = useState<boolean>(false);
@@ -187,6 +197,7 @@ function AppWorkspace() {
       setEmployees(state.employees);
       setAttendanceRecords(state.attendanceRecords);
       setLateSettlements(state.lateSettlements ?? []);
+      setWarningLetters(state.warningLetters ?? []);
       if (state.settings) {
         setSettings(state.settings);
       }
@@ -265,6 +276,11 @@ function AppWorkspace() {
         setLateSettlements(remoteSettlements);
         notifyScopeRefresh('database', 'firestore');
       },
+      onWarningLetters: (remoteLetters, { isInitial }) => {
+        if (isInitial) return;
+        setWarningLetters(remoteLetters);
+        notifyScopeRefresh('database', 'firestore');
+      },
       onPayrollChanged: ({ isInitial }) => {
         if (isInitial) return;
         notifyScopeRefresh('payroll', 'firestore');
@@ -323,6 +339,9 @@ function AppWorkspace() {
         setFinanceAdminToken(nextFinToken);
         setFinanceToken(nextFinToken);
       }
+      if (res.isSuperuser) {
+        setIsSuperuserSession(true);
+      }
       setAdminPinInput('');
       setAdminModalOpen(false);
     } catch (err) {
@@ -341,7 +360,10 @@ function AppWorkspace() {
         const token = attendanceToken;
         setAttendanceToken(null);
         setAttendanceAdminToken(null);
-        setActiveNav((prev) => (prev === 'pengaturan' ? 'ringkasan' : prev));
+        setIsSuperuserSession(false);
+        setActiveNav((prev) =>
+          prev === 'pengaturan' || prev === 'surat-peringatan' ? 'ringkasan' : prev
+        );
         if (token && token !== financeToken) {
           await lockAdminModeSession(token, 'Mode Admin Absensi & Pengaturan');
         }
@@ -352,6 +374,7 @@ function AppWorkspace() {
         const token = financeToken;
         setFinanceToken(null);
         setFinanceAdminToken(null);
+        setIsSuperuserSession(false);
         setActiveNav((prev) =>
           prev === 'rekap-gaji' || prev === 'keuangan' ? 'ringkasan' : prev
         );
@@ -366,9 +389,13 @@ function AppWorkspace() {
       );
       setAttendanceToken(null);
       setFinanceToken(null);
+      setIsSuperuserSession(false);
       clearAllAdminTokens();
       setActiveNav((prev) =>
-        prev === 'rekap-gaji' || prev === 'keuangan' || prev === 'pengaturan'
+        prev === 'rekap-gaji' ||
+        prev === 'keuangan' ||
+        prev === 'pengaturan' ||
+        prev === 'surat-peringatan'
           ? 'ringkasan'
           : prev
       );
@@ -381,7 +408,7 @@ function AppWorkspace() {
 
   const handleGuardedNavigate = useCallback(
     (nav: NavSection) => {
-      if (nav === 'pengaturan' && !isAttendanceAdmin) {
+      if ((nav === 'pengaturan' || nav === 'surat-peringatan') && !isAttendanceAdmin) {
         handleOpenAdminModeModal('attendance');
         return;
       }
@@ -395,7 +422,7 @@ function AppWorkspace() {
   );
 
   const effectiveNav: NavSection =
-    activeNav === 'pengaturan' && !isAttendanceAdmin
+    (activeNav === 'pengaturan' || activeNav === 'surat-peringatan') && !isAttendanceAdmin
       ? 'ringkasan'
       : (activeNav === 'rekap-gaji' || activeNav === 'keuangan') && !isFinanceAdmin
         ? 'ringkasan'
@@ -614,6 +641,19 @@ function AppWorkspace() {
               />
             )}
 
+            {effectiveNav === 'surat-peringatan' && isAttendanceAdmin && (
+              <SuratPeringatanView
+                employees={employees}
+                attendanceRecords={attendanceRecords}
+                warningLetters={warningLetters}
+                settings={settings}
+                loading={loading}
+                onRefresh={loadData}
+                isAttendanceAdmin={isAttendanceAdmin}
+                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+              />
+            )}
+
             {effectiveNav === 'keuangan' && isFinanceAdmin && financeToken && (
               <FinanceView
                 adminToken={financeToken}
@@ -632,6 +672,7 @@ function AppWorkspace() {
                 lateSettlements={lateSettlements}
                 settings={settings}
                 adminToken={financeToken}
+                isSuperuser={isSuperuserSession}
               />
             )}
 
@@ -666,6 +707,7 @@ function AppWorkspace() {
                 isFinanceAdmin={isFinanceAdmin}
                 attendanceToken={attendanceToken}
                 financeToken={financeToken}
+                isSuperuser={isSuperuserSession}
                 onOpenAdminModeModal={handleOpenAdminModeModal}
               />
             )}
@@ -744,6 +786,7 @@ function AppWorkspace() {
             className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer transition-colors ${
               mobileMenuOpen ||
               effectiveNav === 'jadwal-libur' ||
+              effectiveNav === 'surat-peringatan' ||
               effectiveNav === 'profil-perusahaan' ||
               effectiveNav === 'panduan' ||
               effectiveNav === 'keuangan' ||
@@ -820,7 +863,7 @@ function AppWorkspace() {
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 text-[11.5px] text-slate-600 leading-relaxed space-y-1">
                 <p>
                   <strong className="text-slate-800">PIN Absensi (default 1234):</strong>{' '}
-                  Membuka input/ubah absensi, jadwal shift & libur, warna matriks, profil perusahaan, dan menu <strong className="text-slate-800">Pengaturan</strong>.
+                  Membuka input/ubah absensi, jadwal shift & libur, menu <strong className="text-slate-800">Surat Peringatan (SP)</strong>, warna matriks, profil perusahaan, dan menu <strong className="text-slate-800">Pengaturan</strong>.
                 </p>
                 <p>
                   <strong className="text-slate-800">PIN Keuangan (default 123456):</strong>{' '}

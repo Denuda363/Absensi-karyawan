@@ -14,6 +14,7 @@ export type NavSection =
   | 'jadwal-shift'
   | 'jadwal-libur'
   | 'rekap'
+  | 'surat-peringatan'
   | 'keuangan'
   | 'rekap-gaji'
   | 'profil-perusahaan'
@@ -45,6 +46,7 @@ export interface CompanyProfile {
   industry: string;
   taxId: string;
   nib: string;
+  sipa: string;
   establishedYear: string;
   phone: string;
   email: string;
@@ -203,6 +205,7 @@ export interface AppSettings {
   companyName: string;
   companySubtitle: string;
   lateDeductionPerMinute?: number;
+  mealAllowancePerDay?: number;
   shifts: ShiftConfig[];
   companyProfile?: CompanyProfile;
   matrixColors?: MatrixColorSettings;
@@ -267,6 +270,46 @@ export interface AttendanceRecord {
   latePermitReason?: string;
   latePermitEstimatedArrival?: string; // HH:mm
   latePermitApprovedBy?: string;
+  recordedBy: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type WarningLetterLevel = 'SP-1' | 'SP-2' | 'SP-3' | 'Umum';
+
+export const WARNING_VIOLATION_PRESETS: string[] = [
+  'Absen tanpa pemberitahuan',
+  'Sering terlambat bekerja',
+  'Pulang cepat tanpa izin',
+  'Tidak memenuhi tanggung jawab perusahaan',
+  'Kurang teliti dalam menjalankan tugas, yang pada akhirnya merugikan perusahaan dan mengurangi kepercayaan customer',
+  'Melanggar tata tertib dan SOP operasional perusahaan',
+];
+
+export interface WarningLetter {
+  id: string;
+  letterNumber: string;
+  level: WarningLetterLevel;
+  title: string;
+  employeeId: string;
+  employeeName: string;
+  employeePosition: string;
+  letterDate: string; // YYYY-MM-DD or ''
+  city: string;
+  useBlankDate: boolean;
+  companyHeaderName: string;
+  companyHeaderAddress: string;
+  companyHeaderLicense: string;
+  showLogo: boolean;
+  recipientIntro: string;
+  violationsIntro: string;
+  violations: string[];
+  closingParagraph1: string;
+  closingParagraph2: string;
+  recipientSignLabel: string;
+  issuerSignLabel: string;
+  issuerName: string;
+  notes: string;
   recordedBy: string;
   createdAt?: string;
   updatedAt?: string;

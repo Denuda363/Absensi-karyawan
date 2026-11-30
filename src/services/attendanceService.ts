@@ -11,18 +11,21 @@ import {
   ResetDataMode,
   ResetDataResult,
   ShiftConfig,
+  WarningLetter,
 } from '../types';
 import { executeApiWithFallback, getAttendanceAdminToken } from './apiClient';
 import {
   deleteAttendanceFirestore,
   deleteEmployeeFirestore,
   deleteLateSettlementFirestore,
+  deleteWarningLetterFirestore,
   pushAllLocalStateToFirestore,
   resetFirestoreData,
   syncAppSettingsToFirestore,
   upsertAttendanceFirestore,
   upsertEmployeeFirestore,
   upsertLateSettlementFirestore,
+  upsertWarningLetterFirestore,
 } from './firebaseClient';
 import { isFirestoreEngineActive, notifyLocalScopeMutation } from './realtimeService';
 import {
@@ -34,9 +37,11 @@ import {
   clientCreateAttendanceRecord,
   clientCreateEmployee,
   clientCreateLateSettlement,
+  clientCreateWarningLetter,
   clientDeleteAttendanceRecord,
   clientDeleteEmployee,
   clientDeleteLateSettlement,
+  clientDeleteWarningLetter,
   clientFetchDatabaseState,
   clientGetBackupPayload,
   clientResetApplicationData,
@@ -44,12 +49,14 @@ import {
   clientUpdateAppSettings,
   clientUpdateAttendanceRecord,
   clientUpdateEmployee,
+  clientUpdateWarningLetter,
 } from './clientFallbackStore';
 
 export interface AppDatabaseState {
   employees: Employee[];
   attendanceRecords: AttendanceRecord[];
   lateSettlements: LateSettlement[];
+  warningLetters?: WarningLetter[];
   settings: AppSettings;
 }
 
@@ -323,6 +330,7 @@ export async function bulkMarkScheduledOffDays(
             employees: st.employees,
             attendanceRecords: st.attendanceRecords,
             lateSettlements: st.lateSettlements,
+            warningLetters: st.warningLetters ?? [],
           })
         )
         .catch(() => undefined);
@@ -414,10 +422,102 @@ export async function deleteLateSettlement(settlementId: string): Promise<void> 
   });
 }
 
+export async function createWarningLetter(
+  payload: Omit<WarningLetter, 'id' | 'recordedBy' | 'createdAt' | 'updatedAt'>
+): Promise<WarningLetter> {
+  const created = await executeApiWithFallback(
+    () =>
+      fetch('/api/warning-letters', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Attendance-Token': getAttendanceAdminToken() || '',
+        },
+        body: JSON.stringify(payload),
+      }),
+    () => clientCreateWarningLetter(payload)
+  );
+  notifyLocalScopeMutation('attendance', 'create_warning_letter');
+  if (isFirestoreEngineActive()) {
+    void upsertWarningLetterFirestore(created).catch(() => undefined);
+  }
+  emitAppNotification({
+    title: `Surat Peringatan Dibuat: ${created.employeeName}`,
+    message: `${created.level} (${created.letterNumber}) · ${created.violations.length} poin pelanggaran`,
+    module: 'sdm',
+    severity: 'warning',
+    actionType: 'create_warning_letter',
+    targetLabel: created.employeeName,
+    targetNav: 'surat-peringatan',
+  });
+  return created;
+}
+
+export async function updateWarningLetter(
+  letterId: string,
+  payload: Partial<Omit<WarningLetter, 'id' | 'createdAt' | 'updatedAt'>>
+): Promise<WarningLetter> {
+  const updated = await executeApiWithFallback(
+    () =>
+      fetch(`/api/warning-letters/${encodeURIComponent(letterId)}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Attendance-Token': getAttendanceAdminToken() || '',
+        },
+        body: JSON.stringify(payload),
+      }),
+    () => clientUpdateWarningLetter(letterId, payload)
+  );
+  notifyLocalScopeMutation('attendance', 'update_warning_letter');
+  if (isFirestoreEngineActive()) {
+    void upsertWarningLetterFirestore(updated).catch(() => undefined);
+  }
+  emitAppNotification({
+    title: `Surat Peringatan Diperbarui: ${updated.employeeName}`,
+    message: `${updated.level} (${updated.letterNumber}) berhasil disimpan.`,
+    module: 'sdm',
+    severity: 'info',
+    actionType: 'update_warning_letter',
+    targetLabel: updated.employeeName,
+    targetNav: 'surat-peringatan',
+  });
+  return updated;
+}
+
+export async function deleteWarningLetter(letterId: string): Promise<void> {
+  await executeApiWithFallback<{ ok: boolean }>(
+    () =>
+      fetch(`/api/warning-letters/${encodeURIComponent(letterId)}`, {
+        method: 'DELETE',
+        headers: {
+          'X-Attendance-Token': getAttendanceAdminToken() || '',
+        },
+      }),
+    async () => {
+      await clientDeleteWarningLetter(letterId);
+      return { ok: true };
+    }
+  );
+  notifyLocalScopeMutation('attendance', 'delete_warning_letter');
+  if (isFirestoreEngineActive()) {
+    void deleteWarningLetterFirestore(letterId).catch(() => undefined);
+  }
+  emitAppNotification({
+    title: 'Arsip Surat Peringatan Dihapus',
+    message: `Dokumen SP #${letterId} telah dihapus dari arsip.`,
+    module: 'sdm',
+    severity: 'warning',
+    actionType: 'delete_warning_letter',
+    targetNav: 'surat-peringatan',
+  });
+}
+
 export async function updateAppSettings(payload: {
   companyName?: string;
   companySubtitle?: string;
   lateDeductionPerMinute?: number;
+  mealAllowancePerDay?: number;
   shifts?: ShiftConfig[];
   companyProfile?: Partial<CompanyProfile>;
   matrixColors?: Partial<MatrixColorSettings>;
@@ -446,6 +546,7 @@ export async function updateAppSettings(payload: {
             employees: st.employees,
             attendanceRecords: st.attendanceRecords,
             lateSettlements: st.lateSettlements,
+            warningLetters: st.warningLetters ?? [],
           })
         )
         .catch(() => undefined);
@@ -558,6 +659,7 @@ export async function restoreDatabaseBackup(
       employees: restored.employees,
       attendanceRecords: restored.attendanceRecords,
       lateSettlements: restored.lateSettlements,
+      warningLetters: restored.warningLetters ?? [],
       forceOverwrite: true,
     }).catch(() => undefined);
   }

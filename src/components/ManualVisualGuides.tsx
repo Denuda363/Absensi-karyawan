@@ -10,9 +10,11 @@ import {
   Clock,
   Download,
   FileSpreadsheet,
+  FileWarning,
   KeyRound,
   Palette,
   Printer,
+  Search,
   Settings,
   Table2,
   UserPlus,
@@ -151,7 +153,7 @@ export const FigureDualPinAndSidebar: React.FC = () => (
     caption="Gambar 2.1 — Tampilan menu samping (Sidebar) dan jendela pengisian PIN untuk membuka Mode Admin Absensi atau Admin Keuangan."
     legends={[
       { num: 1, text: 'Klik tombol panah di tepi kanan Sidebar untuk mengecilkan atau melebarkan menu.' },
-      { num: 2, text: 'Menu Pengaturan hanya muncul jika sudah memasukkan PIN Absensi (bawaan: 1234).', tone: 'amber' },
+      { num: 2, text: 'Menu Surat Peringatan (SP) & Pengaturan hanya muncul jika masuk Admin Absensi (PIN bawaan: 1234).', tone: 'amber' },
       { num: 3, text: 'Menu Keuangan & Rekap Gaji hanya muncul jika memasukkan PIN Keuangan (bawaan: 123456).', tone: 'emerald' },
       { num: 4, text: 'Pilih peran yang ingin dibuka, ketik angka PIN, lalu klik tombol Verifikasi & Aktifkan.' },
     ]}
@@ -178,7 +180,7 @@ export const FigureDualPinAndSidebar: React.FC = () => (
             </div>
             <div className="px-2 py-1.5 rounded bg-amber-950/50 border border-amber-500/40 text-amber-200 flex items-center justify-between">
               <span className="flex items-center gap-1 font-semibold">
-                <Settings className="w-3 h-3" /> Pengaturan
+                <Settings className="w-3 h-3" /> SP &amp; Pengaturan
               </span>
               <PinBadge num={2} tone="amber" />
             </div>
@@ -218,7 +220,7 @@ export const FigureDualPinAndSidebar: React.FC = () => (
             <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-950">
               <div className="font-bold">PIN Absensi: 1234</div>
               <div className="text-blue-800 mt-0.5 leading-snug">
-                Membuka input absensi, jadwal, warna matriks, &amp; Pengaturan.
+                Membuka input absensi, jadwal, Surat Peringatan (SP), warna, &amp; Pengaturan.
               </div>
             </div>
             <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950">
@@ -415,7 +417,7 @@ export const FigureMatrixColorAndExport: React.FC = () => (
       { num: 1, text: 'Klik baris status di panel Keterangan (termasuk Terlambat T & Pulang Cepat P) untuk ganti warna.' },
       { num: 2, text: 'Pilih warna kotak dan huruf pada jendela warna (2), lalu Simpan untuk layar, cetak, & Excel.', tone: 'amber' },
       { num: 3, text: 'Klik ikon Kalender di atas Matriks untuk melihat kalender penuh beserta Hari Libur Nasional.', tone: 'emerald' },
-      { num: 4, text: 'Buka tab Log Absensi untuk cek jam masuk/pulang, alasan telat & foto bukti, Cetak, atau Ekspor Excel.' },
+      { num: 4, text: 'Tab Log menampilkan Foto Bukti Telat; Cetak & Ekspor Excel menyertakan Rekapan Uang Makan 1 Bulan.' },
     ]}
   >
     <div className="grid grid-cols-12 gap-3 items-stretch text-[10px]">
@@ -475,11 +477,11 @@ export const FigureMatrixColorAndExport: React.FC = () => (
               <CalendarDays className="w-3 h-3" /> Kalender Libur <PinBadge num={3} tone="emerald" />
             </span>
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 text-white font-semibold">
-              <Printer className="w-3 h-3" /> Log / Cetak <PinBadge num={4} />
+              <Printer className="w-3 h-3" /> Cetak + Uang Makan <PinBadge num={4} />
             </span>
           </div>
           <div className="text-[9.5px] text-slate-600 leading-snug">
-            Ikon Kalender menampilkan libur nasional lengkap; tab Log menampilkan tombol Foto Bukti Telat.
+            Ikon Kalender menampilkan libur nasional lengkap; Cetak &amp; Excel otomatis memuat Rekapan Uang Makan 1 Bulan.
           </div>
         </div>
       </div>
@@ -686,7 +688,79 @@ export const FigureRecapAndLateSettlement: React.FC = () => (
   </VisualBox>
 );
 
-/* 8.1 KEUANGAN PERUSAHAAN */
+/* 8.1 SURAT PERINGATAN (SP) — KHUSUS MODE ADMIN */
+export const FigureWarningLetter: React.FC = () => (
+  <VisualBox
+    title="Generator Surat Peringatan (SP) Khusus Mode Admin — Pencarian & Pilih Kertas"
+    caption="Gambar 8.1 — Pilih karyawan dengan pencarian (1), atur ukuran kertas A4/F4/lainnya (2), cek pratinjau kop SIPA & TTD rata tengah (3), lalu cetak/PDF/arsip (4)."
+    legends={[
+      { num: 1, text: 'Cari nama, jabatan, NIK, atau divisi karyawan (atau pilih Input Manual) lalu tarik poin pelanggaran absensi.' },
+      { num: 2, text: 'Pilih ukuran kertas cetak & PDF: A4, F4/Folio, Letter, Legal, A5, atau Ukuran Lainnya (mm).', tone: 'amber' },
+      { num: 3, text: 'Pratinjau surat resmi menampilkan SIPA (tanpa NIB & tanpa Divisi) serta tanda tangan Penerima & Pembuat rata tengah.' },
+      { num: 4, text: 'Simpan ke Arsip SP, Cetak langsung sesuai kertas, atau Export PDF (menu SP khusus Mode Admin Absensi).', tone: 'emerald' },
+    ]}
+  >
+    <div className="grid grid-cols-12 gap-3 items-stretch text-[10px]">
+      <div className="col-span-5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2 flex flex-col justify-between">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between font-bold text-slate-900">
+            <span className="flex items-center gap-1">
+              <FileWarning className="w-3.5 h-3.5 text-amber-600" /> Editor SP (Admin)
+            </span>
+            <PinBadge num={1} />
+          </div>
+          <div className="px-2 py-1 rounded bg-white border border-blue-300 text-slate-700 flex items-center gap-1.5 text-[9.5px]">
+            <Search className="w-3 h-3 text-blue-600 shrink-0" />
+            <span>Cari nama / NIK / jabatan...</span>
+          </div>
+          <div className="p-1.5 rounded bg-blue-50 border border-blue-200 text-blue-900 text-[9px] font-semibold">
+            Tarik Alpha, Terlambat, &amp; Pulang Cepat
+          </div>
+        </div>
+
+        <div className="space-y-1 pt-1 border-t border-slate-200">
+          <div className="flex items-center justify-between font-bold text-slate-800">
+            <span>Pilih Ukuran Kertas</span>
+            <PinBadge num={2} tone="amber" />
+          </div>
+          <div className="flex flex-wrap gap-1 font-mono text-[9px]">
+            <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white font-bold">A4</span>
+            <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-bold">F4</span>
+            <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">Letter</span>
+            <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">Kustom</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="col-span-7 rounded-lg border border-slate-300 bg-white p-2.5 flex flex-col justify-between">
+        <div className="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+          <div className="text-center flex-1">
+            <div className="font-bold text-slate-900 text-[10.5px] uppercase">Kop Perusahaan</div>
+            <div className="text-[8.5px] text-slate-600">Alamat · SIPA (NIB &amp; Divisi disembunyikan)</div>
+          </div>
+          <PinBadge num={3} />
+        </div>
+        <div className="py-1.5 space-y-1 text-[9px] text-slate-700">
+          <div className="text-center font-bold underline">SURAT PERINGATAN · No. 1/SP-1/XI/2026</div>
+          <div>Kepada: <strong>Nama Karyawan</strong> · Jabatan: Staf</div>
+          <div>1. Poin pelanggaran otomatis / manual</div>
+          <div className="grid grid-cols-2 gap-2 pt-1 text-center font-semibold text-[8.5px] text-slate-800">
+            <div>Penerima SP (Rata Tengah)</div>
+            <div>Pembuat SP (Rata Tengah)</div>
+          </div>
+        </div>
+        <div className="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-1.5">
+          <span className="px-2 py-0.5 rounded bg-emerald-700 text-white font-bold text-[9px]">
+            Cetak / Export PDF / Simpan
+          </span>
+          <PinBadge num={4} tone="emerald" />
+        </div>
+      </div>
+    </div>
+  </VisualBox>
+);
+
+/* 9.1 KEUANGAN PERUSAHAAN */
 export const FigureFinanceDashboard: React.FC = () => (
   <VisualBox
     title="Pengelolaan Kas Tunai, Rekening Bank, dan Arus Kas (PIN Keuangan: 123456)"
@@ -784,41 +858,41 @@ export const FigurePayrollAndSlip: React.FC = () => (
   </VisualBox>
 );
 
-/* 10.1 PROFIL PERUSAHAAN, PENGATURAN PIN GANDA & BACKUP */
+/* 11.1 PROFIL PERUSAHAAN, PENGATURAN UANG MAKAN, PIN GANDA & BACKUP */
 export const FigureSettingsDualPin: React.FC = () => (
   <VisualBox
-    title="Pengaturan Shift, Mengganti PIN Absensi vs. PIN Keuangan, dan Backup Data"
-    caption="Gambar 10.1 — Menu Pengaturan (dibuka dengan PIN Absensi) menyediakan pengaturan PIN ganda yang wajib berbeda serta cadangan data JSON."
+    title="Pengaturan Shift, Tarif Uang Makan, PIN Absensi vs. PIN Keuangan, dan Backup Data"
+    caption="Gambar 11.1 — Menu Pengaturan (PIN Absensi) memuat jam shift, tarif uang makan harian (Rp 10.000), PIN ganda wajib berbeda, dan backup JSON."
     legends={[
-      { num: 1, text: 'PIN Absensi (default 1234) dan PIN Keuangan (default 123456) dapat diubah secara terpisah.' },
-      { num: 2, text: 'Sistem otomatis menolak jika Anda mencoba menyamakan PIN Absensi dan PIN Keuangan.', tone: 'emerald' },
+      { num: 1, text: 'Atur jam shift, tarif denda telat, serta Tarif Uang Makan Karyawan per Hari (bawaan Rp 10.000).' },
+      { num: 2, text: 'Ubah PIN Absensi (default 1234) dan PIN Keuangan (default 123456) secara terpisah dan wajib berbeda.', tone: 'emerald' },
       { num: 3, text: 'Selalu klik Unduh Backup JSON secara rutin sebelum melakukan Restore atau Reset Data.', tone: 'amber' },
     ]}
   >
     <div className="grid grid-cols-12 gap-2.5 items-stretch text-[10px]">
       <div className="col-span-4 p-2.5 rounded-lg border border-blue-300 bg-blue-50/75 space-y-1.5">
         <div className="flex items-center justify-between font-bold text-blue-950">
-          <span>Ubah PIN Absensi</span>
+          <span>Shift &amp; Uang Makan</span>
           <PinBadge num={1} />
         </div>
         <div className="px-2 py-1 rounded bg-white border border-blue-200 font-mono text-[9.5px] text-blue-900">
-          Default: 1234 (4–12 angka)
+          Uang Makan: Rp 10.000/hr
         </div>
         <div className="text-[9px] text-blue-900 leading-snug">
-          Membuka input absensi, shift, libur, warna, profil, &amp; Pengaturan.
+          Otomatis dihitung pada Rekapan Uang Makan 1 Bulan di Matriks &amp; Excel.
         </div>
       </div>
 
       <div className="col-span-4 p-2.5 rounded-lg border border-emerald-300 bg-emerald-50/75 space-y-1.5">
         <div className="flex items-center justify-between font-bold text-emerald-950">
-          <span>Ubah PIN Keuangan</span>
+          <span>PIN Ganda Terpisah</span>
           <PinBadge num={2} tone="emerald" />
         </div>
         <div className="px-2 py-1 rounded bg-white border border-emerald-200 font-mono text-[9.5px] text-emerald-900">
-          Default: 123456 (Wajib Beda)
+          Absensi vs Keuangan (Beda)
         </div>
         <div className="text-[9px] text-emerald-900 leading-snug">
-          Membuka menu Keuangan Perusahaan dan Rekap Gaji Karyawan.
+          PIN Absensi membuka SP &amp; Pengaturan; PIN Keuangan membuka Kas &amp; Gaji.
         </div>
       </div>
 
@@ -831,7 +905,7 @@ export const FigureSettingsDualPin: React.FC = () => (
           <Download className="w-3 h-3" /> Unduh Backup JSON
         </div>
         <div className="text-[9px] text-slate-600 leading-snug">
-          Menyimpan salinan aman seluruh data karyawan, absensi, dan pengaturan.
+          Menyimpan salinan aman seluruh data karyawan, absensi, SP, dan pengaturan.
         </div>
       </div>
     </div>

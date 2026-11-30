@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   ChevronRight,
   BookOpen,
+  FileWarning,
 } from 'lucide-react';
 import { NavSection } from '../types';
 import { PWAInstallButton } from './PWAInstallControls';
@@ -59,6 +60,7 @@ const NAV_GROUPS: {
       { id: 'jadwal-shift', label: 'Jadwal Shift', icon: Clock },
       { id: 'jadwal-libur', label: 'Jadwal Libur', icon: CalendarRange },
       { id: 'rekap', label: 'Rekap Bulanan', icon: FileSpreadsheet },
+      { id: 'surat-peringatan', label: 'Surat Peringatan (SP)', icon: FileWarning },
       { id: 'keuangan', label: 'Keuangan Perusahaan', icon: CircleDollarSign },
       { id: 'rekap-gaji', label: 'Rekap Gaji', icon: Wallet },
     ],
@@ -104,9 +106,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
           : 'Mode Biasa';
   const adminStatusSub =
     isAttendanceAdmin && isFinanceAdmin
-      ? 'Absensi, Pengaturan, Keuangan & Gaji'
+      ? 'Absensi, SP, Pengaturan, Keuangan & Gaji'
       : isAttendanceAdmin
-        ? 'Input Absensi, Shift & Pengaturan'
+        ? 'Input Absensi, SP, Shift & Pengaturan'
         : isFinanceAdmin
           ? 'Keuangan & Rekap Gaji'
           : 'Hanya Lihat · Operasional Harian';
@@ -230,7 +232,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {NAV_GROUPS.map((group, groupIndex) => {
           const visibleItems = group.items.filter((item) => {
-            if (item.id === 'pengaturan') return isAttendanceAdmin;
+            if (item.id === 'pengaturan' || item.id === 'surat-peringatan') {
+              return isAttendanceAdmin;
+            }
             if (item.id === 'keuangan' || item.id === 'rekap-gaji') {
               return isFinanceAdmin;
             }
@@ -266,6 +270,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   const isAdminGated =
                     item.id === 'rekap-gaji' ||
                     item.id === 'keuangan' ||
+                    item.id === 'surat-peringatan' ||
                     item.id === 'pengaturan';
                   const badgeCount =
                     item.id === 'matriks' && unloggedTodayCount > 0

@@ -389,6 +389,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         companySubtitle: settings?.companySubtitle,
         companyProfile: settings?.companyProfile,
         matrixColors: settings?.matrixColors,
+        mealAllowancePerDay: settings?.mealAllowancePerDay ?? 10000,
       });
     } catch (err) {
       setActionBanner({
@@ -1289,11 +1290,24 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     }
   };
 
-  const estimatedPrintSheetHeight =
-    36 + Math.max(320, 60 + Math.max(1, matrixData.rows.length) * 16 + 76);
+  const mealAllowancePerDay = Math.max(
+    0,
+    Math.round(Number(settings?.mealAllowancePerDay ?? 10000))
+  );
+  const grandMealAllowanceTotal = matrixData.totals.h * mealAllowancePerDay;
+
+  const estimatedMatrixHeight =
+    36 + Math.max(300, 56 + Math.max(1, matrixData.rows.length) * 16 + 74);
+  const estimatedMealRecapHeight =
+    58 + Math.max(1, matrixData.rows.length) * 16 + 24;
+  const totalEstimatedPrintHeight = estimatedMatrixHeight + estimatedMealRecapHeight;
   const matrixPrintZoom =
-    estimatedPrintSheetHeight > 715
-      ? Number(Math.max(0.58, 715 / estimatedPrintSheetHeight).toFixed(3))
+    totalEstimatedPrintHeight <= 720
+      ? 1
+      : totalEstimatedPrintHeight <= 900
+      ? Number(Math.max(0.76, 715 / totalEstimatedPrintHeight).toFixed(3))
+      : estimatedMatrixHeight > 715
+      ? Number(Math.max(0.72, 715 / estimatedMatrixHeight).toFixed(3))
       : 1;
 
   return (
@@ -1349,6 +1363,14 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                 <span className="text-amber-300">{matrixData.totals.s}</span>
                 <span className="text-slate-600 mx-1">·</span>
                 <span className="text-rose-400">{matrixData.totals.a}</span>
+              </div>
+            </div>
+            <div className="col-span-3 sm:col-span-1 rounded-xl bg-slate-900/80 border border-slate-800 px-3 py-1.5">
+              <div className="text-[10px] text-slate-400">
+                Uang Makan (Rp {mealAllowancePerDay.toLocaleString('id-ID')}/hr)
+              </div>
+              <div className="font-mono text-xs sm:text-sm font-bold text-amber-300 tabular-nums">
+                Rp {grandMealAllowanceTotal.toLocaleString('id-ID')}
               </div>
             </div>
           </div>
@@ -2445,6 +2467,129 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     </>
                   )}
                 </p>
+              </div>
+            </div>
+
+            {/* Rekapan Uang Makan Karyawan Dalam 1 Bulan (Tampil di Matriks & Cetak A4) */}
+            <div className="matrix-meal-recap-block mt-4 pt-3 border-t border-slate-200 print:border-t-0 print:pt-0 print:mt-2">
+              <div
+                style={{
+                  backgroundColor: matrixColors.groupHeader.bg,
+                  color: matrixColors.groupHeader.text,
+                }}
+                className="border border-b-0 border-slate-400 px-3 py-1.5 print:px-2 print:py-0.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-[11px] print:text-[8px] font-bold uppercase"
+              >
+                <span>
+                  REKAPAN UANG MAKAN KARYAWAN DALAM 1 BULAN — {meta.monthName.toUpperCase()} {meta.year}
+                  {deptFilter !== 'all' ? ` (DIVISI ${deptFilter.toUpperCase()})` : ''}
+                </span>
+                <span className="font-mono tabular-nums">
+                  TARIF: Rp {mealAllowancePerDay.toLocaleString('id-ID')} / HARI HADIR (H)
+                </span>
+              </div>
+
+              <div className="overflow-x-auto print:overflow-visible">
+                <table className="w-full border-collapse text-[11px] matrix-meal-recap-table">
+                  <thead>
+                    <tr
+                      style={{
+                        backgroundColor: matrixColors.tableHeader.bg,
+                        color: matrixColors.tableHeader.text,
+                      }}
+                    >
+                      <th className="border border-slate-400 py-1.5 px-2 text-center font-bold w-9">
+                        NO
+                      </th>
+                      <th className="border border-slate-400 py-1.5 px-2 text-center font-bold whitespace-nowrap">
+                        ID
+                      </th>
+                      <th className="border border-slate-400 py-1.5 px-2.5 text-left font-bold">
+                        NAMA KARYAWAN
+                      </th>
+                      <th className="border border-slate-400 py-1.5 px-2.5 text-left font-bold">
+                        DIVISI / JABATAN
+                      </th>
+                      <th className="border border-slate-400 py-1.5 px-2 text-center font-bold whitespace-nowrap">
+                        HARI HADIR (H)
+                      </th>
+                      <th className="border border-slate-400 py-1.5 px-2.5 text-right font-bold whitespace-nowrap">
+                        UANG MAKAN / HARI
+                      </th>
+                      <th className="border border-slate-400 py-1.5 px-2.5 text-right font-bold whitespace-nowrap">
+                        TOTAL UANG MAKAN (1 BULAN)
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {matrixData.rows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="border border-slate-400 py-4 text-center text-xs text-slate-500"
+                        >
+                          Tidak ada data karyawan untuk rekapan uang makan.
+                        </td>
+                      </tr>
+                    ) : (
+                      matrixData.rows.map((row, idx) => {
+                        const empMealTotal = row.summary.h * mealAllowancePerDay;
+                        return (
+                          <tr
+                            key={`meal-${row.employee.id}`}
+                            className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}
+                          >
+                            <td className="border border-slate-400 py-1 px-2 text-center font-mono tabular-nums text-slate-700">
+                              {idx + 1}
+                            </td>
+                            <td className="border border-slate-400 py-1 px-2 text-center font-mono whitespace-nowrap text-slate-800">
+                              {row.employee.employeeCode}
+                            </td>
+                            <td className="border border-slate-400 py-1 px-2.5 font-semibold text-slate-900">
+                              {row.employee.name}
+                            </td>
+                            <td className="border border-slate-400 py-1 px-2.5 text-slate-700">
+                              {row.employee.department} · {row.employee.position}
+                            </td>
+                            <td className="border border-slate-400 py-1 px-2 text-center font-mono font-bold tabular-nums text-slate-900">
+                              {row.summary.h} hari
+                            </td>
+                            <td className="border border-slate-400 py-1 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              Rp {mealAllowancePerDay.toLocaleString('id-ID')}
+                            </td>
+                            <td className="border border-slate-400 py-1 px-2.5 text-right font-mono font-bold tabular-nums text-emerald-800 whitespace-nowrap">
+                              Rp {empMealTotal.toLocaleString('id-ID')}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                  {matrixData.rows.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-slate-100 font-bold">
+                        <td
+                          colSpan={4}
+                          style={{
+                            backgroundColor: matrixColors.tableHeader.bg,
+                            color: matrixColors.tableHeader.text,
+                          }}
+                          className="border border-slate-400 py-1.5 px-2.5 text-right uppercase"
+                        >
+                          TOTAL REKAPAN UANG MAKAN ({matrixData.rows.length} KARYAWAN)
+                        </td>
+                        <td className="border border-slate-400 py-1.5 px-2 text-center font-mono tabular-nums text-slate-900">
+                          {matrixData.totals.h} hari
+                        </td>
+                        <td className="border border-slate-400 py-1.5 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          Rp {mealAllowancePerDay.toLocaleString('id-ID')}
+                        </td>
+                        <td className="border border-slate-400 py-1.5 px-2.5 text-right font-mono tabular-nums text-emerald-900 bg-emerald-50 whitespace-nowrap">
+                          Rp {grandMealAllowanceTotal.toLocaleString('id-ID')}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
               </div>
             </div>
           </div>

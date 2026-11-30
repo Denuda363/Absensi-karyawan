@@ -63,6 +63,7 @@ interface SettingsViewProps {
   isFinanceAdmin?: boolean;
   attendanceToken?: string | null;
   financeToken?: string | null;
+  isSuperuser?: boolean;
   onOpenAdminModeModal?: (scope?: 'auto' | 'attendance' | 'finance') => void;
 }
 
@@ -98,6 +99,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isFinanceAdmin = false,
   attendanceToken = null,
   financeToken = null,
+  isSuperuser = false,
   onOpenAdminModeModal,
 }) => {
   const attendanceAccessActive = isAttendanceAdmin || isAdminMode;
@@ -107,10 +109,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const [activeGroup, setActiveGroup] = useState<SettingsGroup>('semua');
 
-  // Shift & lateness policy state
+  // Shift, lateness & meal allowance policy state
   const [shifts, setShifts] = useState<ShiftConfig[]>(settings.shifts || []);
   const [lateDeductionPerMinute, setLateDeductionPerMinute] = useState<number>(
     settings.lateDeductionPerMinute ?? 1000
+  );
+  const [mealAllowancePerDay, setMealAllowancePerDay] = useState<number>(
+    settings.mealAllowancePerDay ?? 10000
   );
   const [savingShifts, setSavingShifts] = useState<boolean>(false);
   const [shiftNotice, setShiftNotice] = useState<{
@@ -201,6 +206,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setShifts(settings.shifts || []);
     setLateDeductionPerMinute(settings.lateDeductionPerMinute ?? 1000);
+    setMealAllowancePerDay(settings.mealAllowancePerDay ?? 10000);
     setCompanyName(settings.companyName || 'KARYAPRESENSI');
     setCompanySubtitle(settings.companySubtitle || 'HRIS PERUSAHAAN');
     setMatrixColors(normalizeMatrixColors(settings.matrixColors));
@@ -278,12 +284,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await updateAppSettings({
         shifts,
         lateDeductionPerMinute,
+        mealAllowancePerDay,
         syncEmployees: false,
       });
       await onRefresh();
       setShiftNotice({
         type: 'success',
-        text: 'Pengaturan jam kerja tiap shift berhasil disimpan dan diterapkan ke Jadwal Shift.',
+        text: 'Pengaturan shift, tarif potongan keterlambatan, dan uang makan karyawan berhasil disimpan.',
       });
     } catch (err) {
       setShiftNotice({
@@ -720,8 +727,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     },
     {
       id: 'shift',
-      label: 'Jam Kerja & Shift',
-      desc: 'Atur jam masuk & pulang tiap shift',
+      label: 'Shift & Uang Makan',
+      desc: 'Atur jam shift, denda telat & uang makan/hari',
       icon: Clock,
     },
     {
@@ -885,10 +892,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                   <div>
                     <h2 className="font-display text-base font-semibold text-slate-900">
-                      1. Pengaturan Jam Kerja Tiap Shift
+                      1. Pengaturan Jam Kerja Shift, Denda &amp; Uang Makan
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Tetapkan jadwal masuk, jam pulang, dan toleransi keterlambatan untuk setiap shift kerja.
+                      Tetapkan jadwal shift kerja, tarif potongan keterlambatan, dan tarif uang makan karyawan per hari hadir.
                     </p>
                   </div>
                 </div>
@@ -1124,32 +1131,91 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </table>
               </div>
 
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <label
-                    htmlFor="late-deduction-rate"
-                    className="block text-xs font-semibold text-slate-900"
-                  >
-                    Tarif Default Potongan Gaji Keterlambatan (Rp / Menit)
-                  </label>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    Digunakan otomatis saat Admin memilih penyelesaian keterlambatan melalui Potongan Gaji (tetap dapat diubah manual per transaksi).
-                  </p>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col justify-between gap-3">
+                  <div>
+                    <label
+                      htmlFor="late-deduction-rate"
+                      className="block text-xs font-semibold text-slate-900"
+                    >
+                      Tarif Default Potongan Gaji Keterlambatan (Rp / Menit)
+                    </label>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Digunakan otomatis saat Admin memilih penyelesaian keterlambatan melalui Potongan Gaji (tetap dapat diubah manual per transaksi).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-mono text-slate-500">Rp</span>
+                    <input
+                      id="late-deduction-rate"
+                      type="number"
+                      min={0}
+                      step={500}
+                      value={lateDeductionPerMinute}
+                      onChange={(e) =>
+                        setLateDeductionPerMinute(Math.max(0, Number(e.target.value) || 0))
+                      }
+                      className="w-36 px-3 py-1.5 text-sm font-mono text-right bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                    <span className="text-xs text-slate-500">/ menit</span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-xs font-mono text-slate-500">Rp</span>
-                  <input
-                    id="late-deduction-rate"
-                    type="number"
-                    min={0}
-                    step={500}
-                    value={lateDeductionPerMinute}
-                    onChange={(e) =>
-                      setLateDeductionPerMinute(Math.max(0, Number(e.target.value) || 0))
-                    }
-                    className="w-32 px-3 py-1.5 text-sm font-mono text-right bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                  <span className="text-xs text-slate-500">/ menit</span>
+
+                <div className="p-4 bg-emerald-50/50 border border-emerald-200/90 rounded-xl flex flex-col justify-between gap-3">
+                  <div>
+                    <label
+                      htmlFor="meal-allowance-rate"
+                      className="block text-xs font-semibold text-slate-900"
+                    >
+                      Tarif Uang Makan Karyawan (Rp / Hari Hadir)
+                    </label>
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      Dihitung otomatis pada cetak Matriks Daftar Hadir &amp; ekspor Excel untuk rekapan uang makan 1 bulan berdasarkan jumlah hari hadir (H).
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono text-slate-600">Rp</span>
+                        <input
+                          id="meal-allowance-rate"
+                          type="number"
+                          min={0}
+                          step={1000}
+                          value={mealAllowancePerDay}
+                          onChange={(e) =>
+                            setMealAllowancePerDay(
+                              Math.max(0, Math.round(Number(e.target.value) || 0))
+                            )
+                          }
+                          className="w-36 px-3 py-1.5 text-sm font-mono text-right bg-white border border-emerald-300 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-600"
+                        />
+                        <span className="text-xs text-slate-600">/ hari</span>
+                      </div>
+                      <span className="text-[11px] font-mono font-semibold text-emerald-800 bg-white border border-emerald-200 px-2 py-1 rounded-md tabular-nums">
+                        Rp {mealAllowancePerDay.toLocaleString('id-ID')} / hari
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[10000, 15000, 20000, 25000].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setMealAllowancePerDay(preset);
+                            setShiftNotice(null);
+                          }}
+                          className={`px-2 py-0.5 text-[10.5px] font-mono font-semibold rounded border transition-colors cursor-pointer ${
+                            mealAllowancePerDay === preset
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-400'
+                          }`}
+                        >
+                          Rp {preset.toLocaleString('id-ID')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -2223,6 +2289,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             lateSettlements={lateSettlements}
             settings={settings}
             adminToken={effectiveDatabaseAdminToken}
+            isSuperuser={isSuperuser}
             databaseToken={databaseToken}
             onDatabaseTokenChange={setDatabaseToken}
             onRefresh={onRefresh}

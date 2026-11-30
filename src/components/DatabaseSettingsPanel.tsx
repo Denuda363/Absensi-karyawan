@@ -50,6 +50,7 @@ import {
   syncSupabaseDatabase,
   testDatabaseConnection,
   testSupabaseConnection,
+  unlockDatabaseFromAdminSession,
   unlockDatabaseWithPin,
 } from '../services/databaseService';
 import { fetchFinanceState } from '../services/financeService';
@@ -76,6 +77,7 @@ interface DatabaseSettingsPanelProps {
   lateSettlements?: LateSettlement[];
   settings: AppSettings;
   adminToken?: string | null;
+  isSuperuser?: boolean;
   databaseToken: string | null;
   onDatabaseTokenChange: (token: string | null) => void;
   onRefresh: () => Promise<void>;
@@ -89,10 +91,12 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
   lateSettlements = [],
   settings,
   adminToken,
+  isSuperuser = false,
   databaseToken,
   onDatabaseTokenChange,
   onRefresh,
 }) => {
+  const manualLockedRef = React.useRef<boolean>(false);
   // PIN Gate Input State (token is lifted to SettingsView so sub-tab switches keep session unlocked)
   const [pinInput, setPinInput] = useState<string>('');
   const [showPin, setShowPin] = useState<boolean>(false);
@@ -307,6 +311,34 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
     };
   }, [databaseToken, fbUser, cfgEngine]);
 
+  useEffect(() => {
+    if (!isSuperuser) {
+      manualLockedRef.current = false;
+      return;
+    }
+    if (!adminToken || databaseToken || manualLockedRef.current) return;
+    let cancelled = false;
+    setUnlocking(true);
+    setUnlockError(null);
+    void unlockDatabaseFromAdminSession(adminToken)
+      .then(({ token }) => {
+        if (!cancelled) {
+          onDatabaseTokenChange(token);
+          setPinInput('');
+          setNotice(null);
+        }
+      })
+      .catch(() => {
+        // fallback to manual PIN gate if session isn't superuser
+      })
+      .finally(() => {
+        if (!cancelled) setUnlocking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuperuser, adminToken, databaseToken, onDatabaseTokenChange]);
+
   const handleUnlockDatabase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!pinInput.trim()) {
@@ -317,6 +349,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
     setUnlockError(null);
     try {
       const { token } = await unlockDatabaseWithPin(pinInput.trim());
+      manualLockedRef.current = false;
       onDatabaseTokenChange(token);
       setPinInput('');
       setNotice(null);
@@ -330,6 +363,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
   };
 
   const handleLockDatabase = async () => {
+    manualLockedRef.current = true;
     const tokenToLock = databaseToken;
     onDatabaseTokenChange(null);
     setSchemaStatus(null);

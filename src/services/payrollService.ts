@@ -70,6 +70,7 @@ export interface AdminUnlockResult {
   role: AdminRoleScope;
   attendanceToken?: string;
   financeToken?: string;
+  isSuperuser?: boolean;
   expiresAt: number;
 }
 

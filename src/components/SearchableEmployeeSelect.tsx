@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Search, Users, X } from 'lucide-react';
+import { Check, ChevronDown, Edit3, Search, Users, X } from 'lucide-react';
 
 export interface SearchableEmployeeOption {
   id: string;
@@ -17,6 +17,9 @@ interface SearchableEmployeeSelectProps {
   onChange: (value: string) => void;
   allowAll?: boolean;
   allLabel?: string;
+  allowManual?: boolean;
+  manualLabel?: string;
+  searchPlaceholder?: string;
   placeholder?: string;
   disabled?: boolean;
   className?: string;
@@ -28,6 +31,9 @@ export const SearchableEmployeeSelect: React.FC<SearchableEmployeeSelectProps> =
   onChange,
   allowAll = false,
   allLabel = 'Semua Karyawan',
+  allowManual = false,
+  manualLabel = '-- Input Nama & Jabatan Manual --',
+  searchPlaceholder = 'Cari nama, kode, atau divisi...',
   placeholder = 'Pilih karyawan...',
   disabled = false,
   className = '',
@@ -91,8 +97,10 @@ export const SearchableEmployeeSelect: React.FC<SearchableEmployeeSelectProps> =
   const triggerText =
     allowAll && value === 'all'
       ? allLabel
+      : allowManual && value === 'manual'
+      ? manualLabel
       : selectedOption
-      ? `${selectedOption.name} (${selectedOption.code})`
+      ? `${selectedOption.name}${selectedOption.code ? ` (${selectedOption.code})` : ''}`
       : placeholder;
 
   return (
@@ -126,7 +134,7 @@ export const SearchableEmployeeSelect: React.FC<SearchableEmployeeSelectProps> =
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Cari nama, kode, atau divisi..."
+                placeholder={searchPlaceholder}
                 className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
               />
               {query && (
@@ -217,6 +225,27 @@ export const SearchableEmployeeSelect: React.FC<SearchableEmployeeSelectProps> =
                   </button>
                 );
               })
+            )}
+
+            {allowManual && (
+              <button
+                type="button"
+                onClick={() => {
+                  onChange('manual');
+                  setOpen(false);
+                }}
+                className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                  value === 'manual'
+                    ? 'bg-blue-50 text-blue-900 font-semibold'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Edit3 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>{manualLabel}</span>
+                </span>
+                {value === 'manual' && <Check className="w-3.5 h-3.5 text-blue-700 shrink-0" />}
+              </button>
             )}
           </div>
         </div>

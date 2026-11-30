@@ -270,6 +270,28 @@
   .matrix-print-sheet {
     zoom: var(--matrix-print-zoom, 1);
     width: 100% !important;
+  }
+
+  .matrix-meal-recap-block {
+    margin-top: 8px !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .matrix-meal-recap-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    font-size: 8px !important;
+    line-height: 1.15 !important;
+  }
+
+  .matrix-meal-recap-table th,
+  .matrix-meal-recap-table td {
+    padding: 2px 5px !important;
+    border-color: #64748b !important;
+  }
+
+  .matrix-meal-recap-table tr {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
@@ -396,6 +418,23 @@
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
+
+  .sp-print-sheet {
+    width: var(--sp-paper-width, 210mm) !important;
+    max-width: var(--sp-paper-width, 210mm) !important;
+    min-height: var(--sp-paper-print-height, 296mm) !important;
+    margin: 0 auto !important;
+    padding: var(--sp-paper-padding, 18mm 21mm 14mm 21mm) !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
 }
 
 /* Printable & Bindable Book Manual Styles */
@@ -442,6 +481,24 @@
       0 1px 0 rgba(255, 255, 255, 0.95) inset,
       0 14px 34px -14px rgba(15, 23, 42, 0.16),
       0 4px 12px -4px rgba(15, 23, 42, 0.08);
+  }
+
+  .sp-print-sheet {
+    width: 100%;
+    max-width: var(--sp-paper-width, 210mm);
+    min-height: var(--sp-paper-height, 297mm);
+    margin-left: auto;
+    margin-right: auto;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    background: #ffffff;
+    border: 1px solid rgba(203, 213, 225, 0.95);
+    border-radius: 6px;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.95) inset,
+      0 14px 34px -14px rgba(15, 23, 42, 0.15),
+      0 4px 12px -4px rgba(15, 23, 42, 0.07);
   }
 }
 

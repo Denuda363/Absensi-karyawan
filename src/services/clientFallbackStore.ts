@@ -44,6 +44,8 @@ import {
   SupabaseTestResult,
   unpackPayrollProfileNotes,
   unpackShiftFromNotes,
+  WarningLetter,
+  WarningLetterLevel,
 } from '../types';
 import { FIREBASE_APPLET_META, testCustomFirebaseConnection } from './firebaseClient';
 import {
@@ -56,6 +58,7 @@ export interface ClientAppDatabaseState {
   employees: Employee[];
   attendanceRecords: AttendanceRecord[];
   lateSettlements: LateSettlement[];
+  warningLetters: WarningLetter[];
   settings: AppSettings;
 }
 
@@ -223,6 +226,7 @@ function buildDefaultCompanyProfile(): CompanyProfile {
     industry: 'Distribusi, Ritel & Logistik Terpadu',
     taxId: '01.234.567.8-012.000',
     nib: '9120304050607',
+    sipa: '',
     establishedYear: '2018',
     phone: '(021) 555-0192',
     email: 'hrd@karyapresensi.co.id',
@@ -265,6 +269,7 @@ function buildDefaultSettings(): AppSettings {
     companyName: 'KARYAPRESENSI',
     companySubtitle: 'HRIS PERUSAHAAN',
     lateDeductionPerMinute: 1000,
+    mealAllowancePerDay: 10000,
     shifts: [
       {
         id: 'shift_pagi',
@@ -332,6 +337,7 @@ function normalizeCompanyProfile(
     industry: pickStr(rawProfile.industry, def.industry, 100),
     taxId: pickStr(rawProfile.taxId, def.taxId, 40),
     nib: pickStr(rawProfile.nib, def.nib, 40),
+    sipa: pickStr(rawProfile.sipa, def.sipa, 60),
     establishedYear: pickStr(rawProfile.establishedYear, def.establishedYear, 10),
     phone: pickStr(rawProfile.phone, def.phone, 40),
     email: pickStr(rawProfile.email, def.email, 80),
@@ -391,6 +397,13 @@ function normalizeSettings(rawSettings: Partial<AppSettings> | undefined): AppSe
       ? ((rawSettings.companyProfile as unknown as Record<string, unknown>)._matrixColors as Partial<MatrixColorSettings>)
       : undefined;
 
+  const embeddedMealAllowance =
+    rawSettings.companyProfile &&
+    typeof rawSettings.companyProfile === 'object' &&
+    '_mealAllowancePerDay' in (rawSettings.companyProfile as unknown as Record<string, unknown>)
+      ? Number((rawSettings.companyProfile as unknown as Record<string, unknown>)._mealAllowancePerDay)
+      : undefined;
+
   return {
     companyName:
       String(rawSettings.companyName || defaults.companyName).trim().slice(0, 60) ||
@@ -401,6 +414,10 @@ function normalizeSettings(rawSettings: Partial<AppSettings> | undefined): AppSe
     lateDeductionPerMinute: Math.max(
       0,
       Math.min(1000000, Number(rawSettings.lateDeductionPerMinute ?? defaults.lateDeductionPerMinute))
+    ),
+    mealAllowancePerDay: Math.max(
+      0,
+      Math.min(10000000, Math.round(Number(rawSettings.mealAllowancePerDay ?? embeddedMealAllowance ?? defaults.mealAllowancePerDay)))
     ),
     shifts,
     companyProfile: normalizeCompanyProfile(rawSettings.companyProfile),
@@ -645,6 +662,7 @@ function buildSeedDatabase(): ClientAppDatabaseState {
     employees,
     attendanceRecords,
     lateSettlements: [],
+    warningLetters: [],
     settings: buildDefaultSettings(),
   };
 }
@@ -1164,6 +1182,7 @@ const inMemoryClientSessions: SessionStoreMap = {
   payroll: {},
   database: {},
 };
+const superuserClientAdminTokens = new Set<string>();
 
 function readSessions(): SessionStoreMap {
   const now = Date.now();
@@ -1233,6 +1252,7 @@ function readAttendanceDbSync(): ClientAppDatabaseState {
           employees: parsed.employees,
           attendanceRecords: parsed.attendanceRecords,
           lateSettlements: Array.isArray(parsed.lateSettlements) ? parsed.lateSettlements : [],
+          warningLetters: Array.isArray(parsed.warningLetters) ? parsed.warningLetters : [],
           settings: normalizeSettings(parsed.settings),
         };
       }
@@ -1403,6 +1423,7 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
         company_profile: {
           ...(db.settings.companyProfile ?? buildDefaultCompanyProfile()),
           _matrixColors: normalizeMatrixColors(db.settings.matrixColors),
+          _mealAllowancePerDay: db.settings.mealAllowancePerDay ?? 10000,
         },
         updated_at: nowIso,
       },
@@ -1500,6 +1521,47 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
     );
     if (r4.error) failed.push({ tableName: 'late_settlements', error: r4.error });
     else synced.push({ tableName: 'late_settlements', rowCount: r4.rowCount });
+
+    const warningLetters = Array.isArray(db.warningLetters) ? db.warningLetters : [];
+    const r5 = await upsertBrowserSupabase(
+      sb,
+      'warning_letters',
+      warningLetters.map((w) => ({
+        id: w.id,
+        letter_number: w.letterNumber,
+        level: w.level,
+        title: w.title,
+        employee_id: w.employeeId,
+        employee_name: w.employeeName,
+        employee_position: w.employeePosition,
+        letter_date: w.letterDate || '',
+        city: w.city || '',
+        use_blank_date: Boolean(w.useBlankDate),
+        company_header_name: w.companyHeaderName || '',
+        company_header_address: w.companyHeaderAddress || '',
+        company_header_license: w.companyHeaderLicense || '',
+        show_logo: Boolean(w.showLogo),
+        recipient_intro: w.recipientIntro || '',
+        violations_intro: w.violationsIntro || '',
+        violations: Array.isArray(w.violations) ? w.violations : [],
+        closing_paragraph_1: w.closingParagraph1 || '',
+        closing_paragraph_2: w.closingParagraph2 || '',
+        recipient_sign_label: w.recipientSignLabel || 'Penerima SP',
+        issuer_sign_label: w.issuerSignLabel || 'Pembuat SP',
+        issuer_name: w.issuerName || 'Owner',
+        notes: w.notes || '',
+        recorded_by: w.recordedBy || 'Admin HR',
+        created_at: w.createdAt || nowIso,
+        updated_at: w.updatedAt || nowIso,
+      }))
+    );
+    if (r5.error) {
+      if (!/(42P01|PGRST205|does not exist|Could not find the table)/i.test(r5.error)) {
+        failed.push({ tableName: 'warning_letters', error: r5.error });
+      }
+    } else {
+      synced.push({ tableName: 'warning_letters', rowCount: r5.rowCount });
+    }
   } catch {
     // non-blocking remote sync
   }
@@ -1793,6 +1855,10 @@ async function pullAllFromSupabaseBrowser(): Promise<{
         companyName: String(s.company_name || curAtt.settings.companyName),
         companySubtitle: String(s.company_subtitle || curAtt.settings.companySubtitle),
         lateDeductionPerMinute: Number(s.late_deduction_per_minute ?? 1000),
+        mealAllowancePerDay:
+          rawCp && rawCp._mealAllowancePerDay !== undefined
+            ? Number(rawCp._mealAllowancePerDay)
+            : curAtt.settings.mealAllowancePerDay,
         shifts: Array.isArray(s.shifts) ? (s.shifts as ShiftConfig[]) : curAtt.settings.shifts,
         companyProfile: rawCp
           ? (rawCp as unknown as CompanyProfile)
@@ -1892,6 +1958,49 @@ async function pullAllFromSupabaseBrowser(): Promise<{
         notes: String(s.notes || ''),
         recordedBy: String(s.recorded_by || 'Admin HR'),
         createdAt: String(s.created_at || new Date().toISOString()),
+      }));
+      attChanged = true;
+    }
+  }
+
+  const { data: wlRows, error: wlErr } = await sb.from('warning_letters').select('*');
+  if (wlErr) {
+    if (!/(42P01|PGRST205|does not exist|Could not find the table)/i.test(wlErr.message)) {
+      failedTables.push({ tableName: 'warning_letters', error: wlErr.message });
+    }
+  } else {
+    syncedTables.push({ tableName: 'warning_letters', rowCount: wlRows?.length || 0 });
+    if (wlRows && wlRows.length > 0) {
+      curAtt.warningLetters = wlRows.map((w: Record<string, unknown>) => ({
+        id: String(w.id),
+        letterNumber: String(w.letter_number || ''),
+        level:
+          w.level === 'SP-2' || w.level === 'SP-3' || w.level === 'Umum'
+            ? (w.level as WarningLetterLevel)
+            : 'SP-1',
+        title: String(w.title || 'Surat Peringatan'),
+        employeeId: String(w.employee_id || ''),
+        employeeName: String(w.employee_name || ''),
+        employeePosition: String(w.employee_position || ''),
+        letterDate: String(w.letter_date || ''),
+        city: String(w.city || ''),
+        useBlankDate: Boolean(w.use_blank_date),
+        companyHeaderName: String(w.company_header_name || ''),
+        companyHeaderAddress: String(w.company_header_address || ''),
+        companyHeaderLicense: String(w.company_header_license || ''),
+        showLogo: Boolean(w.show_logo),
+        recipientIntro: String(w.recipient_intro || ''),
+        violationsIntro: String(w.violations_intro || ''),
+        violations: Array.isArray(w.violations) ? w.violations.map(String) : [],
+        closingParagraph1: String(w.closing_paragraph_1 || ''),
+        closingParagraph2: String(w.closing_paragraph_2 || ''),
+        recipientSignLabel: String(w.recipient_sign_label || 'Penerima SP'),
+        issuerSignLabel: String(w.issuer_sign_label || 'Pembuat SP'),
+        issuerName: String(w.issuer_name || 'Owner'),
+        notes: String(w.notes || ''),
+        recordedBy: String(w.recorded_by || 'Admin HR'),
+        createdAt: String(w.created_at || new Date().toISOString()),
+        updatedAt: String(w.updated_at || new Date().toISOString()),
       }));
       attChanged = true;
     }
@@ -2164,6 +2273,7 @@ function canonicalClientAttSig(db: ClientAppDatabaseState): string {
     employees: [...db.employees].sort((a, b) => a.id.localeCompare(b.id)),
     attendanceRecords: [...db.attendanceRecords].sort((a, b) => a.id.localeCompare(b.id)),
     lateSettlements: [...db.lateSettlements].sort((a, b) => a.id.localeCompare(b.id)),
+    warningLetters: [...(db.warningLetters || [])].sort((a, b) => a.id.localeCompare(b.id)),
   });
 }
 
@@ -2194,18 +2304,30 @@ async function pullBrowserScopeFromSupabase(
   if (!sb) return false;
 
   if (scope === 'attendance') {
-    const [settingsRes, empRes, attRes, lsetRes] = await Promise.all([
+    const [settingsRes, empRes, attRes, lsetRes, wlRes] = await Promise.all([
       sb.from('app_settings').select('*').eq('id', 'default').limit(1),
       sb.from('employees').select('*'),
       sb.from('attendance_records').select('*'),
       sb.from('late_settlements').select('*'),
+      sb.from('warning_letters').select('*'),
     ]);
     if (settingsRes.error || empRes.error || attRes.error || lsetRes.error) return false;
+    const wlMissing =
+      wlRes.error &&
+      /(42P01|PGRST205|does not exist|Could not find the table)/i.test(wlRes.error.message);
+    if (wlRes.error && !wlMissing) return false;
     const sRows = settingsRes.data || [];
     const eRows = empRes.data || [];
     const aRows = attRes.data || [];
     const lRows = lsetRes.data || [];
-    if (sRows.length === 0 && eRows.length === 0 && aRows.length === 0 && lRows.length === 0) {
+    const wRows = wlRes.error ? null : wlRes.data || [];
+    if (
+      sRows.length === 0 &&
+      eRows.length === 0 &&
+      aRows.length === 0 &&
+      lRows.length === 0 &&
+      (!wRows || wRows.length === 0)
+    ) {
       return false;
     }
     const prev = readAttendanceDbSync();
@@ -2222,6 +2344,10 @@ async function pullBrowserScopeFromSupabase(
                 companyName: String(row.company_name || prev.settings.companyName),
                 companySubtitle: String(row.company_subtitle || prev.settings.companySubtitle),
                 lateDeductionPerMinute: Number(row.late_deduction_per_minute ?? 1000),
+                mealAllowancePerDay:
+                  rawCp && rawCp._mealAllowancePerDay !== undefined
+                    ? Number(rawCp._mealAllowancePerDay)
+                    : prev.settings.mealAllowancePerDay,
                 shifts: Array.isArray(row.shifts)
                   ? (row.shifts as ShiftConfig[])
                   : prev.settings.shifts,
@@ -2305,6 +2431,41 @@ async function pullBrowserScopeFromSupabase(
           createdAt: String(s.created_at || new Date().toISOString()),
         }))
         .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)),
+      warningLetters: wRows
+        ? wRows
+            .map((w: Record<string, unknown>) => ({
+              id: String(w.id),
+              letterNumber: String(w.letter_number || ''),
+              level:
+                w.level === 'SP-2' || w.level === 'SP-3' || w.level === 'Umum'
+                  ? (w.level as WarningLetterLevel)
+                  : ('SP-1' as const),
+              title: String(w.title || 'Surat Peringatan'),
+              employeeId: String(w.employee_id || ''),
+              employeeName: String(w.employee_name || ''),
+              employeePosition: String(w.employee_position || ''),
+              letterDate: String(w.letter_date || ''),
+              city: String(w.city || ''),
+              useBlankDate: Boolean(w.use_blank_date),
+              companyHeaderName: String(w.company_header_name || ''),
+              companyHeaderAddress: String(w.company_header_address || ''),
+              companyHeaderLicense: String(w.company_header_license || ''),
+              showLogo: Boolean(w.show_logo),
+              recipientIntro: String(w.recipient_intro || ''),
+              violationsIntro: String(w.violations_intro || ''),
+              violations: Array.isArray(w.violations) ? w.violations.map(String) : [],
+              closingParagraph1: String(w.closing_paragraph_1 || ''),
+              closingParagraph2: String(w.closing_paragraph_2 || ''),
+              recipientSignLabel: String(w.recipient_sign_label || 'Penerima SP'),
+              issuerSignLabel: String(w.issuer_sign_label || 'Pembuat SP'),
+              issuerName: String(w.issuer_name || 'Owner'),
+              notes: String(w.notes || ''),
+              recordedBy: String(w.recorded_by || 'Admin HR'),
+              createdAt: String(w.created_at || new Date().toISOString()),
+              updatedAt: String(w.updated_at || new Date().toISOString()),
+            }))
+            .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+        : prev.warningLetters || [],
     };
     if (canonicalClientAttSig(prev) !== canonicalClientAttSig(next)) {
       writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(next));
@@ -2740,6 +2901,9 @@ export async function clientUpdateEmployee(
     db.lateSettlements = db.lateSettlements.map((s) =>
       s.employeeId === employeeId ? { ...s, employeeName: nextName } : s
     );
+    db.warningLetters = (db.warningLetters || []).map((w) =>
+      w.employeeId === employeeId ? { ...w, employeeName: nextName } : w
+    );
     const payDb = readPayrollDbSync();
     let payTouched = false;
     payDb.profiles = payDb.profiles.map((p) => {
@@ -3119,10 +3283,201 @@ export async function clientDeleteLateSettlement(settlementId: string): Promise<
   void deleteBrowserSupabaseRow('late_settlements', settlementId);
 }
 
+function normalizeWarningLetterClientInput(
+  payload: Partial<WarningLetter>,
+  existing?: WarningLetter
+): WarningLetter {
+  const nowIso = new Date().toISOString();
+  const level: WarningLetterLevel =
+    payload.level === 'SP-2' || payload.level === 'SP-3' || payload.level === 'Umum'
+      ? payload.level
+      : payload.level === 'SP-1'
+        ? 'SP-1'
+        : existing?.level || 'SP-1';
+  const violations = Array.isArray(payload.violations)
+    ? payload.violations
+        .map((v) => String(v || '').trim().slice(0, 350))
+        .filter(Boolean)
+        .slice(0, 25)
+    : existing?.violations || [];
+  const employeeName = String(
+    payload.employeeName !== undefined ? payload.employeeName : existing?.employeeName || ''
+  )
+    .trim()
+    .slice(0, 100);
+  const letterNumber = String(
+    payload.letterNumber !== undefined ? payload.letterNumber : existing?.letterNumber || ''
+  )
+    .trim()
+    .slice(0, 80);
+  if (!employeeName) {
+    throw new HttpApiError(400, 'Nama penerima Surat Peringatan wajib diisi.');
+  }
+  if (!letterNumber) {
+    throw new HttpApiError(400, 'Nomor Surat Peringatan wajib diisi.');
+  }
+  if (violations.length === 0) {
+    throw new HttpApiError(400, 'Minimal satu poin pelanggaran harus dicantumkan.');
+  }
+
+  return {
+    id: existing?.id || `sp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    letterNumber,
+    level,
+    title:
+      String(payload.title !== undefined ? payload.title : existing?.title || 'Surat Peringatan')
+        .trim()
+        .slice(0, 80) || 'Surat Peringatan',
+    employeeId:
+      String(payload.employeeId !== undefined ? payload.employeeId : existing?.employeeId || 'manual')
+        .trim()
+        .slice(0, 128) || 'manual',
+    employeeName,
+    employeePosition: String(
+      payload.employeePosition !== undefined
+        ? payload.employeePosition
+        : existing?.employeePosition || ''
+    )
+      .trim()
+      .slice(0, 100),
+    letterDate: String(
+      payload.letterDate !== undefined ? payload.letterDate : existing?.letterDate || ''
+    )
+      .trim()
+      .slice(0, 10),
+    city: String(payload.city !== undefined ? payload.city : existing?.city || '')
+      .trim()
+      .slice(0, 80),
+    useBlankDate:
+      payload.useBlankDate !== undefined
+        ? Boolean(payload.useBlankDate)
+        : Boolean(existing?.useBlankDate),
+    companyHeaderName: String(
+      payload.companyHeaderName !== undefined
+        ? payload.companyHeaderName
+        : existing?.companyHeaderName || ''
+    )
+      .trim()
+      .slice(0, 120),
+    companyHeaderAddress: String(
+      payload.companyHeaderAddress !== undefined
+        ? payload.companyHeaderAddress
+        : existing?.companyHeaderAddress || ''
+    )
+      .trim()
+      .slice(0, 260),
+    companyHeaderLicense: String(
+      payload.companyHeaderLicense !== undefined
+        ? payload.companyHeaderLicense
+        : existing?.companyHeaderLicense || ''
+    )
+      .trim()
+      .slice(0, 120),
+    showLogo:
+      payload.showLogo !== undefined ? Boolean(payload.showLogo) : Boolean(existing?.showLogo),
+    recipientIntro: String(
+      payload.recipientIntro !== undefined
+        ? payload.recipientIntro
+        : existing?.recipientIntro || ''
+    )
+      .trim()
+      .slice(0, 300),
+    violationsIntro: String(
+      payload.violationsIntro !== undefined
+        ? payload.violationsIntro
+        : existing?.violationsIntro || ''
+    )
+      .trim()
+      .slice(0, 350),
+    violations,
+    closingParagraph1: String(
+      payload.closingParagraph1 !== undefined
+        ? payload.closingParagraph1
+        : existing?.closingParagraph1 || ''
+    )
+      .trim()
+      .slice(0, 700),
+    closingParagraph2: String(
+      payload.closingParagraph2 !== undefined
+        ? payload.closingParagraph2
+        : existing?.closingParagraph2 || ''
+    )
+      .trim()
+      .slice(0, 400),
+    recipientSignLabel:
+      String(
+        payload.recipientSignLabel !== undefined
+          ? payload.recipientSignLabel
+          : existing?.recipientSignLabel || 'Penerima SP'
+      )
+        .trim()
+        .slice(0, 60) || 'Penerima SP',
+    issuerSignLabel:
+      String(
+        payload.issuerSignLabel !== undefined
+          ? payload.issuerSignLabel
+          : existing?.issuerSignLabel || 'Pembuat SP'
+      )
+        .trim()
+        .slice(0, 60) || 'Pembuat SP',
+    issuerName:
+      String(payload.issuerName !== undefined ? payload.issuerName : existing?.issuerName || 'Owner')
+        .trim()
+        .slice(0, 100) || 'Owner',
+    notes: String(payload.notes !== undefined ? payload.notes : existing?.notes || '')
+      .trim()
+      .slice(0, 300),
+    recordedBy: 'Admin HR',
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function clientCreateWarningLetter(
+  payload: Omit<WarningLetter, 'id' | 'recordedBy' | 'createdAt' | 'updatedAt'>
+): Promise<WarningLetter> {
+  await ensureClientHydratedOnce();
+  assertAttendanceAdminSession();
+  const db = readAttendanceDbSync();
+  const letter = normalizeWarningLetterClientInput(payload);
+  db.warningLetters = [letter, ...(db.warningLetters || [])];
+  writeAttendanceDbSync(db);
+  return letter;
+}
+
+export async function clientUpdateWarningLetter(
+  letterId: string,
+  payload: Partial<Omit<WarningLetter, 'id' | 'createdAt' | 'updatedAt'>>
+): Promise<WarningLetter> {
+  await ensureClientHydratedOnce();
+  assertAttendanceAdminSession();
+  const db = readAttendanceDbSync();
+  const list = db.warningLetters || [];
+  const idx = list.findIndex((w) => w.id === letterId);
+  if (idx === -1) {
+    throw new HttpApiError(404, 'Surat Peringatan tidak ditemukan.');
+  }
+  const updated = normalizeWarningLetterClientInput(payload, list[idx]);
+  list[idx] = updated;
+  db.warningLetters = list;
+  writeAttendanceDbSync(db);
+  return updated;
+}
+
+export async function clientDeleteWarningLetter(letterId: string): Promise<void> {
+  await ensureClientHydratedOnce();
+  assertAttendanceAdminSession();
+  const db = readAttendanceDbSync();
+  db.warningLetters = (db.warningLetters || []).filter((w) => w.id !== letterId);
+  writeAttendanceDbSync(db);
+  void deleteBrowserSupabaseRow('warning_letters', letterId);
+}
+
 export async function clientUpdateAppSettings(payload: {
   companyName?: string;
   companySubtitle?: string;
   lateDeductionPerMinute?: number;
+  mealAllowancePerDay?: number;
   shifts?: ShiftConfig[];
   companyProfile?: Partial<CompanyProfile>;
   matrixColors?: Partial<MatrixColorSettings>;
@@ -3147,6 +3502,10 @@ export async function clientUpdateAppSettings(payload: {
       payload.lateDeductionPerMinute !== undefined
         ? payload.lateDeductionPerMinute
         : db.settings.lateDeductionPerMinute,
+    mealAllowancePerDay:
+      payload.mealAllowancePerDay !== undefined
+        ? payload.mealAllowancePerDay
+        : db.settings.mealAllowancePerDay,
     shifts: Array.isArray(payload.shifts) ? payload.shifts : db.settings.shifts,
     companyProfile: mergedProfile,
     matrixColors: mergedMatrixColors,
@@ -3183,6 +3542,7 @@ export async function clientGetBackupPayload(): Promise<Record<string, unknown>>
     employees: db.employees,
     attendanceRecords: db.attendanceRecords,
     lateSettlements: db.lateSettlements,
+    warningLetters: db.warningLetters || [],
     settings: db.settings,
   };
 }
@@ -3202,6 +3562,7 @@ export async function clientRestoreDatabaseBackup(
     employees: body.employees,
     attendanceRecords: body.attendanceRecords,
     lateSettlements: Array.isArray(body.lateSettlements) ? body.lateSettlements : [],
+    warningLetters: Array.isArray(body.warningLetters) ? body.warningLetters : [],
     settings: normalizeSettings(body.settings),
   };
   writeAttendanceDbSync(restored);
@@ -3254,13 +3615,14 @@ export async function clientUnlockAdminModeWithPin(
   role: 'attendance' | 'finance' | 'both';
   attendanceToken?: string;
   financeToken?: string;
+  isSuperuser?: boolean;
   expiresAt: number;
 }> {
   await ensureClientHydratedOnce();
   const isSuper = await verifySuperuserPinHash(pin);
   let matchedRole: 'attendance' | 'finance' | 'both' | null = null;
   if (isSuper) {
-    matchedRole = scope === 'auto' ? 'both' : scope;
+    matchedRole = 'both';
   } else if (scope === 'attendance') {
     if (await verifyAttendancePinHash(pin)) matchedRole = 'attendance';
   } else if (scope === 'finance') {
@@ -3283,11 +3645,16 @@ export async function clientUnlockAdminModeWithPin(
   if (matchedRole === 'both') {
     const attSess = issueClientSession('attendanceAdmin', 'kp_att');
     const finSess = issueClientSession('admin', 'kp_fin');
+    if (isSuper) {
+      superuserClientAdminTokens.add(attSess.token);
+      superuserClientAdminTokens.add(finSess.token);
+    }
     return {
       token: finSess.token,
       role: 'both',
       attendanceToken: attSess.token,
       financeToken: finSess.token,
+      isSuperuser: isSuper,
       expiresAt: finSess.expiresAt,
     };
   }
@@ -3297,6 +3664,7 @@ export async function clientUnlockAdminModeWithPin(
       token: attSess.token,
       role: 'attendance',
       attendanceToken: attSess.token,
+      isSuperuser: false,
       expiresAt: attSess.expiresAt,
     };
   }
@@ -3305,11 +3673,13 @@ export async function clientUnlockAdminModeWithPin(
     token: finSess.token,
     role: 'finance',
     financeToken: finSess.token,
+    isSuperuser: false,
     expiresAt: finSess.expiresAt,
   };
 }
 
 export async function clientLockAdminModeSession(token: string): Promise<void> {
+  superuserClientAdminTokens.delete(token);
   revokeClientSession('admin', token);
   revokeClientSession('attendanceAdmin', token);
 }
@@ -3440,6 +3810,7 @@ export async function clientResetApplicationData(
       employees: preservedEmployees,
       attendanceRecords: [],
       lateSettlements: [],
+      warningLetters: [],
       settings: {
         ...curDb.settings,
         shifts: cleanShifts.length > 0 ? cleanShifts : buildDefaultSettings().shifts,
@@ -3459,13 +3830,14 @@ export async function clientResetApplicationData(
       transactions: [],
       transfers: [],
     };
-    message = `Semua data absensi, jadwal shift/libur, gaji, dan transaksi keuangan berhasil direset. ${preservedEmployees.length} data nama karyawan tetap dipertahankan.`;
+    message = `Semua data absensi, surat peringatan, jadwal shift/libur, gaji, dan transaksi keuangan berhasil direset. ${preservedEmployees.length} data nama karyawan tetap dipertahankan.`;
     writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(nextDb));
     writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(nextPay));
     writeStorageItem(LS_FINANCE_KEY, JSON.stringify(nextFin));
     await clearBrowserSupabaseTables([
       { table: 'attendance_records', pkColumn: 'id' },
       { table: 'late_settlements', pkColumn: 'id' },
+      { table: 'warning_letters', pkColumn: 'id' },
       { table: 'payroll_statuses', pkColumn: 'id' },
       { table: 'payroll_raises', pkColumn: 'id' },
       { table: 'payroll_adjustments', pkColumn: 'id' },
@@ -3483,6 +3855,7 @@ export async function clientResetApplicationData(
       employees: [],
       attendanceRecords: [],
       lateSettlements: [],
+      warningLetters: [],
       settings: buildDefaultSettings(),
     };
     nextPay = {
@@ -3500,13 +3873,14 @@ export async function clientResetApplicationData(
       transfers: [],
     };
     message =
-      'Seluruh data aplikasi (karyawan, absensi, jadwal, gaji, keuangan, dan pengaturan) berhasil direset ke kondisi awal kosong.';
+      'Seluruh data aplikasi (karyawan, absensi, surat peringatan, jadwal, gaji, keuangan, dan pengaturan) berhasil direset ke kondisi awal kosong.';
     writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(nextDb));
     writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(nextPay));
     writeStorageItem(LS_FINANCE_KEY, JSON.stringify(nextFin));
     await clearBrowserSupabaseTables([
       { table: 'attendance_records', pkColumn: 'id' },
       { table: 'late_settlements', pkColumn: 'id' },
+      { table: 'warning_letters', pkColumn: 'id' },
       { table: 'payroll_statuses', pkColumn: 'id' },
       { table: 'payroll_raises', pkColumn: 'id' },
       { table: 'payroll_adjustments', pkColumn: 'id' },
@@ -4533,6 +4907,24 @@ export async function clientUnlockDatabaseWithPin(
   return issueClientSession('database', 'kp_db');
 }
 
+export async function clientUnlockDatabaseFromAdmin(
+  adminToken: string
+): Promise<{ token: string; expiresAt: number }> {
+  await ensureClientHydratedOnce();
+  const sessions = readSessions();
+  const now = Date.now();
+  const isAttValid = Boolean(
+    adminToken && sessions.attendanceAdmin[adminToken] && sessions.attendanceAdmin[adminToken] > now
+  );
+  const isFinValid = Boolean(
+    adminToken && sessions.admin[adminToken] && sessions.admin[adminToken] > now
+  );
+  if (!superuserClientAdminTokens.has(adminToken) || (!isAttValid && !isFinValid)) {
+    throw new HttpApiError(401, 'Otorisasi database otomatis hanya tersedia untuk sesi Superuser aktif.');
+  }
+  return issueClientSession('database', 'kp_db');
+}
+
 export async function clientLockDatabaseSession(token: string): Promise<void> {
   revokeClientSession('database', token);
 }
@@ -4588,6 +4980,14 @@ const CLIENT_REQUIRED_TABLES: {
     description: 'Riwayat penyelesaian / ganti keterlambatan karyawan',
     requiredColumns: ['id', 'employee_id', 'year_month', 'settlement_date', 'method', 'minutes_settled'],
     getLocalCount: () => readAttendanceDbSync().lateSettlements.length,
+  },
+  {
+    tableName: 'warning_letters',
+    firestoreCollection: 'warningLetters',
+    module: 'Absensi',
+    description: 'Arsip Surat Peringatan (SP) resmi perusahaan',
+    requiredColumns: ['id', 'letter_number', 'level', 'employee_id', 'employee_name', 'violations'],
+    getLocalCount: () => (readAttendanceDbSync().warningLetters || []).length,
   },
   {
     tableName: 'app_settings',

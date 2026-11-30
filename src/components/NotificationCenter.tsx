@@ -487,7 +487,10 @@ export const NotificationCenterDrawer: React.FC<
   const handleNavigateToNotif = (notif: AppNotification) => {
     markNotificationRead(notif.id);
     if (!notif.targetNav) return;
-    if (notif.targetNav === 'pengaturan' && !isAttendanceAdmin) {
+    if (
+      (notif.targetNav === 'pengaturan' || notif.targetNav === 'surat-peringatan') &&
+      !isAttendanceAdmin
+    ) {
       onClose();
       onOpenAdminModeModal('attendance');
       return;

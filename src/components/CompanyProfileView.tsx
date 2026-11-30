@@ -46,6 +46,7 @@ const FALLBACK_PROFILE: CompanyProfile = {
   industry: 'Distribusi, Ritel & Logistik Terpadu',
   taxId: '01.234.567.8-012.000',
   nib: '9120304050607',
+  sipa: '',
   establishedYear: '2018',
   phone: '(021) 555-0192',
   email: 'hrd@karyapresensi.co.id',
@@ -195,7 +196,7 @@ export const CompanyProfileView: React.FC<CompanyProfileViewProps> = ({
     }
     setFormCompanyName(companyName);
     setFormSubtitle(companySubtitle);
-    setFormProfile({ ...profile });
+    setFormProfile({ ...FALLBACK_PROFILE, ...profile });
     setEditTab(initialTab);
     setEditError(null);
     setEditModalOpen(true);
@@ -626,10 +627,11 @@ export const CompanyProfileView: React.FC<CompanyProfileViewProps> = ({
               </div>
 
               <div className="px-4 sm:px-6 py-3.5 grid grid-cols-1 sm:grid-cols-3 gap-1 sm:gap-4">
-                <dt className="text-xs font-medium text-slate-500">NPWP &amp; NIB</dt>
+                <dt className="text-xs font-medium text-slate-500">NPWP, NIB &amp; SIPA</dt>
                 <dd className="sm:col-span-2 font-mono text-xs text-slate-800 tabular-nums flex flex-wrap gap-x-4 gap-y-1">
                   <span>NPWP: {profile.taxId || '—'}</span>
                   <span>NIB: {profile.nib || '—'}</span>
+                  <span>SIPA: {profile.sipa || '—'}</span>
                 </dd>
               </div>
 
@@ -1181,7 +1183,29 @@ export const CompanyProfileView: React.FC<CompanyProfileViewProps> = ({
                           placeholder="9120304050607"
                           className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                         />
+                        <p className="text-[11px] text-slate-400 mt-1">
+                          Tersimpan di Profil Perusahaan (tidak ditampilkan pada Surat Peringatan).
+                        </p>
                       </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                        SIPA (Surat Izin Praktik Apoteker)
+                      </label>
+                      <input
+                        type="text"
+                        value={formProfile.sipa || ''}
+                        onChange={(e) =>
+                          setFormProfile((p) => ({ ...p, sipa: e.target.value }))
+                        }
+                        maxLength={60}
+                        placeholder="Contoh: NR32102607011098"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      />
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Otomatis ditampilkan pada kop Surat Peringatan (SP) sebagai pengganti NIB.
+                      </p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

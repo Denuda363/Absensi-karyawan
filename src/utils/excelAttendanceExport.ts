@@ -112,6 +112,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   companySubtitle?: string;
   companyProfile?: CompanyProfile;
   matrixColors?: MatrixColorSettings;
+  mealAllowancePerDay?: number;
 }): Promise<void> {
   const {
     employees,
@@ -124,7 +125,9 @@ export async function exportAttendanceMatrixToExcel(params: {
     companySubtitle = 'HRIS PERUSAHAAN',
     companyProfile,
     matrixColors: rawMatrixColors,
+    mealAllowancePerDay: rawMealAllowancePerDay,
   } = params;
+  const mealAllowancePerDay = Math.max(0, Math.round(Number(rawMealAllowancePerDay ?? 10000)));
   const mc = normalizeMatrixColors(rawMatrixColors);
   const mcArgb = {
     hadir: { bg: hexToArgb(mc.hadir.bg), text: hexToArgb(mc.hadir.text) },
@@ -714,6 +717,165 @@ export async function exportAttendanceMatrixToExcel(params: {
     applyBorderToRange(ws, r, 2, r, 4, THIN_BORDER);
   });
 
+  // Rekapan Uang Makan Karyawan Dalam 1 Bulan (Sheet 1, right below matrix)
+  const mealStartRow = Math.max(lastEmpRow + 7, 28);
+  const mealEndCol = SUM_A_COL;
+  const mealEndColLetter = colLetter(mealEndCol);
+  const mealRateCol = Math.max(DAY_START_COL + 8, mealEndCol - 8);
+  const mealTotalStartCol = mealRateCol + 4;
+
+  ws.getRow(mealStartRow).height = 24;
+  ws.mergeCells(`F${mealStartRow}:${mealEndColLetter}${mealStartRow}`);
+  const mealTitleCell = ws.getCell(`F${mealStartRow}`);
+  mealTitleCell.value = `REKAPAN UANG MAKAN KARYAWAN DALAM 1 BULAN — ${meta.monthName.toUpperCase()} ${meta.year} (TARIF Rp ${mealAllowancePerDay.toLocaleString('id-ID')} / HARI HADIR)`;
+  mealTitleCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: mcArgb.groupHeader.text } };
+  mealTitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: mcArgb.groupHeader.bg } };
+  mealTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+  applyBorderToRange(ws, mealStartRow, 6, mealStartRow, mealEndCol, THIN_BORDER);
+
+  const mealHdrRow = mealStartRow + 1;
+  ws.getRow(mealHdrRow).height = 22;
+  const setMealHeader = (c1: number, c2: number, label: string) => {
+    if (c2 > c1) {
+      ws.mergeCells(`${colLetter(c1)}${mealHdrRow}:${colLetter(c2)}${mealHdrRow}`);
+    }
+    const cell = ws.getCell(mealHdrRow, c1);
+    cell.value = label;
+    cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: mcArgb.tableHeader.text } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: mcArgb.tableHeader.bg } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    applyBorderToRange(ws, mealHdrRow, c1, mealHdrRow, c2, THIN_BORDER);
+  };
+
+  setMealHeader(6, 6, 'ID');
+  setMealHeader(7, 7, 'NAMA KARYAWAN');
+  setMealHeader(8, DAY_START_COL + 3, 'DIVISI / JABATAN');
+  setMealHeader(DAY_START_COL + 4, mealRateCol - 1, 'HARI HADIR (H)');
+  setMealHeader(mealRateCol, mealTotalStartCol - 1, 'UANG MAKAN / HARI');
+  setMealHeader(mealTotalStartCol, mealEndCol, 'TOTAL UANG MAKAN (1 BULAN)');
+
+  const mealFirstEmpRow = mealHdrRow + 1;
+  if (sortedEmployees.length === 0) {
+    ws.getRow(mealFirstEmpRow).height = 22;
+    ws.mergeCells(`F${mealFirstEmpRow}:${mealEndColLetter}${mealFirstEmpRow}`);
+    const emptyMealCell = ws.getCell(`F${mealFirstEmpRow}`);
+    emptyMealCell.value = 'Belum ada data karyawan.';
+    emptyMealCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    applyBorderToRange(ws, mealFirstEmpRow, 6, mealFirstEmpRow, mealEndCol, LIGHT_BORDER);
+  } else {
+    sortedEmployees.forEach((emp, empIdx) => {
+      const mr = mealFirstEmpRow + empIdx;
+      const srcMatrixRow = firstEmpRow + empIdx;
+      const empHCount = days.reduce((acc, dateStr) => {
+        const rec = recMap.get(`${emp.id}__${dateStr}`);
+        return rec && statusToMatrixCode(rec.status) === 'H' ? acc + 1 : acc;
+      }, 0);
+      const empMealTotal = empHCount * mealAllowancePerDay;
+
+      ws.getRow(mr).height = 21;
+      const rowBg = empIdx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
+
+      const cId = ws.getCell(mr, 6);
+      cId.value = emp.employeeCode.toUpperCase();
+      cId.font = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+      cId.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
+      cId.alignment = { horizontal: 'center', vertical: 'middle' };
+      cId.border = LIGHT_BORDER;
+
+      const cName = ws.getCell(mr, 7);
+      cName.value = emp.name;
+      cName.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+      cName.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
+      cName.alignment = { horizontal: 'left', vertical: 'middle' };
+      cName.border = LIGHT_BORDER;
+
+      ws.mergeCells(`H${mr}:${colLetter(DAY_START_COL + 3)}${mr}`);
+      const cDiv = ws.getCell(mr, 8);
+      cDiv.value = `${emp.department} · ${emp.position}`;
+      cDiv.font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } };
+      cDiv.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
+      cDiv.alignment = { horizontal: 'left', vertical: 'middle' };
+      applyBorderToRange(ws, mr, 8, mr, DAY_START_COL + 3, LIGHT_BORDER);
+
+      const hColStart = DAY_START_COL + 4;
+      ws.mergeCells(`${colLetter(hColStart)}${mr}:${colLetter(mealRateCol - 1)}${mr}`);
+      const cH = ws.getCell(mr, hColStart);
+      cH.value = { formula: `${sumHColLetter}${srcMatrixRow}`, result: empHCount };
+      cH.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+      cH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
+      cH.alignment = { horizontal: 'center', vertical: 'middle' };
+      applyBorderToRange(ws, mr, hColStart, mr, mealRateCol - 1, LIGHT_BORDER);
+
+      ws.mergeCells(`${colLetter(mealRateCol)}${mr}:${colLetter(mealTotalStartCol - 1)}${mr}`);
+      const cRate = ws.getCell(mr, mealRateCol);
+      cRate.value = mealAllowancePerDay;
+      cRate.numFmt = '"Rp "#,##0';
+      cRate.font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } };
+      cRate.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
+      cRate.alignment = { horizontal: 'right', vertical: 'middle' };
+      applyBorderToRange(ws, mr, mealRateCol, mr, mealTotalStartCol - 1, LIGHT_BORDER);
+
+      ws.mergeCells(`${colLetter(mealTotalStartCol)}${mr}:${mealEndColLetter}${mr}`);
+      const cTotal = ws.getCell(mr, mealTotalStartCol);
+      cTotal.value = {
+        formula: `${colLetter(hColStart)}${mr}*${colLetter(mealRateCol)}${mr}`,
+        result: empMealTotal,
+      };
+      cTotal.numFmt = '"Rp "#,##0';
+      cTotal.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF065F46' } };
+      cTotal.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
+      cTotal.alignment = { horizontal: 'right', vertical: 'middle' };
+      applyBorderToRange(ws, mr, mealTotalStartCol, mr, mealEndCol, LIGHT_BORDER);
+    });
+
+    const mealLastEmpRow = mealFirstEmpRow + sortedEmployees.length - 1;
+    const mealTotalRow = mealLastEmpRow + 1;
+    ws.getRow(mealTotalRow).height = 24;
+
+    ws.mergeCells(`F${mealTotalRow}:${colLetter(DAY_START_COL + 3)}${mealTotalRow}`);
+    const mTotLbl = ws.getCell(mealTotalRow, 6);
+    mTotLbl.value = `TOTAL REKAPAN UANG MAKAN (${sortedEmployees.length} KARYAWAN)`;
+    mTotLbl.font = { name: 'Calibri', size: 10, bold: true, color: { argb: mcArgb.tableHeader.text } };
+    mTotLbl.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: mcArgb.tableHeader.bg } };
+    mTotLbl.alignment = { horizontal: 'center', vertical: 'middle' };
+    applyBorderToRange(ws, mealTotalRow, 6, mealTotalRow, DAY_START_COL + 3, THIN_BORDER);
+
+    const hColStart = DAY_START_COL + 4;
+    const hColLetter = colLetter(hColStart);
+    ws.mergeCells(`${hColLetter}${mealTotalRow}:${colLetter(mealRateCol - 1)}${mealTotalRow}`);
+    const mTotH = ws.getCell(mealTotalRow, hColStart);
+    mTotH.value = {
+      formula: `SUM(${hColLetter}${mealFirstEmpRow}:${hColLetter}${mealLastEmpRow})`,
+      result: grandTotalH,
+    };
+    mTotH.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    mTotH.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+    mTotH.alignment = { horizontal: 'center', vertical: 'middle' };
+    applyBorderToRange(ws, mealTotalRow, hColStart, mealTotalRow, mealRateCol - 1, THIN_BORDER);
+
+    ws.mergeCells(`${colLetter(mealRateCol)}${mealTotalRow}:${colLetter(mealTotalStartCol - 1)}${mealTotalRow}`);
+    const mTotRate = ws.getCell(mealTotalRow, mealRateCol);
+    mTotRate.value = mealAllowancePerDay;
+    mTotRate.numFmt = '"Rp "#,##0';
+    mTotRate.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF334155' } };
+    mTotRate.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+    mTotRate.alignment = { horizontal: 'right', vertical: 'middle' };
+    applyBorderToRange(ws, mealTotalRow, mealRateCol, mealTotalRow, mealTotalStartCol - 1, THIN_BORDER);
+
+    const totMealColLetter = colLetter(mealTotalStartCol);
+    ws.mergeCells(`${totMealColLetter}${mealTotalRow}:${mealEndColLetter}${mealTotalRow}`);
+    const mTotAmt = ws.getCell(mealTotalRow, mealTotalStartCol);
+    mTotAmt.value = {
+      formula: `SUM(${totMealColLetter}${mealFirstEmpRow}:${totMealColLetter}${mealLastEmpRow})`,
+      result: grandTotalH * mealAllowancePerDay,
+    };
+    mTotAmt.numFmt = '"Rp "#,##0';
+    mTotAmt.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF065F46' } };
+    mTotAmt.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+    mTotAmt.alignment = { horizontal: 'right', vertical: 'middle' };
+    applyBorderToRange(ws, mealTotalRow, mealTotalStartCol, mealTotalRow, mealEndCol, THIN_BORDER);
+  }
+
   // =========================================================================
   // SHEET 2: RINGKASAN ABSENSI
   // =========================================================================
@@ -746,6 +908,8 @@ export async function exportAttendanceMatrixToExcel(params: {
     'Jam Kerja (Jam)',
     'Lembur (Jam)',
     'Rasio Hadir',
+    'Uang Makan / Hari',
+    'Total Uang Makan (1 Bln)',
   ];
 
   // Precompute all Sheet 2 row data so column widths and row heights auto-fit cleanly
@@ -844,21 +1008,23 @@ export async function exportAttendanceMatrixToExcel(params: {
     16,
     15,
     13,
+    17,
+    22,
   ];
   sumWidths.forEach((w, idx) => {
     wsSummary.getColumn(idx + 1).width = w;
   });
 
   wsSummary.getRow(1).height = 30;
-  wsSummary.mergeCells('A1:R1');
+  wsSummary.mergeCells('A1:T1');
   const sumTitle = wsSummary.getCell('A1');
-  sumTitle.value = `${companyName} — RINGKASAN ABSENSI KARYAWAN BULAN ${meta.monthName.toUpperCase()} ${meta.year}${deptSuffix}`;
+  sumTitle.value = `${companyName} — RINGKASAN ABSENSI & UANG MAKAN BULAN ${meta.monthName.toUpperCase()} ${meta.year}${deptSuffix}`;
   sumTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
   sumTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E78' } };
   sumTitle.alignment = { horizontal: 'center', vertical: 'middle' };
 
   wsSummary.getRow(2).height = 22;
-  wsSummary.mergeCells('A2:R2');
+  wsSummary.mergeCells('A2:T2');
   const sumSubtitle = wsSummary.getCell('A2');
   const companyContactLine = [
     companyProfile?.legalName,
@@ -901,11 +1067,11 @@ export async function exportAttendanceMatrixToExcel(params: {
 
   if (summaryRowData.length === 0) {
     wsSummary.getRow(5).height = 24;
-    wsSummary.mergeCells('A5:R5');
+    wsSummary.mergeCells('A5:T5');
     const emptyCell = wsSummary.getCell('A5');
     emptyCell.value = 'Belum ada data karyawan pada periode ini.';
     emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
-    applyBorderToRange(wsSummary, 5, 1, 5, 18, LIGHT_BORDER);
+    applyBorderToRange(wsSummary, 5, 1, 5, 20, LIGHT_BORDER);
   } else {
     summaryRowData.forEach((item, idx) => {
       const r = sumFirstRow + idx;
@@ -957,6 +1123,11 @@ export async function exportAttendanceMatrixToExcel(params: {
           formula: `IFERROR((H${r}+I${r}+J${r})/(H${r}+I${r}+J${r}+L${r}+M${r}+N${r}),0)`,
           result: item.pct,
         },
+        mealAllowancePerDay,
+        {
+          formula: `K${r}*S${r}`,
+          result: item.attendedTotal * mealAllowancePerDay,
+        },
       ];
 
       values.forEach((v, cIdx) => {
@@ -967,8 +1138,8 @@ export async function exportAttendanceMatrixToExcel(params: {
         cell.font = {
           name: 'Calibri',
           size: 10,
-          bold: cIdx === 2 || cIdx === 10 || cIdx === 17,
-          color: { argb: 'FF0F172A' },
+          bold: cIdx === 2 || cIdx === 10 || cIdx === 17 || cIdx === 19,
+          color: { argb: cIdx === 19 ? 'FF065F46' : 'FF0F172A' },
         };
         cell.alignment = {
           horizontal: cIdx === 0 || cIdx === 1 || cIdx >= 6 ? 'center' : 'left',
@@ -987,6 +1158,10 @@ export async function exportAttendanceMatrixToExcel(params: {
             bold: true,
             color: { argb: item.pct >= 0.9 ? 'FF15803D' : item.pct >= 0.75 ? 'FFB45309' : 'FFB91C1C' },
           };
+        }
+        if (cIdx === 18 || cIdx === 19) {
+          cell.numFmt = '"Rp "#,##0';
+          cell.alignment = { horizontal: 'right', vertical: 'middle' };
         }
       });
     });
@@ -1043,6 +1218,26 @@ export async function exportAttendanceMatrixToExcel(params: {
     totalPctCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
     totalPctCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
     totalPctCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    totalPctCell.border = THIN_BORDER;
+
+    const totalRateCell = totalRow.getCell(19);
+    totalRateCell.value = mealAllowancePerDay;
+    totalRateCell.numFmt = '"Rp "#,##0';
+    totalRateCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF334155' } };
+    totalRateCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+    totalRateCell.alignment = { horizontal: 'right', vertical: 'middle' };
+    totalRateCell.border = THIN_BORDER;
+
+    const totalMealCell = totalRow.getCell(20);
+    totalMealCell.value = {
+      formula: `SUM(T${sumFirstRow}:T${sumLastRow})`,
+      result: totalAttAll * mealAllowancePerDay,
+    };
+    totalMealCell.numFmt = '"Rp "#,##0';
+    totalMealCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF065F46' } };
+    totalMealCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+    totalMealCell.alignment = { horizontal: 'right', vertical: 'middle' };
+    totalMealCell.border = THIN_BORDER;
     totalPctCell.border = THIN_BORDER;
 
     if (companyProfile?.hrManagerName) {

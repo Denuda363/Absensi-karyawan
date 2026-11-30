@@ -89,6 +89,9 @@
         "lateDeductionPerMinute": {
           "type": "number"
         },
+        "mealAllowancePerDay": {
+          "type": "number"
+        },
         "shiftCount": {
           "type": "number"
         },
@@ -99,6 +102,10 @@
         "companyProfile": {
           "type": "object",
           "description": "Native map storing legal identity, leadership, and branch offices (max 30 branches)."
+        },
+        "matrixColors": {
+          "type": "object",
+          "description": "Optional color configuration for attendance matrix cells and headers."
         },
         "updatedAt": {
           "type": "string",
@@ -351,6 +358,67 @@
         "extraWorkStart",
         "extraWorkEnd",
         "deductionAmount",
+        "notes",
+        "recordedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WarningLetterDoc": {
+      "title": "WarningLetterDoc",
+      "description": "Employee formal warning letter (Surat Peringatan) document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "letterNumber": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "level": { "type": "string", "enum": ["SP-1", "SP-2", "SP-3", "Umum"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "employeeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employeeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "employeePosition": { "type": "string", "maxLength": 80 },
+        "letterDate": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^$" },
+        "city": { "type": "string", "maxLength": 80 },
+        "useBlankDate": { "type": "boolean" },
+        "companyHeaderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "companyHeaderAddress": { "type": "string", "maxLength": 250 },
+        "companyHeaderLicense": { "type": "string", "maxLength": 120 },
+        "showLogo": { "type": "boolean" },
+        "recipientIntro": { "type": "string", "maxLength": 300 },
+        "violationsIntro": { "type": "string", "maxLength": 300 },
+        "violations": { "type": "array", "description": "List of violation points (1-20 items)." },
+        "closingParagraph1": { "type": "string", "maxLength": 600 },
+        "closingParagraph2": { "type": "string", "maxLength": 400 },
+        "recipientSignLabel": { "type": "string", "maxLength": 60 },
+        "issuerSignLabel": { "type": "string", "maxLength": 60 },
+        "issuerName": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "letterNumber",
+        "level",
+        "title",
+        "employeeId",
+        "employeeName",
+        "employeePosition",
+        "letterDate",
+        "city",
+        "useBlankDate",
+        "companyHeaderName",
+        "companyHeaderAddress",
+        "companyHeaderLicense",
+        "showLogo",
+        "recipientIntro",
+        "violationsIntro",
+        "violations",
+        "closingParagraph1",
+        "closingParagraph2",
+        "recipientSignLabel",
+        "issuerSignLabel",
+        "issuerName",
         "notes",
         "recordedBy",
         "createdAt",
@@ -666,6 +734,10 @@
     "/lateSettlements/{settlementId}": {
       "schema": { "$ref": "#/entities/LateSettlementDoc" },
       "description": "Employee late compensation and deduction settlements."
+    },
+    "/warningLetters/{letterId}": {
+      "schema": { "$ref": "#/entities/WarningLetterDoc" },
+      "description": "Formal employee warning letters (Surat Peringatan SP-1, SP-2, SP-3)."
     },
     "/payrollSettings/{settingId}": {
       "schema": { "$ref": "#/entities/PayrollSettingsDoc" },
