@@ -39,6 +39,7 @@ interface CompanyProfileViewProps {
   isAdminMode?: boolean;
   isAttendanceAdmin?: boolean;
   onRequestAttendanceAdmin?: () => void;
+  onOpenShiftSettings?: () => void;
 }
 
 const FALLBACK_PROFILE: CompanyProfile = {
@@ -125,6 +126,7 @@ export const CompanyProfileView: React.FC<CompanyProfileViewProps> = ({
   isAdminMode = false,
   isAttendanceAdmin,
   onRequestAttendanceAdmin,
+  onOpenShiftSettings,
 }) => {
   const canEdit = isAttendanceAdmin ?? isAdminMode;
   const profile: CompanyProfile = settings.companyProfile ?? FALLBACK_PROFILE;
@@ -833,7 +835,9 @@ export const CompanyProfileView: React.FC<CompanyProfileViewProps> = ({
               {canEdit && (
                 <button
                   type="button"
-                  onClick={() => onNavigate('pengaturan')}
+                  onClick={() =>
+                    onOpenShiftSettings ? onOpenShiftSettings() : onNavigate('pengaturan')
+                  }
                   className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0 cursor-pointer no-print"
                 >
                   <Settings className="w-3.5 h-3.5" />

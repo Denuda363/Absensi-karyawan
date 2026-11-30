@@ -626,7 +626,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   <strong>Bagian 3 — Rekap, SP, Gaji &amp; Keuangan:</strong> Berisi <em>Rekap Bulanan</em> (jam kerja, lembur, dan cicilan telat) serta <em>Surat Peringatan (SP)</em> khusus Mode Admin Absensi, yang terhubung ke <em>Keuangan Perusahaan</em> dan <em>Rekap Gaji</em>.
                 </li>
                 <li>
-                  <strong>Bagian 4 — Profil, Panduan &amp; Pengaturan:</strong> Berisi <em>Profil Perusahaan</em>, <em>Panduan Pengguna</em> ini, serta <em>Pengaturan</em> jam shift, tarif uang makan harian, warna matriks, PIN ganda, dan cadangan data.
+                  <strong>Bagian 4 — Panduan &amp; Pengaturan:</strong> Berisi <em>Panduan Pengguna</em> ini serta <em>Pengaturan</em> (yang memuat <em>Profil Perusahaan</em>, jam shift, tarif uang makan harian, warna matriks, PIN ganda, dan cadangan data).
                 </li>
               </ul>
 
@@ -683,14 +683,14 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                       <td className="py-2 px-3 font-bold text-slate-900">Mode Biasa</td>
                       <td className="py-2 px-3 font-mono text-center">Tidak perlu</td>
                       <td className="py-2 px-3">
-                        Hanya melihat Dashboard, Matriks (termasuk rekapan uang makan), Jadwal Shift, Jadwal Libur, Rekap Bulanan, Profil Perusahaan, dan Panduan. Bisa cetak dan unduh Excel/PDF. Menu Surat Peringatan (SP), Pengaturan, Keuangan, dan Rekap Gaji disembunyikan.
+                        Hanya melihat Dashboard, Matriks (termasuk rekapan uang makan), Jadwal Shift, Jadwal Libur, Rekap Bulanan, dan Panduan. Bisa cetak dan unduh Excel/PDF. Menu Surat Peringatan (SP), Pengaturan (beserta Profil Perusahaan di dalamnya), Keuangan, dan Rekap Gaji disembunyikan.
                       </td>
                     </tr>
                     <tr className="bg-blue-50/50">
                       <td className="py-2 px-3 font-bold text-blue-950">Admin Absensi</td>
                       <td className="py-2 px-3 font-mono font-bold text-blue-900 text-center">1234</td>
                       <td className="py-2 px-3">
-                        Membuka tombol input/ubah/hapus Absensi, Data Karyawan, Jadwal Shift, Pindah Libur, menu <strong>Surat Peringatan (SP)</strong>, Warna Matriks, Profil Perusahaan, serta menu <strong>Pengaturan</strong>.
+                        Membuka tombol input/ubah/hapus Absensi, Data Karyawan, Jadwal Shift, Pindah Libur, menu <strong>Surat Peringatan (SP)</strong>, Warna Matriks, serta menu <strong>Pengaturan</strong> (termasuk <strong>Profil Perusahaan</strong>, jam shift, uang makan, PIN, dan backup).
                       </td>
                     </tr>
                     <tr className="bg-emerald-50/50">
@@ -1165,10 +1165,10 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
 
             <section className="space-y-1">
               <h3 className="font-display text-sm font-bold text-slate-900">
-                11.1 Memperbarui Profil Perusahaan dan Lokasi Cabang
+                11.1 Mengakses Profil Perusahaan &amp; Lokasi Cabang di Dalam Pengaturan
               </h3>
               <p className="book-indent">
-                Halaman <strong>Profil Perusahaan</strong> menampilkan nama perusahaan, logo, bidang usaha, NPWP/NIB/SIPA, alamat pusat, nomor telepon, visi, misi, sebaran divisi, dan daftar kantor cabang. Saat <strong>Admin Absensi</strong> aktif, seluruh keterangan dan daftar cabang ini dapat disunting serta langsung tampil di kepala laporan cetak (NIB tetap dirahasiakan dari kop SP, sedangkan SIPA ditampilkan di kop SP) dan sampul buku panduan ini.
+                <strong>Profil Perusahaan</strong> sekarang hanya tersedia di dalam menu <strong>Pengaturan → kelompok Profil Perusahaan</strong> (saat <strong>Admin Absensi</strong> aktif). Di dalamnya tersimpan nama perusahaan, logo, bidang usaha, NPWP/NIB/SIPA, alamat pusat, nomor telepon, visi, misi, sebaran divisi, dan daftar kantor cabang yang langsung tampil di kepala laporan cetak (NIB tetap dirahasiakan dari kop SP, sedangkan SIPA ditampilkan di kop SP) dan sampul buku panduan ini.
               </p>
             </section>
 
@@ -1227,13 +1227,13 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   </tr>
                   <tr className="bg-slate-50/70">
                     <td className="py-1.5 px-2.5 font-semibold text-slate-900">
-                      Menu Surat Peringatan (SP) atau Pengaturan tidak ada di Sidebar
+                      Menu Surat Peringatan (SP), Pengaturan, atau Profil Perusahaan tidak ada di Sidebar
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Belum masuk Mode Admin Absensi (atau baru masuk Admin Keuangan).
+                      Belum masuk Mode Admin Absensi, atau sedang mencari Profil Perusahaan di menu luar.
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Menu SP dan Pengaturan hanya muncul dengan <strong>PIN Absensi</strong> (<code>1234</code>). Aktifkan peran Admin Absensi.
+                      Aktifkan <strong>Mode Admin Absensi</strong> (PIN <code>1234</code>) untuk menampilkan menu SP dan <strong>Pengaturan</strong>. Untuk membuka <strong>Profil Perusahaan</strong>, masuk ke <strong>Pengaturan → Profil Perusahaan</strong>.
                     </td>
                   </tr>
                   <tr>

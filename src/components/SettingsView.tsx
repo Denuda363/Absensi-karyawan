@@ -10,6 +10,7 @@ import {
   EyeOff,
   HardDrive,
   KeyRound,
+  Landmark,
   Layers,
   Palette,
   Plus,
@@ -49,6 +50,18 @@ import {
 import { changeAdminModePin } from '../services/payrollService';
 import { lockDatabaseSession } from '../services/databaseService';
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
+import { CompanyProfileView } from './CompanyProfileView';
+
+export type SettingsGroup =
+  | 'semua'
+  | 'shift'
+  | 'identitas'
+  | 'profil-perusahaan'
+  | 'warna-matriks'
+  | 'backup'
+  | 'reset'
+  | 'keamanan'
+  | 'database';
 
 interface SettingsViewProps {
   employees: Employee[];
@@ -65,17 +78,9 @@ interface SettingsViewProps {
   financeToken?: string | null;
   isSuperuser?: boolean;
   onOpenAdminModeModal?: (scope?: 'auto' | 'attendance' | 'finance') => void;
+  initialGroup?: SettingsGroup;
+  onConsumeInitialGroup?: () => void;
 }
-
-type SettingsGroup =
-  | 'semua'
-  | 'shift'
-  | 'identitas'
-  | 'warna-matriks'
-  | 'backup'
-  | 'reset'
-  | 'keamanan'
-  | 'database';
 
 interface ParsedBackupPreview {
   fileName: string;
@@ -101,13 +106,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   financeToken = null,
   isSuperuser = false,
   onOpenAdminModeModal,
+  initialGroup,
+  onConsumeInitialGroup,
 }) => {
   const attendanceAccessActive = isAttendanceAdmin || isAdminMode;
   const financeAccessActive = isFinanceAdmin;
   const effectiveAttendanceToken = attendanceToken || adminToken || null;
   const effectiveDatabaseAdminToken = financeToken || attendanceToken || adminToken || null;
 
-  const [activeGroup, setActiveGroup] = useState<SettingsGroup>('semua');
+  const [activeGroup, setActiveGroup] = useState<SettingsGroup>(initialGroup ?? 'semua');
+
+  useEffect(() => {
+    if (initialGroup) {
+      setActiveGroup(initialGroup);
+      onConsumeInitialGroup?.();
+    }
+  }, [initialGroup, onConsumeInitialGroup]);
 
   // Shift, lateness & meal allowance policy state
   const [shifts, setShifts] = useState<ShiftConfig[]>(settings.shifts || []);
@@ -738,6 +752,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       icon: Building2,
     },
     {
+      id: 'profil-perusahaan',
+      label: 'Profil Perusahaan',
+      desc: 'Logo, SIPA/NIB, alamat, pimpinan & cabang',
+      icon: Landmark,
+    },
+    {
       id: 'warna-matriks',
       label: 'Warna Matriks',
       desc: 'Atur warna status & header matriks',
@@ -771,6 +791,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const showShift = activeGroup === 'semua' || activeGroup === 'shift';
   const showIdentitas = activeGroup === 'semua' || activeGroup === 'identitas';
+  const showProfilPerusahaan = activeGroup === 'profil-perusahaan';
+  const showProfilLauncherInAll = activeGroup === 'semua';
   const showWarnaMatriks = activeGroup === 'semua' || activeGroup === 'warna-matriks';
   const showBackup = activeGroup === 'semua' || activeGroup === 'backup';
   const showReset = activeGroup === 'semua' || activeGroup === 'reset';
@@ -1255,15 +1277,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
               </div>
-              {onNavigate && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('profil-perusahaan')}
-                  className="btn-3d-secondary inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <span>Kelola Profil Lengkap</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setActiveGroup('profil-perusahaan')}
+                className="btn-3d-secondary inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Landmark className="w-3.5 h-3.5" />
+                <span>Kelola Profil Lengkap</span>
+              </button>
             </div>
 
             <form onSubmit={handleSaveIdentity} className="p-4 sm:p-6 space-y-4">
@@ -1342,6 +1363,74 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </form>
           </section>
+        )}
+
+        {/* RINGKASAN PROFIL PERUSAHAAN (SAAT 'SEMUA PENGATURAN') */}
+        {showProfilLauncherInAll && (
+          <section className="surface-3d rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center text-white shrink-0">
+                  <Landmark className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Profil Perusahaan, SIPA/NIB &amp; Lokasi Cabang
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Kelola logo resmi, badan hukum, nomor SIPA &amp; NIB, alamat pusat, pimpinan, visi-misi, serta daftar kantor cabang perusahaan.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveGroup('profil-perusahaan')}
+                className="btn-3d-primary inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 rounded-xl hover:from-blue-500 hover:to-blue-600 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Landmark className="w-3.5 h-3.5" />
+                <span>Buka &amp; Edit Profil Perusahaan</span>
+              </button>
+            </div>
+            <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] text-slate-500">Badan Hukum / Legal</div>
+                <div className="font-semibold text-slate-900 truncate mt-0.5">
+                  {settings.companyProfile?.legalName || settings.companyName || 'PT KaryaPresensi Nusantara'}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] text-slate-500">SIPA &amp; NIB</div>
+                <div className="font-mono font-semibold text-slate-900 truncate mt-0.5">
+                  {settings.companyProfile?.sipa
+                    ? `SIPA: ${settings.companyProfile.sipa}`
+                    : settings.companyProfile?.nib
+                    ? `NIB: ${settings.companyProfile.nib}`
+                    : 'Belum diisi'}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] text-slate-500">Cabang Terdaftar</div>
+                <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                  {settings.companyProfile?.branches?.length ?? 0} Lokasi Cabang
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* PROFIL PERUSAHAAN LENGKAP (DI DALAM PENGATURAN) */}
+        {showProfilPerusahaan && (
+          <CompanyProfileView
+            employees={employees}
+            settings={settings}
+            loading={false}
+            onRefresh={onRefresh}
+            onNavigate={onNavigate ?? (() => {})}
+            isAdminMode={attendanceAccessActive}
+            isAttendanceAdmin={attendanceAccessActive}
+            onRequestAttendanceAdmin={() => onOpenAdminModeModal?.('attendance')}
+            onOpenShiftSettings={() => setActiveGroup('shift')}
+          />
         )}
 
         {/* KELOMPOK 3: PENGATURAN WARNA MATRIKS */}

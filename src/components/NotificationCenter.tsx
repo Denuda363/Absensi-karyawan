@@ -488,7 +488,9 @@ export const NotificationCenterDrawer: React.FC<
     markNotificationRead(notif.id);
     if (!notif.targetNav) return;
     if (
-      (notif.targetNav === 'pengaturan' || notif.targetNav === 'surat-peringatan') &&
+      (notif.targetNav === 'pengaturan' ||
+        notif.targetNav === 'surat-peringatan' ||
+        notif.targetNav === 'profil-perusahaan') &&
       !isAttendanceAdmin
     ) {
       onClose();

@@ -57,7 +57,6 @@ import { OverviewView } from './components/OverviewView';
 import { DayOffScheduleView } from './components/DayOffScheduleView';
 import { ReportsView } from './components/ReportsView';
 import { AttendanceMatrixView } from './components/AttendanceMatrixView';
-import { CompanyProfileView } from './components/CompanyProfileView';
 import { SettingsView } from './components/SettingsView';
 import { PayrollRecapView } from './components/PayrollRecapView';
 import { FinanceView } from './components/FinanceView';
@@ -152,6 +151,9 @@ function AppWorkspace() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [activeNav, setActiveNav] = useState<NavSection>('ringkasan');
+  const [settingsInitialGroup, setSettingsInitialGroup] = useState<
+    'profil-perusahaan' | undefined
+  >(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [notificationOpen, setNotificationOpen] = useState<boolean>(false);
   const {
@@ -362,7 +364,11 @@ function AppWorkspace() {
         setAttendanceAdminToken(null);
         setIsSuperuserSession(false);
         setActiveNav((prev) =>
-          prev === 'pengaturan' || prev === 'surat-peringatan' ? 'ringkasan' : prev
+          prev === 'pengaturan' ||
+          prev === 'surat-peringatan' ||
+          prev === 'profil-perusahaan'
+            ? 'ringkasan'
+            : prev
         );
         if (token && token !== financeToken) {
           await lockAdminModeSession(token, 'Mode Admin Absensi & Pengaturan');
@@ -395,7 +401,8 @@ function AppWorkspace() {
         prev === 'rekap-gaji' ||
         prev === 'keuangan' ||
         prev === 'pengaturan' ||
-        prev === 'surat-peringatan'
+        prev === 'surat-peringatan' ||
+        prev === 'profil-perusahaan'
           ? 'ringkasan'
           : prev
       );
@@ -408,6 +415,15 @@ function AppWorkspace() {
 
   const handleGuardedNavigate = useCallback(
     (nav: NavSection) => {
+      if (nav === 'profil-perusahaan') {
+        if (!isAttendanceAdmin) {
+          handleOpenAdminModeModal('attendance');
+          return;
+        }
+        setSettingsInitialGroup('profil-perusahaan');
+        setActiveNav('pengaturan');
+        return;
+      }
       if ((nav === 'pengaturan' || nav === 'surat-peringatan') && !isAttendanceAdmin) {
         handleOpenAdminModeModal('attendance');
         return;
@@ -416,17 +432,24 @@ function AppWorkspace() {
         handleOpenAdminModeModal('finance');
         return;
       }
+      if (nav === 'pengaturan') {
+        setSettingsInitialGroup(undefined);
+      }
       setActiveNav(nav);
     },
     [handleOpenAdminModeModal, isAttendanceAdmin, isFinanceAdmin]
   );
 
   const effectiveNav: NavSection =
-    (activeNav === 'pengaturan' || activeNav === 'surat-peringatan') && !isAttendanceAdmin
-      ? 'ringkasan'
-      : (activeNav === 'rekap-gaji' || activeNav === 'keuangan') && !isFinanceAdmin
+    activeNav === 'profil-perusahaan'
+      ? isAttendanceAdmin
+        ? 'pengaturan'
+        : 'ringkasan'
+      : (activeNav === 'pengaturan' || activeNav === 'surat-peringatan') && !isAttendanceAdmin
         ? 'ringkasan'
-        : activeNav;
+        : (activeNav === 'rekap-gaji' || activeNav === 'keuangan') && !isFinanceAdmin
+          ? 'ringkasan'
+          : activeNav;
   const pageMeta = PAGE_TITLES[effectiveNav];
   const ActivePageIcon = NAV_ICONS[effectiveNav];
 
@@ -676,19 +699,6 @@ function AppWorkspace() {
               />
             )}
 
-            {effectiveNav === 'profil-perusahaan' && (
-              <CompanyProfileView
-                employees={employees}
-                settings={settings}
-                loading={loading}
-                onRefresh={loadData}
-                onNavigate={handleGuardedNavigate}
-                isAdminMode={isAttendanceAdmin}
-                isAttendanceAdmin={isAttendanceAdmin}
-                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
-              />
-            )}
-
             {effectiveNav === 'panduan' && (
               <PanduanPenggunaView settings={settings} />
             )}
@@ -709,6 +719,8 @@ function AppWorkspace() {
                 financeToken={financeToken}
                 isSuperuser={isSuperuserSession}
                 onOpenAdminModeModal={handleOpenAdminModeModal}
+                initialGroup={settingsInitialGroup}
+                onConsumeInitialGroup={() => setSettingsInitialGroup(undefined)}
               />
             )}
           </PageTransitionStage>
@@ -787,7 +799,6 @@ function AppWorkspace() {
               mobileMenuOpen ||
               effectiveNav === 'jadwal-libur' ||
               effectiveNav === 'surat-peringatan' ||
-              effectiveNav === 'profil-perusahaan' ||
               effectiveNav === 'panduan' ||
               effectiveNav === 'keuangan' ||
               effectiveNav === 'rekap-gaji' ||

@@ -7,7 +7,6 @@ import {
   Settings,
   X,
   Building2,
-  Landmark,
   ShieldCheck,
   Wallet,
   Lock,
@@ -68,7 +67,6 @@ const NAV_GROUPS: {
   {
     groupLabel: 'Organisasi & Sistem',
     items: [
-      { id: 'profil-perusahaan', label: 'Profil Perusahaan', icon: Landmark },
       { id: 'panduan', label: 'Panduan Pengguna', icon: BookOpen },
       { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
     ],
