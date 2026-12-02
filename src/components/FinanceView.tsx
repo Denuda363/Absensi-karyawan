@@ -39,6 +39,8 @@ import {
   FinanceTransaction,
   FinanceTransactionType,
   FinanceTransfer,
+  FinanceWorkspaceAccess,
+  FinanceWorkspaceId,
   formatIndonesianDate,
   formatIndonesianMonth,
   formatShortDateLabel,
@@ -46,6 +48,7 @@ import {
   getDaysInMonth,
   getTodayDateStr,
   LateSettlement,
+  normalizeFinanceWorkspaces,
   PayrollDatabaseState,
 } from '../types';
 import {
@@ -68,6 +71,7 @@ import {
   updateFinanceTransaction,
 } from '../services/financeService';
 import { subscribeRealtimeScopes } from '../services/realtimeService';
+import { recordExportPrintActivity } from '../services/activityLogService';
 import {
   calculateEmployeePayroll,
   EmployeePayrollCalculation,
@@ -81,6 +85,8 @@ interface FinanceViewProps {
   employees?: Employee[];
   attendanceRecords?: AttendanceRecord[];
   lateSettlements?: LateSettlement[];
+  financeWorkspaceAccess?: FinanceWorkspaceAccess;
+  isSuperuser?: boolean;
   onExitAdminMode: () => void;
 }
 
@@ -137,8 +143,55 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   employees = [],
   attendanceRecords = [],
   lateSettlements = [],
+  financeWorkspaceAccess = 'akun_1',
+  isSuperuser = false,
   onExitAdminMode,
 }) => {
+  const wsConfigs = useMemo(
+    () => normalizeFinanceWorkspaces(settings.financeWorkspaces),
+    [settings.financeWorkspaces]
+  );
+  const ws1Config = wsConfigs.find((w) => w.id === 'akun_1') ?? wsConfigs[0];
+  const ws2Config = wsConfigs.find((w) => w.id === 'akun_2') ?? wsConfigs[1];
+  const fin2Enabled = ws2Config ? ws2Config.enabled : true;
+
+  const lockedWorkspace: FinanceWorkspaceId =
+    financeWorkspaceAccess === 'akun_2' && fin2Enabled ? 'akun_2' : 'akun_1';
+
+  const [selectedWorkspace, setSelectedWorkspace] = useState<FinanceWorkspaceAccess>(
+    () => (isSuperuser ? 'akun_1' : lockedWorkspace)
+  );
+  const [targetMutationWorkspace, setTargetMutationWorkspace] =
+    useState<FinanceWorkspaceId>('akun_1');
+
+  useEffect(() => {
+    if (!isSuperuser) {
+      setSelectedWorkspace(lockedWorkspace);
+      setTargetMutationWorkspace(lockedWorkspace);
+      return;
+    }
+    if (!fin2Enabled && (selectedWorkspace === 'akun_2' || selectedWorkspace === 'all')) {
+      setSelectedWorkspace('akun_1');
+    }
+    if (selectedWorkspace !== 'all') {
+      setTargetMutationWorkspace(selectedWorkspace);
+    }
+  }, [isSuperuser, lockedWorkspace, fin2Enabled, selectedWorkspace]);
+
+  const effectiveWorkspace: FinanceWorkspaceAccess = isSuperuser
+    ? selectedWorkspace
+    : lockedWorkspace;
+  const effectiveMutationWorkspace: FinanceWorkspaceId =
+    effectiveWorkspace === 'all' ? targetMutationWorkspace : effectiveWorkspace;
+
+  const getWorkspaceLabel = useCallback(
+    (wsId?: FinanceWorkspaceId) => {
+      if (wsId === 'akun_2') return ws2Config?.name || 'Akun Keuangan 2';
+      return ws1Config?.name || 'Akun Keuangan 1';
+    },
+    [ws1Config, ws2Config]
+  );
+
   const [financeData, setFinanceData] = useState<FinanceDatabaseState | null>(null);
   const [payrollOverview, setPayrollOverview] = useState<PayrollDatabaseState | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -276,7 +329,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       }
       try {
         const [data, pData] = await Promise.all([
-          fetchFinanceState(adminToken),
+          fetchFinanceState(adminToken, effectiveWorkspace),
           fetchFinancePayrollOverview(adminToken).catch((err) => {
             if (err instanceof AdminModeUnauthorizedError) throw err;
             return null;
@@ -297,7 +350,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         }
       }
     },
-    [adminToken, handleApiError]
+    [adminToken, effectiveWorkspace, handleApiError]
   );
 
   useEffect(() => {
@@ -319,6 +372,18 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     return () => unsub();
   }, [loadFinanceData, loadPayrollOverview]);
 
+  const handleSelectWorkspace = (nextWs: FinanceWorkspaceAccess) => {
+    if (!isSuperuser) return;
+    setSelectedWorkspace(nextWs);
+    if (nextWs !== 'all') {
+      setTargetMutationWorkspace(nextWs);
+    }
+    setAccountFilter('all');
+    setCategoryFilter('all');
+    setFocusedMovementKey(null);
+    setBannerMessage(null);
+  };
+
   const accounts = useMemo(() => financeData?.accounts ?? [], [financeData]);
   const categories = useMemo(() => financeData?.categories ?? [], [financeData]);
   const allTransactions = useMemo(() => financeData?.transactions ?? [], [financeData]);
@@ -335,6 +400,33 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const expenseCategories = useMemo(
     () => categories.filter((c) => c.type === 'pengeluaran'),
     [categories]
+  );
+
+  // Scoped accounts & categories for active mutation workspace (guarantees isolation even in consolidated view)
+  const scopedMutationWorkspace: FinanceWorkspaceId = editingTx
+    ? editingTx.workspaceId || effectiveMutationWorkspace
+    : effectiveMutationWorkspace;
+
+  const mutationAccounts = useMemo(() => {
+    if (effectiveWorkspace !== 'all') return accounts;
+    return accounts.filter((a) => (a.workspaceId || 'akun_1') === scopedMutationWorkspace);
+  }, [accounts, effectiveWorkspace, scopedMutationWorkspace]);
+
+  const mutationCashAccounts = useMemo(
+    () => mutationAccounts.filter((a) => a.kind === 'cash'),
+    [mutationAccounts]
+  );
+  const mutationBankAccounts = useMemo(
+    () => mutationAccounts.filter((a) => a.kind === 'rekening'),
+    [mutationAccounts]
+  );
+  const mutationCategories = useMemo(() => {
+    if (effectiveWorkspace !== 'all') return categories;
+    return categories.filter((c) => (c.workspaceId || 'akun_1') === scopedMutationWorkspace);
+  }, [categories, effectiveWorkspace, scopedMutationWorkspace]);
+  const mutationExpenseCategories = useMemo(
+    () => mutationCategories.filter((c) => c.type === 'pengeluaran'),
+    [mutationCategories]
   );
 
   const activeEmployees = useMemo(
@@ -1036,10 +1128,21 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     presetMethod?: FinancePaymentMethod,
     presetCategoryId?: string
   ) => {
-    const matchingCats = categories.filter((c) => c.type === defaultType);
+    const wsTarget: FinanceWorkspaceId = effectiveMutationWorkspace;
+    const wsCats =
+      effectiveWorkspace === 'all'
+        ? categories.filter((c) => (c.workspaceId || 'akun_1') === wsTarget)
+        : categories;
+    const wsAccs =
+      effectiveWorkspace === 'all'
+        ? accounts.filter((a) => (a.workspaceId || 'akun_1') === wsTarget)
+        : accounts;
+    const matchingCats = wsCats.filter((c) => c.type === defaultType);
     const chosenMethod: FinancePaymentMethod =
       presetMethod ?? (defaultType === 'pendapatan' ? 'transfer' : 'cash');
-    const matchingAccounts = chosenMethod === 'cash' ? cashAccounts : bankAccounts;
+    const matchingAccounts = wsAccs.filter((a) =>
+      chosenMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
+    );
 
     setEditingTx(null);
     setTxType(defaultType);
@@ -1060,7 +1163,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const openEditTxModal = (tx: FinanceTransaction) => {
-    const matchingAccounts = tx.method === 'cash' ? cashAccounts : bankAccounts;
+    const wsTarget: FinanceWorkspaceId = tx.workspaceId || effectiveMutationWorkspace;
+    if (effectiveWorkspace === 'all') {
+      setTargetMutationWorkspace(wsTarget);
+    }
+    const wsAccs =
+      effectiveWorkspace === 'all'
+        ? accounts.filter((a) => (a.workspaceId || 'akun_1') === wsTarget)
+        : accounts;
+    const matchingAccounts = wsAccs.filter((a) =>
+      tx.method === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
+    );
     setEditingTx(tx);
     setTxType(tx.type);
     setTxMethod(tx.method);
@@ -1077,7 +1190,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const handleTxTypeSwitch = (nextType: FinanceTransactionType) => {
     setTxType(nextType);
-    const matching = categories.filter((c) => c.type === nextType);
+    const matching = mutationCategories.filter((c) => c.type === nextType);
     if (!matching.some((c) => c.id === txCategoryId)) {
       setTxCategoryId(matching[0]?.id || '');
     }
@@ -1085,9 +1198,54 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const handleTxMethodSwitch = (nextMethod: FinancePaymentMethod) => {
     setTxMethod(nextMethod);
-    const list = nextMethod === 'cash' ? cashAccounts : bankAccounts;
+    const list = nextMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts;
     if (!list.some((a) => a.id === txAccountId)) {
       setTxAccountId(list[0]?.id || '');
+    }
+  };
+
+  const handleSwitchTargetWorkspaceInModal = (nextWs: FinanceWorkspaceId) => {
+    setTargetMutationWorkspace(nextWs);
+    const wsCats =
+      effectiveWorkspace === 'all'
+        ? categories.filter((c) => (c.workspaceId || 'akun_1') === nextWs)
+        : categories;
+    const wsAccs =
+      effectiveWorkspace === 'all'
+        ? accounts.filter((a) => (a.workspaceId || 'akun_1') === nextWs)
+        : accounts;
+    if (txModalOpen) {
+      const cats = wsCats.filter((c) => c.type === txType);
+      setTxCategoryId(cats[0]?.id || '');
+      const accs = wsAccs.filter((a) =>
+        txMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
+      );
+      setTxAccountId(accs[0]?.id || '');
+    }
+    if (salaryModalOpen) {
+      const expCats = wsCats.filter((c) => c.type === 'pengeluaran');
+      const matchedSalaryCat = expCats.find(
+        (c) => c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
+      );
+      setSalaryCategoryId(matchedSalaryCat?.id || '__auto_gaji__');
+      const accs = wsAccs.filter((a) =>
+        salaryMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
+      );
+      setSalaryAccountId(accs[0]?.id || wsAccs[0]?.id || '');
+    }
+    if (transferModalOpen) {
+      const cashList = wsAccs.filter((a) => a.kind === 'cash');
+      const bankList = wsAccs.filter((a) => a.kind === 'rekening');
+      if (transferPreset === 'cash-to-bank') {
+        setTrFromAccountId(cashList[0]?.id || wsAccs[0]?.id || '');
+        setTrToAccountId(bankList[0]?.id || wsAccs[1]?.id || '');
+      } else if (transferPreset === 'bank-to-cash') {
+        setTrFromAccountId(bankList[0]?.id || wsAccs[0]?.id || '');
+        setTrToAccountId(cashList[0]?.id || wsAccs[1]?.id || '');
+      } else {
+        setTrFromAccountId(bankList[0]?.id || wsAccs[0]?.id || '');
+        setTrToAccountId(bankList[1]?.id || bankList[0]?.id || '');
+      }
     }
   };
 
@@ -1102,6 +1260,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setSavingTx(true);
     setErrorMessage(null);
     setBannerMessage(null);
+    const targetWs: FinanceWorkspaceId = editingTx
+      ? editingTx.workspaceId || effectiveMutationWorkspace
+      : effectiveMutationWorkspace;
     try {
       if (editingTx) {
         const updated = await updateFinanceTransaction(adminToken, editingTx.id, {
@@ -1115,6 +1276,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           referenceNo: txReferenceNo.trim(),
           amount: Math.round(txAmount),
           notes: txNotes.trim(),
+          workspaceId: targetWs,
         });
         setFinanceData((prev) =>
           prev
@@ -1139,6 +1301,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           referenceNo: txReferenceNo.trim(),
           amount: Math.round(txAmount),
           notes: txNotes.trim(),
+          workspaceId: targetWs,
         });
         setFinanceData((prev) =>
           prev
@@ -1154,6 +1317,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           } sebesar ${formatRupiah(created.amount)} berhasil dicatat.`
         );
       }
+      if (effectiveWorkspace === 'all') {
+        void loadFinanceData({ silent: true });
+      }
       setTxModalOpen(false);
     } catch (err) {
       handleApiError(err, 'Gagal menyimpan transaksi keuangan.');
@@ -1168,14 +1334,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const emp = activeEmployees.find((e) => e.id === empId);
       const calc = calcMap.get(empId);
       const preferredMethod: FinancePaymentMethod =
-        calc?.profile.paymentMethod === 'tunai' && cashAccounts.length > 0
+        calc?.profile.paymentMethod === 'tunai' && mutationCashAccounts.length > 0
           ? 'cash'
-          : bankAccounts.length > 0
+          : mutationBankAccounts.length > 0
           ? 'transfer'
           : 'cash';
-      const accList = preferredMethod === 'cash' ? cashAccounts : bankAccounts;
+      const accList =
+        preferredMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts;
       setSalaryMethod(preferredMethod);
-      setSalaryAccountId(accList[0]?.id || accounts[0]?.id || '');
+      setSalaryAccountId(accList[0]?.id || mutationAccounts[0]?.id || '');
       setSalaryAmount(calc?.netSalary ?? 0);
       setSalaryTitle(
         emp ? `Pembayaran Gaji ${formatIndonesianMonth(ym)} — ${emp.name}` : ''
@@ -1195,7 +1362,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         );
       }
     },
-    [activeEmployees, accounts, bankAccounts, cashAccounts]
+    [activeEmployees, mutationAccounts, mutationBankAccounts, mutationCashAccounts]
   );
 
   const openPaySalaryModal = (presetEmpId?: string) => {
@@ -1210,7 +1377,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         : activeEmployees.find((e) => calcMap.get(e.id)?.status !== 'dibayar')?.id ||
           activeEmployees[0]?.id ||
           '';
-    const matchedSalaryCat = expenseCategories.find(
+    const matchedSalaryCat = mutationExpenseCategories.find(
       (c) => c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
     );
 
@@ -1235,7 +1402,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const handleSalaryMethodSwitch = (nextMethod: FinancePaymentMethod) => {
     setSalaryMethod(nextMethod);
-    const accList = nextMethod === 'cash' ? cashAccounts : bankAccounts;
+    const accList = nextMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts;
     if (!accList.some((a) => a.id === salaryAccountId)) {
       setSalaryAccountId(accList[0]?.id || '');
     }
@@ -1276,6 +1443,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         amount: Math.round(salaryAmount),
         notes: salaryNotes.trim() || undefined,
         markPayrollPaid: salaryMarkPaid,
+        workspaceId: effectiveMutationWorkspace,
       });
 
       setFinanceData((prev) =>
@@ -1289,6 +1457,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             }
           : prev
       );
+      if (effectiveWorkspace === 'all') {
+        void loadFinanceData({ silent: true });
+      }
 
       if (result.payrollStatus) {
         const updatedStatus = result.payrollStatus;
@@ -1334,14 +1505,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setTransferPreset(preset);
     setTransferModalError(null);
     if (preset === 'cash-to-bank') {
-      setTrFromAccountId(cashAccounts[0]?.id || accounts[0]?.id || '');
-      setTrToAccountId(bankAccounts[0]?.id || accounts[1]?.id || '');
+      setTrFromAccountId(mutationCashAccounts[0]?.id || mutationAccounts[0]?.id || '');
+      setTrToAccountId(mutationBankAccounts[0]?.id || mutationAccounts[1]?.id || '');
     } else if (preset === 'bank-to-cash') {
-      setTrFromAccountId(bankAccounts[0]?.id || accounts[0]?.id || '');
-      setTrToAccountId(cashAccounts[0]?.id || accounts[1]?.id || '');
+      setTrFromAccountId(mutationBankAccounts[0]?.id || mutationAccounts[0]?.id || '');
+      setTrToAccountId(mutationCashAccounts[0]?.id || mutationAccounts[1]?.id || '');
     } else {
-      setTrFromAccountId(bankAccounts[0]?.id || accounts[0]?.id || '');
-      setTrToAccountId(bankAccounts[1]?.id || bankAccounts[0]?.id || '');
+      setTrFromAccountId(mutationBankAccounts[0]?.id || mutationAccounts[0]?.id || '');
+      setTrToAccountId(
+        mutationBankAccounts[1]?.id || mutationBankAccounts[0]?.id || ''
+      );
     }
   };
 
@@ -1378,10 +1551,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         amount: Math.round(trAmount),
         referenceNo: trRefNo.trim(),
         notes: trNotes.trim(),
+        workspaceId: effectiveMutationWorkspace,
       });
       setFinanceData((prev) =>
         prev ? { ...prev, transfers: [...prev.transfers, created] } : prev
       );
+      if (effectiveWorkspace === 'all') {
+        void loadFinanceData({ silent: true });
+      }
       setTransferModalOpen(false);
       setLedgerTab('perpindahan');
       setBannerMessage(
@@ -1405,7 +1582,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setErrorMessage(null);
     try {
       if (deletingTxTarget) {
-        await deleteFinanceTransaction(adminToken, deletingTxTarget.id);
+        await deleteFinanceTransaction(
+          adminToken,
+          deletingTxTarget.id,
+          deletingTxTarget.workspaceId || effectiveMutationWorkspace
+        );
         setFinanceData((prev) =>
           prev
             ? {
@@ -1416,10 +1597,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               }
             : prev
         );
+        if (effectiveWorkspace === 'all') {
+          void loadFinanceData({ silent: true });
+        }
         setBannerMessage(`Transaksi "${deletingTxTarget.title}" telah dihapus.`);
         setDeletingTxTarget(null);
       } else if (deletingTransferTarget) {
-        await deleteFinanceTransfer(adminToken, deletingTransferTarget.id);
+        await deleteFinanceTransfer(
+          adminToken,
+          deletingTransferTarget.id,
+          deletingTransferTarget.workspaceId || effectiveMutationWorkspace
+        );
         setFinanceData((prev) =>
           prev
             ? {
@@ -1430,6 +1618,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               }
             : prev
         );
+        if (effectiveWorkspace === 'all') {
+          void loadFinanceData({ silent: true });
+        }
         setBannerMessage(
           `Catatan perpindahan dana ${formatRupiah(deletingTransferTarget.amount)} telah dihapus.`
         );
@@ -1477,6 +1668,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         name: newCatName.trim(),
         type: activeCategoryType,
         description: newCatDesc.trim(),
+        workspaceId: effectiveMutationWorkspace,
       });
       setFinanceData((prev) =>
         prev ? { ...prev, categories: [...prev.categories, created] } : prev
@@ -1498,7 +1690,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   };
 
-  const handleSaveEditCategory = async (catId: string) => {
+  const handleSaveEditCategory = async (catId: string, catWs?: FinanceWorkspaceId) => {
     if (!editCatName.trim()) {
       setManageError('Nama kategori tidak boleh kosong.');
       return;
@@ -1509,6 +1701,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const updated = await updateFinanceCategory(adminToken, catId, {
         name: editCatName.trim(),
         description: editCatDesc.trim(),
+        workspaceId: catWs || effectiveMutationWorkspace,
       });
       setFinanceData((prev) =>
         prev
@@ -1534,11 +1727,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   };
 
-  const handleDeleteCategory = async (catId: string) => {
+  const handleDeleteCategory = async (catId: string, catWs?: FinanceWorkspaceId) => {
     setDeletingCatId(catId);
     setManageError(null);
     try {
-      await deleteFinanceCategory(adminToken, catId);
+      await deleteFinanceCategory(
+        adminToken,
+        catId,
+        catWs || effectiveMutationWorkspace
+      );
       setFinanceData((prev) =>
         prev
           ? { ...prev, categories: prev.categories.filter((c) => c.id !== catId) }
@@ -1573,6 +1770,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         accountNumber: newAccKind === 'cash' ? '-' : newAccNumber.trim(),
         holderName: newAccHolder.trim(),
         openingBalance: Math.max(0, Math.round(newAccOpening || 0)),
+        workspaceId: effectiveMutationWorkspace,
       });
       setFinanceData((prev) =>
         prev ? { ...prev, accounts: [...prev.accounts, created] } : prev
@@ -1611,7 +1809,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setManageError(null);
   };
 
-  const handleSaveEditAccount = async (accId: string) => {
+  const handleSaveEditAccount = async (accId: string, accWs?: FinanceWorkspaceId) => {
     if (!editAccName.trim()) {
       setManageError('Nama rekening atau kas tidak boleh kosong.');
       return;
@@ -1625,6 +1823,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         accountNumber: editAccNumber.trim(),
         holderName: editAccHolder.trim(),
         openingBalance: Math.max(0, Math.round(editAccOpening || 0)),
+        workspaceId: accWs || effectiveMutationWorkspace,
       });
       await loadFinanceData();
       setEditingAccId(null);
@@ -1640,11 +1839,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   };
 
-  const handleDeleteAccount = async (accId: string) => {
+  const handleDeleteAccount = async (accId: string, accWs?: FinanceWorkspaceId) => {
     setDeletingAccId(accId);
     setManageError(null);
     try {
-      await deleteFinanceAccount(adminToken, accId);
+      await deleteFinanceAccount(
+        adminToken,
+        accId,
+        accWs || effectiveMutationWorkspace
+      );
       setFinanceData((prev) =>
         prev ? { ...prev, accounts: prev.accounts.filter((a) => a.id !== accId) } : prev
       );
@@ -1675,9 +1878,27 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         selectedMonth,
         periodMode,
         periodLabel,
-        fileSlug: periodMode === 'all' ? 'Semua-Periode' : selectedMonth,
+        fileSlug: `${effectiveWorkspace === 'all' ? 'Gabungan' : effectiveWorkspace}-${
+          periodMode === 'all' ? 'Semua-Periode' : selectedMonth
+        }`,
         companyName: settings.companyName,
         companyProfile: settings.companyProfile,
+      });
+      recordExportPrintActivity({
+        action: 'export_finance_excel',
+        summary: `Mengekspor laporan keuangan Excel (.xlsx) ${
+          effectiveWorkspace === 'all'
+            ? 'Gabungan Akun 1 + Akun 2'
+            : getWorkspaceLabel(effectiveWorkspace)
+        } periode ${periodLabel}.`,
+        entityType: 'finance_export',
+        entityLabel: periodLabel,
+        ...(effectiveWorkspace !== 'all' ? { financeWorkspaceId: effectiveWorkspace } : {}),
+        metadata: {
+          workspace: effectiveWorkspace,
+          periodLabel,
+          transactionCount: filteredTransactions.length,
+        },
       });
     } catch (err) {
       setErrorMessage(
@@ -1732,13 +1953,29 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Keuangan-Per-Kategori-${
+    link.download = `Keuangan-${effectiveWorkspace}-${
       periodMode === 'all' ? 'Semua-Periode' : selectedMonth
     }.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    recordExportPrintActivity({
+      action: 'export_finance_csv',
+      summary: `Mengekspor laporan keuangan CSV (${
+        effectiveWorkspace === 'all'
+          ? 'Gabungan Akun 1 + Akun 2'
+          : getWorkspaceLabel(effectiveWorkspace)
+      }) periode ${periodLabel}.`,
+      entityType: 'finance_export',
+      entityLabel: periodLabel,
+      ...(effectiveWorkspace !== 'all' ? { financeWorkspaceId: effectiveWorkspace } : {}),
+      metadata: {
+        workspace: effectiveWorkspace,
+        periodLabel,
+        transactionCount: filteredTransactions.length,
+      },
+    });
   };
 
   const handleRestoreFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1749,9 +1986,21 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     try {
       const text = await file.text();
       const parsed = JSON.parse(text);
-      const restored = await restoreFinanceBackup(adminToken, parsed);
-      setFinanceData(restored);
-      setBannerMessage('Data keuangan perusahaan berhasil dipulihkan dari file backup.');
+      const restored = await restoreFinanceBackup(
+        adminToken,
+        parsed,
+        effectiveMutationWorkspace
+      );
+      if (effectiveWorkspace === 'all') {
+        await loadFinanceData();
+      } else {
+        setFinanceData(restored);
+      }
+      setBannerMessage(
+        `Data keuangan ${getWorkspaceLabel(
+          effectiveMutationWorkspace
+        )} berhasil dipulihkan dari file backup.`
+      );
       setBackupModalOpen(false);
     } catch (err) {
       handleApiError(err, 'File backup keuangan tidak valid atau gagal dipulihkan.');
@@ -1762,17 +2011,23 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const modalCategories = useMemo(
-    () => categories.filter((c) => c.type === txType),
-    [categories, txType]
+    () => mutationCategories.filter((c) => c.type === txType),
+    [mutationCategories, txType]
   );
   const modalAccounts = useMemo(
-    () => (txMethod === 'cash' ? cashAccounts : bankAccounts),
-    [txMethod, cashAccounts, bankAccounts]
+    () => (txMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts),
+    [txMethod, mutationCashAccounts, mutationBankAccounts]
   );
   const manageTabCategories = useMemo(
-    () => categories.filter((c) => c.type === activeCategoryType),
-    [categories, activeCategoryType]
+    () => mutationCategories.filter((c) => c.type === activeCategoryType),
+    [mutationCategories, activeCategoryType]
   );
+  const manageAccountBalances = useMemo(() => {
+    if (effectiveWorkspace !== 'all') return accountBalances;
+    return accountBalances.filter(
+      (b) => (b.account.workspaceId || 'akun_1') === effectiveMutationWorkspace
+    );
+  }, [accountBalances, effectiveWorkspace, effectiveMutationWorkspace]);
 
   // Category tabs data for "Tab Kategori"
   const categoryTabItems = useMemo(() => {
@@ -1828,85 +2083,220 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           className="pointer-events-none absolute -bottom-24 -left-16 w-64 h-64 rounded-full bg-blue-500/10 blur-3xl"
         />
 
-        <div className="relative flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-            <div className="icon-cube-3d w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
-              <Landmark className="w-5 h-5" />
-            </div>
-            <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-300">
-                <span className="text-emerald-300 font-semibold">Mode Admin Eksklusif</span>
-                <span aria-hidden="true">·</span>
-                <span>Periode {periodLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums text-sky-300">
-                  {accounts.length} kas/rekening · {categories.length} kategori
-                </span>
+        <div className="relative space-y-3.5">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+              <div className="icon-cube-3d w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
+                <Landmark className="w-5 h-5" />
               </div>
-              <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight">
-                Pengelolaan Keuangan Perusahaan
-              </h2>
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-300">
+                  <span className="text-emerald-300 font-semibold">
+                    {effectiveWorkspace === 'all'
+                      ? 'Gabungan Akun 1 + Akun 2'
+                      : getWorkspaceLabel(effectiveWorkspace)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>Periode {periodLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums text-sky-300">
+                    {accounts.length} kas/rekening · {categories.length} kategori
+                  </span>
+                </div>
+                <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight">
+                  {effectiveWorkspace === 'all'
+                    ? 'Pengelolaan Keuangan Perusahaan (Semua Akun)'
+                    : effectiveWorkspace === 'akun_2'
+                      ? `Pengelolaan Keuangan — ${ws2Config.name}`
+                      : `Pengelolaan Keuangan — ${ws1Config.name}`}
+                </h2>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full xl:w-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => openCreateTxModal('pendapatan', 'transfer')}
+                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Catat Pendapatan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openCreateTxModal('pengeluaran', 'cash')}
+                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 shadow-[0_2px_0_#9f1239,0_6px_12px_-4px_rgba(225,29,72,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Input Pengeluaran</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openPaySalaryModal()}
+                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 shadow-[0_2px_0_#3730a3,0_6px_12px_-4px_rgba(79,70,229,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+              >
+                <Banknote className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Bayar Gaji Karyawan</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openTransferModal('cash-to-bank')}
+                className="btn-3d-primary px-3 sm:px-3.5 py-2 text-xs font-semibold text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Pindah Dana</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openManageModal('rekening')}
+                className="col-span-2 sm:col-span-1 px-3 sm:px-3.5 py-2 text-xs font-semibold text-slate-100 bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+              >
+                <FolderCog className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Rekening &amp; Kategori</span>
+              </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full xl:w-auto shrink-0">
-            <button
-              type="button"
-              onClick={() => openCreateTxModal('pendapatan', 'transfer')}
-              className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Catat Pendapatan</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openCreateTxModal('pengeluaran', 'cash')}
-              className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 shadow-[0_2px_0_#9f1239,0_6px_12px_-4px_rgba(225,29,72,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Input Pengeluaran</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openPaySalaryModal()}
-              className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 shadow-[0_2px_0_#3730a3,0_6px_12px_-4px_rgba(79,70,229,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
-            >
-              <Banknote className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Bayar Gaji Karyawan</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openTransferModal('cash-to-bank')}
-              className="btn-3d-primary px-3 sm:px-3.5 py-2 text-xs font-semibold text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Pindah Dana</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => openManageModal('rekening')}
-              className="col-span-2 sm:col-span-1 px-3 sm:px-3.5 py-2 text-xs font-semibold text-slate-100 bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
-            >
-              <FolderCog className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Rekening &amp; Kategori</span>
-            </button>
-          </div>
+          {isSuperuser && (
+            <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/80">
+                <button
+                  type="button"
+                  onClick={() => handleSelectWorkspace('akun_1')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    effectiveWorkspace === 'akun_1'
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {ws1Config.name}
+                </button>
+                {fin2Enabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWorkspace('akun_2')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                      effectiveWorkspace === 'akun_2'
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {ws2Config.name}
+                  </button>
+                )}
+                {fin2Enabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWorkspace('all')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                      effectiveWorkspace === 'all'
+                        ? 'bg-amber-500 text-slate-950 shadow-xs'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    Gabungan (Akun 1 + Akun 2)
+                  </button>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-400">
+                {effectiveWorkspace === 'all'
+                  ? 'Menampilkan konsolidasi saldo & transaksi dari kedua buku keuangan'
+                  : `Buku keuangan aktif: ${getWorkspaceLabel(effectiveWorkspace)}`}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Print Header */}
       <div className="hidden print:block border-b border-slate-300 pb-4 mb-4">
         <h1 className="text-xl font-bold text-slate-900">
-          {(settings.companyProfile?.legalName || settings.companyName).toUpperCase()} — LAPORAN KEUANGAN PER KATEGORI
+          {(settings.companyProfile?.legalName || settings.companyName).toUpperCase()} — LAPORAN KEUANGAN (
+          {effectiveWorkspace === 'all'
+            ? 'GABUNGAN AKUN 1 + AKUN 2'
+            : getWorkspaceLabel(effectiveWorkspace).toUpperCase()}
+          )
         </h1>
         <p className="text-xs text-slate-600 mt-1">
           Periode: {periodLabel} · Dicetak pada {formatIndonesianDate(getTodayDateStr())}
         </p>
       </div>
+
+      {/* Superuser Consolidated Comparison Strip */}
+      {isSuperuser &&
+        effectiveWorkspace === 'all' &&
+        financeData?.workspaceSummaries &&
+        financeData.workspaceSummaries.length > 0 && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 no-print">
+            {financeData.workspaceSummaries.map((wsSum) => {
+              const isAkun2 = wsSum.workspaceId === 'akun_2';
+              const wsLabel = getWorkspaceLabel(wsSum.workspaceId);
+              const wsAccountCount = financeData.accounts.filter(
+                (a) => (a.workspaceId || 'akun_1') === wsSum.workspaceId
+              ).length;
+              return (
+                <div
+                  key={wsSum.workspaceId}
+                  className="surface-3d rounded-2xl p-4 border border-slate-200 flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-2 py-0.5 text-[11px] font-bold rounded border ${
+                          isAkun2
+                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        }`}
+                      >
+                        {isAkun2 ? 'AKUN 2' : 'AKUN 1'}
+                      </span>
+                      <span className="text-sm font-bold text-slate-900 truncate">
+                        {wsLabel}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectWorkspace(wsSum.workspaceId)}
+                      className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      Fokus Akun →
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div>
+                      <div className="text-[11px] text-slate-500">Total Saldo</div>
+                      <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                        {formatSignedRupiah(wsSum.totalAccountBalance)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">Pendapatan</div>
+                      <div className="font-mono font-semibold text-emerald-700 tabular-nums mt-0.5">
+                        {formatRupiah(wsSum.totalIncome)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">Pengeluaran</div>
+                      <div className="font-mono font-semibold text-red-700 tabular-nums mt-0.5">
+                        {formatRupiah(wsSum.totalExpense)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-500">Aktivitas</div>
+                      <div className="font-mono font-semibold text-slate-700 tabular-nums mt-0.5">
+                        {wsSum.transactionCount} tx · {wsAccountCount} rek
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
       {/* Status Banners */}
       {bannerMessage && (
@@ -2167,7 +2557,23 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  recordExportPrintActivity({
+                    action: 'print_finance_report',
+                    summary: `Mencetak laporan keuangan (${
+                      effectiveWorkspace === 'all'
+                        ? 'Gabungan Akun 1 + Akun 2'
+                        : getWorkspaceLabel(effectiveWorkspace)
+                    }) periode ${periodLabel}.`,
+                    entityType: 'finance_report',
+                    entityLabel: periodLabel,
+                    ...(effectiveWorkspace !== 'all'
+                      ? { financeWorkspaceId: effectiveWorkspace }
+                      : {}),
+                    metadata: { workspace: effectiveWorkspace, periodLabel },
+                  });
+                  window.print();
+                }}
                 className="px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -4329,7 +4735,20 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                 </button>
                               </td>
                               <td className="py-3 px-4 min-w-[220px]">
-                                <div className="font-semibold text-slate-900">{tx.title}</div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-semibold text-slate-900">{tx.title}</span>
+                                  {effectiveWorkspace === 'all' && tx.workspaceId && (
+                                    <span
+                                      className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${
+                                        tx.workspaceId === 'akun_2'
+                                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      }`}
+                                    >
+                                      {getWorkspaceLabel(tx.workspaceId)}
+                                    </span>
+                                  )}
+                                </div>
                                 {(tx.counterparty || tx.notes) && (
                                   <div className="text-[11px] text-slate-500 mt-0.5">
                                     {[tx.counterparty, tx.notes].filter(Boolean).join(' · ')}
@@ -4424,7 +4843,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                              <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-semibold">
                                 <span
                                   className={`px-2 py-0.5 rounded border ${
                                     isCash
@@ -4434,6 +4853,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                 >
                                   {isCash ? 'Kas Tunai' : item.account.bankName}
                                 </span>
+                                {effectiveWorkspace === 'all' && item.account.workspaceId && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${
+                                      item.account.workspaceId === 'akun_2'
+                                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    }`}
+                                  >
+                                    {getWorkspaceLabel(item.account.workspaceId)}
+                                  </span>
+                                )}
                                 {item.account.accountNumber &&
                                   item.account.accountNumber !== '-' && (
                                     <span className="font-mono text-slate-500 tabular-nums truncate">
@@ -4675,6 +5105,32 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveTransaction} className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe">
+              {isSuperuser && effectiveWorkspace === 'all' && !editingTx && fin2Enabled && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700">
+                    Akun Buku Keuangan Tujuan
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
+                      <button
+                        key={wsId}
+                        type="button"
+                        onClick={() => handleSwitchTargetWorkspaceInModal(wsId)}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          targetMutationWorkspace === wsId
+                            ? wsId === 'akun_2'
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {getWorkspaceLabel(wsId)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <span className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -4992,6 +5448,32 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               onSubmit={handleSubmitPaySalary}
               className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe"
             >
+              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700">
+                    Bayar Menggunakan Buku Keuangan
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
+                      <button
+                        key={wsId}
+                        type="button"
+                        onClick={() => handleSwitchTargetWorkspaceInModal(wsId)}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          targetMutationWorkspace === wsId
+                            ? wsId === 'akun_2'
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {getWorkspaceLabel(wsId)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {salaryModalError && (
                 <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0" />
@@ -5188,7 +5670,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     onChange={(e) => setSalaryAccountId(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   >
-                    {(salaryMethod === 'cash' ? cashAccounts : bankAccounts).map((acc) => (
+                    {(salaryMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts).map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {acc.kind === 'cash'
                           ? `${acc.name} (Saldo: ${formatSignedRupiah(
@@ -5211,7 +5693,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     onChange={(e) => setSalaryCategoryId(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   >
-                    {!expenseCategories.some(
+                    {!mutationExpenseCategories.some(
                       (c) =>
                         c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
                     ) && (
@@ -5219,7 +5701,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         Gaji &amp; Tunjangan Karyawan (Otomatis)
                       </option>
                     )}
-                    {expenseCategories.map((cat) => (
+                    {mutationExpenseCategories.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.name}
                       </option>
@@ -5372,6 +5854,32 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveTransfer} className="p-5 space-y-4 overflow-y-auto pb-safe">
+              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700">
+                    Akun Buku Keuangan (Mutasi Internal)
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
+                      <button
+                        key={wsId}
+                        type="button"
+                        onClick={() => handleSwitchTargetWorkspaceInModal(wsId)}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          targetMutationWorkspace === wsId
+                            ? wsId === 'akun_2'
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {getWorkspaceLabel(wsId)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Quick Preset Buttons */}
               <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
                 <button
@@ -5427,7 +5935,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     onChange={(e) => setTrFromAccountId(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   >
-                    {accounts.map((acc) => (
+                    {mutationAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {acc.kind === 'cash'
                           ? `${acc.name} (${formatSignedRupiah(
@@ -5451,7 +5959,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     onChange={(e) => setTrToAccountId(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   >
-                    {accounts.map((acc) => (
+                    {mutationAccounts.map((acc) => (
                       <option key={acc.id} value={acc.id}>
                         {acc.kind === 'cash'
                           ? `${acc.name} (${formatSignedRupiah(
@@ -5637,6 +6145,32 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <div className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe">
+              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700">
+                    Kelola Data Buku Keuangan
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
+                      <button
+                        key={wsId}
+                        type="button"
+                        onClick={() => handleSwitchTargetWorkspaceInModal(wsId)}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          targetMutationWorkspace === wsId
+                            ? wsId === 'akun_2'
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {getWorkspaceLabel(wsId)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
                 <button
                   type="button"
@@ -5851,7 +6385,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   </form>
 
                   <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
-                    {accountBalances.map(({ account, balance, usageCount }) => {
+                    {manageAccountBalances.map(({ account, balance, usageCount }) => {
                       const isEditing = editingAccId === account.id;
                       const isConfirming = confirmDeleteAccId === account.id;
                       return (
@@ -5913,7 +6447,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                 <button
                                   type="button"
                                   disabled={savingAcc}
-                                  onClick={() => handleSaveEditAccount(account.id)}
+                                  onClick={() =>
+                                    handleSaveEditAccount(account.id, account.workspaceId)
+                                  }
                                   className="px-2.5 py-1 text-xs font-semibold text-white bg-blue-700 rounded-md cursor-pointer"
                                 >
                                   Simpan
@@ -5942,7 +6478,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                     <button
                                       type="button"
                                       disabled={deletingAccId === account.id}
-                                      onClick={() => handleDeleteAccount(account.id)}
+                                      onClick={() =>
+                                        handleDeleteAccount(account.id, account.workspaceId)
+                                      }
                                       className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 rounded-md cursor-pointer"
                                     >
                                       Konfirmasi Hapus
@@ -6071,7 +6609,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                 <button
                                   type="button"
                                   disabled={savingCat}
-                                  onClick={() => handleSaveEditCategory(cat.id)}
+                                  onClick={() => handleSaveEditCategory(cat.id, cat.workspaceId)}
                                   className="px-2.5 py-1 text-xs font-semibold text-white bg-blue-700 rounded-md cursor-pointer"
                                 >
                                   Simpan
@@ -6099,7 +6637,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                     <button
                                       type="button"
                                       disabled={deletingCatId === cat.id}
-                                      onClick={() => handleDeleteCategory(cat.id)}
+                                      onClick={() => handleDeleteCategory(cat.id, cat.workspaceId)}
                                       className="px-2.5 py-1 text-[11px] font-semibold text-white bg-red-700 rounded-md cursor-pointer"
                                     >
                                       {deletingCatId === cat.id ? '...' : 'Konfirmasi Hapus'}
@@ -6171,7 +6709,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   Backup &amp; Restore Keuangan
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Cadangkan atau pulihkan rekening, kategori, transaksi &amp; perpindahan dana
+                  {effectiveWorkspace === 'all'
+                    ? 'Cadangkan gabungan atau pulihkan akun keuangan spesifik'
+                    : `Cadangkan atau pulihkan data ${getWorkspaceLabel(effectiveWorkspace)}`}
                 </p>
               </div>
               <button
@@ -6184,6 +6724,32 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto pb-safe">
+              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700">
+                    Akun Target untuk Restore Backup
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
+                      <button
+                        key={wsId}
+                        type="button"
+                        onClick={() => setTargetMutationWorkspace(wsId)}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          targetMutationWorkspace === wsId
+                            ? wsId === 'akun_2'
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {getWorkspaceLabel(wsId)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
                 <div className="text-xs font-semibold text-slate-900">
                   Unduh File Backup (.json)
@@ -6193,7 +6759,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={() => downloadFinanceBackupJson(adminToken)}
+                  onClick={() => downloadFinanceBackupJson(adminToken, effectiveWorkspace)}
                   className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -6203,10 +6769,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
               <div className="p-4 rounded-xl border border-slate-200 space-y-2">
                 <div className="text-xs font-semibold text-slate-900">
-                  Pulihkan dari File Backup (.json)
+                  Pulihkan ke {getWorkspaceLabel(effectiveMutationWorkspace)}
                 </div>
                 <p className="text-[11px] text-slate-600">
-                  Mengganti data keuangan saat ini dengan isi file backup JSON sebelumnya.
+                  Mengganti data keuangan pada {getWorkspaceLabel(effectiveMutationWorkspace)} dengan isi file backup JSON sebelumnya.
                 </p>
                 <input
                   ref={restoreInputRef}

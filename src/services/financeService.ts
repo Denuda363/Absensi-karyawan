@@ -7,6 +7,8 @@ import {
   FinanceTransaction,
   FinanceTransactionType,
   FinanceTransfer,
+  FinanceWorkspaceAccess,
+  FinanceWorkspaceId,
   PayrollDatabaseState,
   PayrollMonthlyStatus,
 } from '../types';
@@ -67,15 +69,37 @@ async function runFinanceApi<T>(
   }
 }
 
+function buildFinanceHeaders(
+  adminToken: string,
+  workspaceId?: FinanceWorkspaceAccess,
+  includeJsonContentType = false
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Admin-Token': adminToken,
+    'X-Finance-Token': adminToken,
+  };
+  if (workspaceId) {
+    headers['X-Finance-Workspace'] = workspaceId;
+  }
+  if (includeJsonContentType) {
+    headers['Content-Type'] = 'application/json';
+  }
+  return headers;
+}
+
 export async function fetchFinanceState(
-  adminToken: string
+  adminToken: string,
+  workspaceId?: FinanceWorkspaceAccess
 ): Promise<FinanceDatabaseState> {
+  const url = workspaceId
+    ? `/api/finance/state?workspace=${encodeURIComponent(workspaceId)}`
+    : '/api/finance/state';
   return runFinanceApi(
     () =>
-      fetch('/api/finance/state', {
-        headers: { 'X-Admin-Token': adminToken },
+      fetch(url, {
+        headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
-    () => clientFetchFinanceState(adminToken)
+    () => clientFetchFinanceState(adminToken, workspaceId)
   );
 }
 
@@ -85,7 +109,7 @@ export async function fetchFinancePayrollOverview(
   return runFinanceApi(
     () =>
       fetch('/api/finance/payroll-overview', {
-        headers: { 'X-Admin-Token': adminToken },
+        headers: buildFinanceHeaders(adminToken),
       }),
     () => clientFetchFinancePayrollOverview(adminToken)
   );
@@ -105,6 +129,7 @@ export async function payEmployeeSalaryFromFinance(
     amount: number;
     notes?: string;
     markPayrollPaid?: boolean;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<{
   transaction: FinanceTransaction;
@@ -115,10 +140,7 @@ export async function payEmployeeSalaryFromFinance(
     () =>
       fetch('/api/finance/pay-salary', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientPayEmployeeSalary(adminToken, payload)
@@ -162,16 +184,14 @@ export async function createFinanceAccount(
     accountNumber?: string;
     holderName?: string;
     openingBalance?: number;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceAccount> {
   const created = await runFinanceApi(
     () =>
       fetch('/api/finance/accounts', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientCreateFinanceAccount(adminToken, payload)
@@ -207,16 +227,14 @@ export async function updateFinanceAccount(
     accountNumber: string;
     holderName: string;
     openingBalance: number;
+    workspaceId: FinanceWorkspaceId;
   }>
 ): Promise<FinanceAccount> {
   const updated = await runFinanceApi(
     () =>
       fetch(`/api/finance/accounts/${encodeURIComponent(accountId)}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientUpdateFinanceAccount(adminToken, accountId, payload)
@@ -241,16 +259,17 @@ export async function updateFinanceAccount(
 
 export async function deleteFinanceAccount(
   adminToken: string,
-  accountId: string
+  accountId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
       fetch(`/api/finance/accounts/${encodeURIComponent(accountId)}`, {
         method: 'DELETE',
-        headers: { 'X-Admin-Token': adminToken },
+        headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
     async () => {
-      await clientDeleteFinanceAccount(adminToken, accountId);
+      await clientDeleteFinanceAccount(adminToken, accountId, workspaceId);
       return { ok: true };
     }
   );
@@ -277,16 +296,14 @@ export async function createFinanceTransfer(
     amount: number;
     referenceNo?: string;
     notes?: string;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceTransfer> {
   const transfer = await runFinanceApi(
     () =>
       fetch('/api/finance/transfers', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientCreateFinanceTransfer(adminToken, payload)
@@ -310,16 +327,17 @@ export async function createFinanceTransfer(
 
 export async function deleteFinanceTransfer(
   adminToken: string,
-  transferId: string
+  transferId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
       fetch(`/api/finance/transfers/${encodeURIComponent(transferId)}`, {
         method: 'DELETE',
-        headers: { 'X-Admin-Token': adminToken },
+        headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
     async () => {
-      await clientDeleteFinanceTransfer(adminToken, transferId);
+      await clientDeleteFinanceTransfer(adminToken, transferId, workspaceId);
       return { ok: true };
     }
   );
@@ -343,16 +361,14 @@ export async function createFinanceCategory(
     name: string;
     type: FinanceTransactionType;
     description?: string;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceCategory> {
   const created = await runFinanceApi(
     () =>
       fetch('/api/finance/categories', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientCreateFinanceCategory(adminToken, payload)
@@ -378,16 +394,14 @@ export async function updateFinanceCategory(
   payload: {
     name?: string;
     description?: string;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceCategory> {
   const updated = await runFinanceApi(
     () =>
       fetch(`/api/finance/categories/${encodeURIComponent(categoryId)}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientUpdateFinanceCategory(adminToken, categoryId, payload)
@@ -409,16 +423,17 @@ export async function updateFinanceCategory(
 
 export async function deleteFinanceCategory(
   adminToken: string,
-  categoryId: string
+  categoryId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
       fetch(`/api/finance/categories/${encodeURIComponent(categoryId)}`, {
         method: 'DELETE',
-        headers: { 'X-Admin-Token': adminToken },
+        headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
     async () => {
-      await clientDeleteFinanceCategory(adminToken, categoryId);
+      await clientDeleteFinanceCategory(adminToken, categoryId, workspaceId);
       return { ok: true };
     }
   );
@@ -450,16 +465,14 @@ export async function createFinanceTransaction(
     referenceNo?: string;
     amount: number;
     notes?: string;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceTransaction> {
   const tx = await runFinanceApi(
     () =>
       fetch('/api/finance/transactions', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientCreateFinanceTransaction(adminToken, payload)
@@ -499,16 +512,14 @@ export async function updateFinanceTransaction(
     referenceNo: string;
     amount: number;
     notes: string;
+    workspaceId: FinanceWorkspaceId;
   }>
 ): Promise<FinanceTransaction> {
   const tx = await runFinanceApi(
     () =>
       fetch(`/api/finance/transactions/${encodeURIComponent(txId)}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
       }),
     () => clientUpdateFinanceTransaction(adminToken, txId, payload)
@@ -534,16 +545,17 @@ export async function updateFinanceTransaction(
 
 export async function deleteFinanceTransaction(
   adminToken: string,
-  txId: string
+  txId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
       fetch(`/api/finance/transactions/${encodeURIComponent(txId)}`, {
         method: 'DELETE',
-        headers: { 'X-Admin-Token': adminToken },
+        headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
     async () => {
-      await clientDeleteFinanceTransaction(adminToken, txId);
+      await clientDeleteFinanceTransaction(adminToken, txId, workspaceId);
       return { ok: true };
     }
   );
@@ -561,13 +573,19 @@ export async function deleteFinanceTransaction(
   });
 }
 
-export async function downloadFinanceBackupJson(adminToken: string): Promise<void> {
+export async function downloadFinanceBackupJson(
+  adminToken: string,
+  workspaceId?: FinanceWorkspaceAccess
+): Promise<void> {
+  const url = workspaceId
+    ? `/api/finance/backup?workspace=${encodeURIComponent(workspaceId)}`
+    : '/api/finance/backup';
   const data = await runFinanceApi<Record<string, unknown>>(
     () =>
-      fetch('/api/finance/backup', {
-        headers: { 'X-Admin-Token': adminToken },
+      fetch(url, {
+        headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
-    () => clientGetFinanceBackupPayload(adminToken)
+    () => clientGetFinanceBackupPayload(adminToken, workspaceId)
   );
   const now = new Date();
   const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
@@ -577,21 +595,22 @@ export async function downloadFinanceBackupJson(adminToken: string): Promise<voi
     2,
     '0'
   )}${String(now.getMinutes()).padStart(2, '0')}`;
+  const wsSuffix = workspaceId ? `-${workspaceId}` : '';
   const blob = new Blob([JSON.stringify(data, null, 2)], {
     type: 'application/json;charset=utf-8',
   });
-  const url = URL.createObjectURL(blob);
+  const urlObj = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = url;
-  link.download = `karyapresensi-keuangan-${stamp}.json`;
+  link.href = urlObj;
+  link.download = `karyapresensi-keuangan${wsSuffix}-${stamp}.json`;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  URL.revokeObjectURL(urlObj);
 
   emitAppNotification({
     title: 'Backup Keuangan Diekspor',
-    message: `File karyapresensi-keuangan-${stamp}.json berhasil diunduh.`,
+    message: `File karyapresensi-keuangan${wsSuffix}-${stamp}.json berhasil diunduh.`,
     module: 'keuangan',
     severity: 'info',
     actionType: 'download_finance_backup',
@@ -601,19 +620,20 @@ export async function downloadFinanceBackupJson(adminToken: string): Promise<voi
 
 export async function restoreFinanceBackup(
   adminToken: string,
-  backupPayload: unknown
+  backupPayload: unknown,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<FinanceDatabaseState> {
+  const url = workspaceId
+    ? `/api/finance/restore?workspace=${encodeURIComponent(workspaceId)}`
+    : '/api/finance/restore';
   const restored = await runFinanceApi(
     () =>
-      fetch('/api/finance/restore', {
+      fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Admin-Token': adminToken,
-        },
+        headers: buildFinanceHeaders(adminToken, workspaceId, true),
         body: JSON.stringify(backupPayload),
       }),
-    () => clientRestoreFinanceBackup(adminToken, backupPayload)
+    () => clientRestoreFinanceBackup(adminToken, backupPayload, workspaceId)
   );
   notifyLocalScopeMutation('finance', 'restore_finance_backup');
   if (isFirestoreEngineActive()) {

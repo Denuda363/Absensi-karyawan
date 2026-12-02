@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AlertTriangle,
@@ -53,6 +53,7 @@ import {
   unlockDatabaseFromAdminSession,
   unlockDatabaseWithPin,
 } from '../services/databaseService';
+import { PinLockoutBanner, usePinCooldown } from './PinLockoutBanner';
 import { fetchFinanceState } from '../services/financeService';
 import {
   autoInitializeFirestoreCollections,
@@ -102,6 +103,13 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
   const [showPin, setShowPin] = useState<boolean>(false);
   const [unlocking, setUnlocking] = useState<boolean>(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const dbPinInputRef = useRef<HTMLInputElement | null>(null);
+  const dbCooldown = usePinCooldown('database_unlock', {
+    onCooldownFinished: () => {
+      setUnlockError(null);
+      window.setTimeout(() => dbPinInputRef.current?.focus(), 40);
+    },
+  });
 
   // Inner Tabs & Server Status State
   const [innerTab, setInnerTab] = useState<DatabaseInnerTab>('tables');
@@ -341,6 +349,9 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
 
   const handleUnlockDatabase = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (dbCooldown.isLocked) {
+      return;
+    }
     if (!pinInput.trim()) {
       setUnlockError('Masukkan PIN Pengaturan Database terlebih dahulu.');
       return;
@@ -349,14 +360,15 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
     setUnlockError(null);
     try {
       const { token } = await unlockDatabaseWithPin(pinInput.trim());
+      dbCooldown.resetCooldown();
       manualLockedRef.current = false;
       onDatabaseTokenChange(token);
       setPinInput('');
       setNotice(null);
     } catch (err) {
-      setUnlockError(
-        err instanceof Error ? err.message : 'PIN pengaturan database tidak valid.'
-      );
+      const msg = dbCooldown.registerPinError(err, 'PIN pengaturan database tidak valid.');
+      setUnlockError(msg);
+      setPinInput('');
     } finally {
       setUnlocking(false);
     }
@@ -978,12 +990,14 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
             </p>
           </div>
 
-          {unlockError && (
-            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{unlockError}</span>
-            </div>
-          )}
+          <PinLockoutBanner
+            isLocked={dbCooldown.isLocked}
+            remainingMs={dbCooldown.remainingMs}
+            remainingSeconds={dbCooldown.remainingSeconds}
+            remainingAttempts={dbCooldown.remainingAttempts}
+            errorMessage={unlockError}
+            justUnlocked={dbCooldown.justUnlocked}
+          />
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -991,21 +1005,28 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
             </label>
             <div className="relative">
               <input
+                ref={dbPinInputRef}
                 type={showPin ? 'text' : 'password'}
                 inputMode="numeric"
                 autoComplete="off"
+                disabled={dbCooldown.isLocked || unlocking}
                 value={pinInput}
                 onChange={(e) => {
                   setPinInput(e.target.value);
                   setUnlockError(null);
                 }}
-                placeholder="Masukkan PIN akses database"
-                className="w-full pl-3.5 pr-10 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                placeholder={
+                  dbCooldown.isLocked
+                    ? `Tunggu ${dbCooldown.remainingSeconds} detik...`
+                    : 'Masukkan PIN akses database'
+                }
+                className="w-full pl-3.5 pr-10 py-2.5 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               />
               <button
                 type="button"
+                disabled={dbCooldown.isLocked}
                 onClick={() => setShowPin((prev) => !prev)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 disabled:opacity-40 cursor-pointer"
                 aria-label="Tampilkan atau sembunyikan PIN"
               >
                 {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1015,11 +1036,17 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
 
           <button
             type="submit"
-            disabled={unlocking}
-            className="btn-3d-primary w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white rounded-xl disabled:opacity-50 cursor-pointer"
+            disabled={unlocking || dbCooldown.isLocked}
+            className="btn-3d-primary w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white rounded-xl disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer tabular-nums"
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>{unlocking ? 'Memverifikasi PIN...' : 'Buka Pengaturan Database'}</span>
+            <span>
+              {dbCooldown.isLocked
+                ? `Tunggu ${dbCooldown.remainingSeconds} detik...`
+                : unlocking
+                  ? 'Memverifikasi PIN...'
+                  : 'Buka Pengaturan Database'}
+            </span>
           </button>
         </form>
       </section>
@@ -2559,7 +2586,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
                     <strong className="text-slate-900">
                       {schemaStatus?.config.hasCustomDatabasePin
                         ? 'Menggunakan PIN Database Khusus'
-                        : 'Menggunakan PIN Default (Admin / Superuser)'}
+                        : 'Menggunakan PIN Default (Admin)'}
                     </strong>
                   </p>
                 </div>

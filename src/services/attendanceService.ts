@@ -5,6 +5,7 @@ import {
   AttendanceStatus,
   CompanyProfile,
   Employee,
+  FinanceWorkspaceConfig,
   LateSettlement,
   LateSettlementMethod,
   MatrixColorSettings,
@@ -175,6 +176,7 @@ export async function createAttendanceRecord(payload: {
   notes: string;
   lateReason?: string;
   lateProofPhoto?: string;
+  sickNotePhoto?: string;
   latePermitReason?: string;
   latePermitEstimatedArrival?: string;
   latePermitApprovedBy?: string;
@@ -231,6 +233,7 @@ export async function updateAttendanceRecord(
     notes?: string;
     lateReason?: string;
     lateProofPhoto?: string;
+    sickNotePhoto?: string;
     latePermitReason?: string;
     latePermitEstimatedArrival?: string;
     latePermitApprovedBy?: string;
@@ -521,6 +524,7 @@ export async function updateAppSettings(payload: {
   shifts?: ShiftConfig[];
   companyProfile?: Partial<CompanyProfile>;
   matrixColors?: Partial<MatrixColorSettings>;
+  financeWorkspaces?: FinanceWorkspaceConfig[];
   syncEmployees?: boolean;
 }): Promise<AppSettings> {
   const updated = await executeApiWithFallback(

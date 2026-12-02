@@ -3,7 +3,8 @@ export type RealtimeScope =
   | 'payroll'
   | 'finance'
   | 'database'
-  | 'security';
+  | 'security'
+  | 'activity';
 
 export type RealtimeConnectionStatus =
   | 'connecting'

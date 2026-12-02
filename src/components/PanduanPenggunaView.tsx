@@ -666,7 +666,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                 2.2 Mengapa PIN Absensi dan PIN Keuangan Harus Berbeda?
               </h3>
               <p className="book-indent">
-                Data kehadiran harian dikelola oleh bagian operasional atau HRD, sedangkan data uang kas dan nominal gaji bersifat rahasia perusahaan. Oleh karena itu, sistem memakai <strong>dua PIN terpisah yang wajib berbeda</strong>:
+                Data kehadiran harian dikelola oleh bagian operasional atau HRD, sedangkan data uang kas dan nominal gaji bersifat rahasia perusahaan. Karena itu, sistem memisahkan <strong>PIN Rahasia</strong> per peran (dan mewajibkan <strong>tunggu 10 detik</strong> jika salah memasukkan PIN sebanyak 3 kali berturut-turut):
               </p>
 
               <div className="overflow-hidden rounded-xl border border-slate-300 my-2 book-avoid-break">
@@ -674,30 +674,30 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   <thead>
                     <tr className="bg-slate-900 text-white">
                       <th className="py-2 px-3 font-semibold w-[22%]">Mode Akses</th>
-                      <th className="py-2 px-3 font-semibold w-[16%] text-center">PIN Bawaan</th>
+                      <th className="py-2 px-3 font-semibold w-[18%] text-center">Kredensial</th>
                       <th className="py-2 px-3 font-semibold">Apa Saja yang Bisa Dilakukan?</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     <tr>
                       <td className="py-2 px-3 font-bold text-slate-900">Mode Biasa</td>
-                      <td className="py-2 px-3 font-mono text-center">Tidak perlu</td>
+                      <td className="py-2 px-3 font-mono text-center">Tanpa PIN</td>
                       <td className="py-2 px-3">
                         Hanya melihat Dashboard, Matriks (termasuk rekapan uang makan), Jadwal Shift, Jadwal Libur, Rekap Bulanan, dan Panduan. Bisa cetak dan unduh Excel/PDF. Menu Surat Peringatan (SP), Pengaturan (beserta Profil Perusahaan di dalamnya), Keuangan, dan Rekap Gaji disembunyikan.
                       </td>
                     </tr>
                     <tr className="bg-blue-50/50">
                       <td className="py-2 px-3 font-bold text-blue-950">Admin Absensi</td>
-                      <td className="py-2 px-3 font-mono font-bold text-blue-900 text-center">1234</td>
+                      <td className="py-2 px-3 font-semibold text-blue-900 text-center">PIN Absensi (Rahasia)</td>
                       <td className="py-2 px-3">
-                        Membuka tombol input/ubah/hapus Absensi, Data Karyawan, Jadwal Shift, Pindah Libur, menu <strong>Surat Peringatan (SP)</strong>, Warna Matriks, serta menu <strong>Pengaturan</strong> (termasuk <strong>Profil Perusahaan</strong>, jam shift, uang makan, PIN, dan backup).
+                        Membuka tombol input/ubah/hapus Absensi, Data Karyawan, Jadwal Shift, Pindah Libur, menu <strong>Surat Peringatan (SP)</strong>, Warna Matriks, serta menu <strong>Pengaturan</strong> (termasuk <strong>Profil Perusahaan</strong>, Akun Keuangan 1 &amp; 2, jam shift, uang makan, ubah semua PIN, dan backup).
                       </td>
                     </tr>
                     <tr className="bg-emerald-50/50">
-                      <td className="py-2 px-3 font-bold text-emerald-950">Admin Keuangan</td>
-                      <td className="py-2 px-3 font-mono font-bold text-emerald-900 text-center">123456</td>
+                      <td className="py-2 px-3 font-bold text-emerald-950">Admin Keuangan (Akun 1 &amp; Akun 2)</td>
+                      <td className="py-2 px-3 font-semibold text-emerald-900 text-center">PIN Keuangan (Rahasia)</td>
                       <td className="py-2 px-3">
-                        Menampilkan dan membuka dua menu rahasia: <strong>Keuangan Perusahaan</strong> dan <strong>Rekap Gaji Karyawan</strong>. Tidak dapat mengubah Pengaturan, SP, atau Absensi.
+                        Membuka menu rahasia <strong>Keuangan Perusahaan</strong> (masing-masing akun memiliki buku kas &amp; data terpisah) serta <strong>Rekap Gaji Karyawan</strong>. Tidak dapat mengubah Pengaturan, SP, atau Absensi.
                       </td>
                     </tr>
                   </tbody>
@@ -744,7 +744,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                   <strong>Pilih Jenis Admin (atau Otomatis):</strong> Di jendela yang muncul (<em>lihat label ④ pada Gambar 2.1</em>), pilih tab <em>Otomatis</em> jika ingin sistem langsung mengenali PIN Anda, atau pilih langsung <em>Admin Absensi</em> / <em>Admin Keuangan</em>.
                 </li>
                 <li>
-                  <strong>Ketik Angka PIN lalu Aktifkan:</strong> Masukkan <strong>1234</strong> untuk membuka input absensi, menu <strong>Surat Peringatan (SP)</strong>, dan menu <strong>Pengaturan</strong> (<em>label ②</em>), atau masukkan <strong>123456</strong> untuk membuka menu <strong>Keuangan &amp; Gaji</strong> (<em>label ③</em>), lalu tekan tombol <strong>Verifikasi &amp; Aktifkan</strong>.
+                  <strong>Ketik Angka PIN Rahasia lalu Aktifkan:</strong> Masukkan <strong>PIN Admin Absensi</strong> Anda untuk membuka input absensi, menu <strong>Surat Peringatan (SP)</strong>, dan menu <strong>Pengaturan</strong> (<em>label ②</em>), atau masukkan <strong>PIN Admin Keuangan (Akun 1 atau Akun 2)</strong> untuk membuka menu <strong>Keuangan &amp; Gaji</strong> (<em>label ③</em>), lalu tekan tombol <strong>Verifikasi &amp; Aktifkan</strong>. Demi keamanan, jika terjadi <strong>3 kali kesalahan PIN</strong> berturut-turut, form akan dikunci selama <strong>10 detik</strong> sebelum dapat mencoba login kembali.
                 </li>
                 <li>
                   <strong>Membuka Kedua Peran Sekaligus:</strong> Setelah masuk sebagai Admin Absensi, Anda tetap dapat mengklik <strong>Buka Admin Keuangan</strong> di bawah Sidebar untuk mengaktifkan keduanya bersamaan, dan dapat mengunci salah satunya atau keluar semua saat selesai bekerja.
@@ -1079,7 +1079,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
             <div className="rounded-xl border border-emerald-300 bg-emerald-50/80 p-3 text-[11.5px] text-emerald-950 flex items-start gap-2.5 book-avoid-break">
               <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                <strong>Akses Rahasia:</strong> Menu Keuangan Perusahaan tidak tampil pada Mode Biasa maupun Admin Absensi. Menu ini baru terbuka setelah Anda memasukkan <strong>PIN Keuangan (bawaan: 123456)</strong>.
+                <strong>Akses Rahasia &amp; Isolasi Akun:</strong> Menu Keuangan Perusahaan tidak tampil pada Mode Biasa maupun Admin Absensi. Menu ini baru terbuka setelah Anda memasukkan <strong>PIN Keuangan Rahasia (Akun 1 atau Akun 2)</strong>. Masing-masing akun memiliki buku kas, transaksi, dan saldo terpisah sehingga tidak dapat melihat data akun lainnya.
               </p>
             </div>
 
@@ -1222,7 +1222,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                       Aplikasi masih dalam Mode Biasa (hanya lihat).
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Klik tombol <strong>Admin Absensi</strong> di kanan atas atau <strong>Masuk Mode Admin</strong> di bawah Sidebar, lalu masukkan PIN Absensi (bawaan <code>1234</code>).
+                      Klik tombol <strong>Admin Absensi</strong> di kanan atas atau <strong>Masuk Mode Admin</strong> di bawah Sidebar, lalu masukkan <strong>PIN Admin Absensi</strong> Anda.
                     </td>
                   </tr>
                   <tr className="bg-slate-50/70">
@@ -1233,7 +1233,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                       Belum masuk Mode Admin Absensi, atau sedang mencari Profil Perusahaan di menu luar.
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Aktifkan <strong>Mode Admin Absensi</strong> (PIN <code>1234</code>) untuk menampilkan menu SP dan <strong>Pengaturan</strong>. Untuk membuka <strong>Profil Perusahaan</strong>, masuk ke <strong>Pengaturan → Profil Perusahaan</strong>.
+                      Aktifkan <strong>Mode Admin Absensi</strong> menggunakan PIN rahasia Anda untuk menampilkan menu SP dan <strong>Pengaturan</strong>. Untuk membuka <strong>Profil Perusahaan</strong>, masuk ke <strong>Pengaturan → Profil Perusahaan</strong>.
                     </td>
                   </tr>
                   <tr>
@@ -1244,7 +1244,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                       Hak akses absensi dan keuangan memang dipisah demi kerahasiaan gaji.
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Klik <strong>Admin Keuangan</strong> di atas atau <strong>Buka Admin Keuangan</strong> di Sidebar, lalu masukkan PIN Keuangan (bawaan <code>123456</code>).
+                      Klik <strong>Admin Keuangan</strong> di atas atau <strong>Buka Admin Keuangan</strong> di Sidebar, lalu masukkan <strong>PIN Admin Keuangan (Akun 1 atau Akun 2)</strong> Anda. Jika salah 3 kali, tunggu hitung mundur 10 detik hingga terbuka kembali.
                     </td>
                   </tr>
                   <tr className="bg-slate-50/70">

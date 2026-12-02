@@ -71,6 +71,8 @@ import {
   SearchableEmployeeOption,
   SearchableEmployeeSelect,
 } from './SearchableEmployeeSelect';
+import { recordExportPrintActivity } from '../services/activityLogService';
+import { PinLockoutBanner, usePinCooldown } from './PinLockoutBanner';
 
 interface PayrollRecapViewProps {
   employees: Employee[];
@@ -129,6 +131,13 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   const [showPin, setShowPin] = useState<boolean>(false);
   const [unlocking, setUnlocking] = useState<boolean>(false);
   const [unlockError, setUnlockError] = useState<string | null>(null);
+  const payrollPinInputRef = useRef<HTMLInputElement | null>(null);
+  const payrollCooldown = usePinCooldown('payroll_unlock', {
+    onCooldownFinished: () => {
+      setUnlockError(null);
+      window.setTimeout(() => payrollPinInputRef.current?.focus(), 40);
+    },
+  });
 
   // Payroll Data State
   const [payrollData, setPayrollData] = useState<PayrollDatabaseState | null>(null);
@@ -337,6 +346,9 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (payrollCooldown.isLocked) {
+      return;
+    }
     if (!pinInput.trim()) {
       setUnlockError('Masukkan PIN terlebih dahulu.');
       return;
@@ -345,17 +357,18 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     setUnlockError(null);
     try {
       const result = await unlockPayrollWithPin(pinInput.trim());
+      payrollCooldown.resetCooldown();
       manualLockedRef.current = false;
       setPayrollToken(result.token);
       setPinInput('');
       setShowPin(false);
       await loadPayrollData(result.token);
     } catch (err) {
-      setUnlockError(
-        err instanceof Error
-          ? err.message
-          : 'PIN tidak valid. Gunakan PIN standar Admin atau PIN Superuser.'
+      const msg = payrollCooldown.registerPinError(
+        err,
+        'PIN tidak valid. Gunakan PIN Admin Keuangan.'
       );
+      setUnlockError(msg);
       setPinInput('');
     } finally {
       setUnlocking(false);
@@ -860,6 +873,19 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
         companyName: settings.companyName,
         companyProfile: settings.companyProfile,
       });
+      recordExportPrintActivity({
+        action: 'export_payroll_excel',
+        summary: `Mengekspor Excel Rekap Gaji periode ${selectedMonth} (${filteredRows.length} karyawan, divisi: ${deptFilter}).`,
+        entityType: 'payroll_recap',
+        entityId: selectedMonth,
+        entityLabel: `Rekap Gaji ${selectedMonth}`,
+        metadata: {
+          format: 'xlsx',
+          yearMonth: selectedMonth,
+          departmentFilter: deptFilter,
+          rowCount: filteredRows.length,
+        },
+      });
       setBannerMessage(
         `File Excel Rekap Gaji (${formatIndonesianMonth(selectedMonth)}) berhasil diunduh.`
       );
@@ -929,6 +955,19 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    recordExportPrintActivity({
+      action: 'export_payroll_excel',
+      summary: `Mengekspor CSV Rekap Gaji periode ${selectedMonth} (${filteredRows.length} karyawan).`,
+      entityType: 'payroll_recap',
+      entityId: selectedMonth,
+      entityLabel: `Rekap Gaji ${selectedMonth}`,
+      metadata: {
+        format: 'csv',
+        yearMonth: selectedMonth,
+        departmentFilter: deptFilter,
+        rowCount: filteredRows.length,
+      },
+    });
   };
 
   const handleDownloadPayrollBackup = async () => {
@@ -991,7 +1030,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                   Akses Terbatas — Rekap Gaji
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Otorisasi PIN Admin Keuangan / Superuser
+                  Otorisasi PIN Admin Keuangan
                 </p>
               </div>
             </div>
@@ -1001,20 +1040,22 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed flex items-start gap-2.5">
               <ShieldAlert className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
               <span>
-                Seluruh informasi gaji pokok, tunjangan, tanggal gajian, kenaikan gaji, bonus, potongan, dan slip gaji karyawan bersifat rahasia. Masukkan PIN Admin Keuangan (bawaan 123456) atau PIN Superuser untuk membuka akses sementara.
+                Seluruh informasi gaji pokok, tunjangan, tanggal gajian, kenaikan gaji, bonus, potongan, dan slip gaji karyawan bersifat rahasia. Masukkan PIN Admin Keuangan untuk membuka akses sementara.
               </span>
             </div>
 
-            {unlockError && (
-              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{unlockError}</span>
-              </div>
-            )}
+            <PinLockoutBanner
+              isLocked={payrollCooldown.isLocked}
+              remainingMs={payrollCooldown.remainingMs}
+              remainingSeconds={payrollCooldown.remainingSeconds}
+              remainingAttempts={payrollCooldown.remainingAttempts}
+              errorMessage={unlockError}
+              justUnlocked={payrollCooldown.justUnlocked}
+            />
 
             <div>
               <label
-                htmlFor="superuser-payroll-pin"
+                htmlFor="payroll-pin-input"
                 className="block text-xs font-semibold text-slate-700 mb-1.5"
               >
                 PIN Akses Rekap Gaji
@@ -1022,21 +1063,28 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
               <div className="relative">
                 <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  id="superuser-payroll-pin"
+                  ref={payrollPinInputRef}
+                  id="payroll-pin-input"
                   type={showPin ? 'text' : 'password'}
                   inputMode="numeric"
                   autoComplete="off"
-                  autoFocus
+                  autoFocus={!payrollCooldown.isLocked}
+                  disabled={payrollCooldown.isLocked || unlocking}
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value)}
-                  placeholder="Masukkan PIN Admin Keuangan atau Superuser"
-                  className="w-full pl-10 pr-10 py-2.5 text-sm font-mono tracking-widest bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                  placeholder={
+                    payrollCooldown.isLocked
+                      ? `Tunggu ${payrollCooldown.remainingSeconds} detik...`
+                      : 'Masukkan PIN Admin Keuangan'
+                  }
+                  className="w-full pl-10 pr-10 py-2.5 text-sm font-mono tracking-widest bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                 />
                 <button
                   type="button"
+                  disabled={payrollCooldown.isLocked}
                   onClick={() => setShowPin((prev) => !prev)}
                   aria-label={showPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 disabled:opacity-40 cursor-pointer"
                 >
                   {showPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -1045,11 +1093,17 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
 
             <button
               type="submit"
-              disabled={unlocking}
-              className="w-full py-2.5 px-4 bg-slate-950 hover:bg-slate-800 disabled:bg-slate-400 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              disabled={unlocking || payrollCooldown.isLocked}
+              className="w-full py-2.5 px-4 bg-slate-950 hover:bg-slate-800 disabled:bg-slate-400 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer tabular-nums"
             >
               <Lock className="w-4 h-4" />
-              <span>{unlocking ? 'Memverifikasi PIN...' : 'Buka Rekap Gaji Karyawan'}</span>
+              <span>
+                {payrollCooldown.isLocked
+                  ? `Tunggu ${payrollCooldown.remainingSeconds} detik...`
+                  : unlocking
+                    ? 'Memverifikasi PIN...'
+                    : 'Buka Rekap Gaji Karyawan'}
+              </span>
             </button>
 
             {adminToken && (
@@ -1064,7 +1118,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                   <span>Masuk Langsung (Sesi Admin Keuangan Aktif)</span>
                 </button>
                 <p className="text-[11px] text-center text-slate-500">
-                  Admin Keuangan sudah terverifikasi — Anda dapat langsung masuk atau memasukkan PIN Admin Keuangan / Superuser di atas.
+                  Admin Keuangan sudah terverifikasi — Anda dapat langsung masuk atau memasukkan PIN Admin Keuangan di atas.
                 </p>
               </div>
             )}
@@ -2071,7 +2125,21 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => {
+                    recordExportPrintActivity({
+                      action: 'export_payroll_excel',
+                      summary: `Mencetak / menyimpan PDF Slip Gaji ${payslipRow.employee.name} periode ${selectedMonth}.`,
+                      entityType: 'payslip',
+                      entityId: payslipRow.employee.id,
+                      entityLabel: `${payslipRow.employee.name} (${selectedMonth})`,
+                      metadata: {
+                        format: 'print_payslip',
+                        yearMonth: selectedMonth,
+                        employeeCode: payslipRow.employee.employeeCode,
+                      },
+                    });
+                    window.print();
+                  }}
                   className="px-3 sm:px-3.5 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />

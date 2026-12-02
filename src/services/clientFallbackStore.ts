@@ -1,6 +1,9 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { sanitizeProofPhotoDataUrl } from '../utils/imageCompression';
 import {
+  ActivityLogEntry,
+  ActivityLogFilter,
+  ActivityLogListResponse,
   AppSettings,
   AttendanceRecord,
   AttendanceStatus,
@@ -21,10 +24,15 @@ import {
   FinanceTransaction,
   FinanceTransactionType,
   FinanceTransfer,
+  FinanceWorkspaceAccess,
+  FinanceWorkspaceConfig,
+  FinanceWorkspaceId,
+  FinanceWorkspaceSummary,
   LateSettlement,
   LateSettlementMethod,
   MatrixColorSettings,
   normalizeBpjsMode,
+  normalizeFinanceWorkspaces,
   normalizeMatrixColors,
   packNotesWithShift,
   packPayrollProfileNotes,
@@ -50,6 +58,7 @@ import {
 import { FIREBASE_APPLET_META, testCustomFirebaseConnection } from './firebaseClient';
 import {
   getAttendanceAdminToken,
+  getFinanceAdminToken,
   HttpApiError,
 } from './apiClient';
 import { notifyScopeRefresh } from './realtimeService';
@@ -63,7 +72,8 @@ export interface ClientAppDatabaseState {
 }
 
 interface SecurityConfigStore {
-  adminPinSha256: string; // PIN Keuangan
+  adminPinSha256: string; // PIN Keuangan Akun 1
+  adminPin2Sha256: string; // PIN Keuangan Akun 2
   attendancePinSha256: string; // PIN Absensi
   databasePinSha256?: string;
   updatedAt: string;
@@ -78,6 +88,10 @@ interface SessionStoreMap {
 
 const DEFAULT_ADMIN_PIN_SHA256 =
   '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92'; // 123456
+const DEFAULT_FINANCE_2_PIN_SHA256 =
+  '481f6cc0511143ccdd7e2d1b1b94faf0a700a8b49cd13922a70b5ae28acaa8c5'; // 654321
+const LEGACY_INVALID_FINANCE_2_PIN_SHA256 =
+  'c88e9c67041a74e0357befdff93f87dde090421464db228f1be7b1b32227f3e4';
 const DEFAULT_ATTENDANCE_PIN_SHA256 =
   '03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4'; // 1234
 const SUPERUSER_PIN_SHA256 =
@@ -93,6 +107,8 @@ const DEFAULT_SUPABASE_PUBLISHABLE_KEY =
 const LS_ATTENDANCE_KEY = 'karyapresensi_client_db_v1';
 const LS_PAYROLL_KEY = 'karyapresensi_client_payroll_v1';
 const LS_FINANCE_KEY = 'karyapresensi_client_finance_v1';
+const LS_FINANCE_2_KEY = 'karyapresensi_client_finance_2_v1';
+const LS_ACTIVITY_LOGS_KEY = 'karyapresensi_client_activity_v1';
 const LS_SECURITY_KEY = 'karyapresensi_client_security_v1';
 const LS_DBCFG_KEY = 'karyapresensi_client_dbcfg_v1';
 const LS_SESSIONS_KEY = 'karyapresensi_client_sessions_v1';
@@ -404,6 +420,13 @@ function normalizeSettings(rawSettings: Partial<AppSettings> | undefined): AppSe
       ? Number((rawSettings.companyProfile as unknown as Record<string, unknown>)._mealAllowancePerDay)
       : undefined;
 
+  const embeddedWorkspaces =
+    rawSettings.companyProfile &&
+    typeof rawSettings.companyProfile === 'object' &&
+    '_financeWorkspaces' in (rawSettings.companyProfile as unknown as Record<string, unknown>)
+      ? ((rawSettings.companyProfile as unknown as Record<string, unknown>)._financeWorkspaces as Partial<FinanceWorkspaceConfig>[])
+      : undefined;
+
   return {
     companyName:
       String(rawSettings.companyName || defaults.companyName).trim().slice(0, 60) ||
@@ -422,6 +445,7 @@ function normalizeSettings(rawSettings: Partial<AppSettings> | undefined): AppSe
     shifts,
     companyProfile: normalizeCompanyProfile(rawSettings.companyProfile),
     matrixColors: normalizeMatrixColors(rawSettings.matrixColors || embeddedColors),
+    financeWorkspaces: normalizeFinanceWorkspaces(rawSettings.financeWorkspaces || embeddedWorkspaces),
   };
 }
 
@@ -1147,8 +1171,21 @@ function readSecurityCfg(): SecurityConfigStore {
             : DEFAULT_ATTENDANCE_PIN_SHA256 !== adminHash
               ? DEFAULT_ATTENDANCE_PIN_SHA256
               : '5994471abb01112afcc18159f6cc74b4f511b99806da59b3caf5a9c173cacfc5';
-        return {
+        const rawAdmin2 =
+          typeof parsed.adminPin2Sha256 === 'string' &&
+          /^[a-f0-9]{64}$/i.test(parsed.adminPin2Sha256)
+            ? parsed.adminPin2Sha256.toLowerCase()
+            : '';
+        const admin2Hash =
+          rawAdmin2 &&
+          rawAdmin2 !== LEGACY_INVALID_FINANCE_2_PIN_SHA256 &&
+          rawAdmin2 !== adminHash &&
+          rawAdmin2 !== attHash
+            ? rawAdmin2
+            : DEFAULT_FINANCE_2_PIN_SHA256;
+        const resolvedCfg: SecurityConfigStore = {
           adminPinSha256: adminHash,
+          adminPin2Sha256: admin2Hash,
           attendancePinSha256: attHash,
           databasePinSha256:
             typeof parsed.databasePinSha256 === 'string' &&
@@ -1157,6 +1194,11 @@ function readSecurityCfg(): SecurityConfigStore {
               : undefined,
           updatedAt: parsed.updatedAt || new Date().toISOString(),
         };
+        if (rawAdmin2 !== admin2Hash) {
+          resolvedCfg.updatedAt = new Date().toISOString();
+          writeStorageItem(LS_SECURITY_KEY, JSON.stringify(resolvedCfg));
+        }
+        return resolvedCfg;
       }
     } catch {
       // fall through
@@ -1164,6 +1206,7 @@ function readSecurityCfg(): SecurityConfigStore {
   }
   const init: SecurityConfigStore = {
     adminPinSha256: DEFAULT_ADMIN_PIN_SHA256,
+    adminPin2Sha256: DEFAULT_FINANCE_2_PIN_SHA256,
     attendancePinSha256: DEFAULT_ATTENDANCE_PIN_SHA256,
     updatedAt: new Date().toISOString(),
   };
@@ -1183,6 +1226,7 @@ const inMemoryClientSessions: SessionStoreMap = {
   database: {},
 };
 const superuserClientAdminTokens = new Set<string>();
+const clientFinanceTokenWorkspaces = new Map<string, FinanceWorkspaceAccess>();
 
 function readSessions(): SessionStoreMap {
   const now = Date.now();
@@ -1328,29 +1372,148 @@ function writePayrollDbSync(db: PayrollDatabaseState): void {
   });
 }
 
-function readFinanceDbSync(): FinanceDatabaseState {
-  const raw = readStorageItem(LS_FINANCE_KEY);
+function prefixClientIdForWorkspace(id: string, workspace: FinanceWorkspaceId): string {
+  if (workspace === 'akun_1') return id;
+  return id.startsWith('ak2_') ? id : `ak2_${id}`;
+}
+
+function buildDefaultFinance2ClientDb(): FinanceDatabaseState {
+  const nowIso = new Date().toISOString();
+  return {
+    workspaceId: 'akun_2',
+    accounts: [
+      {
+        id: 'ak2_acc_cash_main',
+        workspaceId: 'akun_2',
+        name: 'Kas Tunai Akun 2',
+        kind: 'cash',
+        bankName: 'Kas Tunai',
+        accountNumber: '-',
+        holderName: 'Bendahara Unit 2',
+        openingBalance: 0,
+        createdAt: nowIso,
+      },
+      {
+        id: 'ak2_acc_bank_main',
+        workspaceId: 'akun_2',
+        name: 'Rekening Bank Akun 2',
+        kind: 'rekening',
+        bankName: 'Bank Mandiri',
+        accountNumber: '-',
+        holderName: 'Unit Bisnis 2',
+        openingBalance: 0,
+        createdAt: nowIso,
+      },
+    ],
+    categories: [
+      {
+        id: 'ak2_fcat_inc_main',
+        workspaceId: 'akun_2',
+        name: 'Pendapatan Operasional Akun 2',
+        type: 'pendapatan',
+        description: 'Pemasukan kas dan transfer pada Akun Keuangan 2',
+        createdAt: nowIso,
+      },
+      {
+        id: 'ak2_fcat_exp_main',
+        workspaceId: 'akun_2',
+        name: 'Pengeluaran Operasional Akun 2',
+        type: 'pengeluaran',
+        description: 'Belanja dan biaya operasional pada Akun Keuangan 2',
+        createdAt: nowIso,
+      },
+    ],
+    transactions: [],
+    transfers: [],
+  };
+}
+
+function readFinanceDbSync(workspace: FinanceWorkspaceId = 'akun_1'): FinanceDatabaseState {
+  const storageKey = workspace === 'akun_2' ? LS_FINANCE_2_KEY : LS_FINANCE_KEY;
+  const raw = readStorageItem(storageKey);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as Partial<FinanceDatabaseState>;
       if (Array.isArray(parsed.categories) && Array.isArray(parsed.transactions)) {
-        return normalizeFinanceDb(parsed);
+        const norm = normalizeFinanceDb(parsed);
+        return {
+          ...norm,
+          workspaceId: workspace,
+          accounts: norm.accounts.map((a) => ({ ...a, workspaceId: workspace })),
+          categories: norm.categories.map((c) => ({ ...c, workspaceId: workspace })),
+          transactions: norm.transactions.map((t) => ({ ...t, workspaceId: workspace })),
+          transfers: norm.transfers.map((tr) => ({ ...tr, workspaceId: workspace })),
+        };
       }
     } catch {
       // fall through
     }
   }
-  const seed = buildDefaultFinanceDb();
-  writeStorageItem(LS_FINANCE_KEY, JSON.stringify(seed));
+  const seed = workspace === 'akun_2' ? buildDefaultFinance2ClientDb() : buildDefaultFinanceDb();
+  writeStorageItem(storageKey, JSON.stringify(seed));
   return seed;
 }
 
-function writeFinanceDbSync(db: FinanceDatabaseState): void {
+function writeFinanceDbSync(
+  db: FinanceDatabaseState,
+  workspace: FinanceWorkspaceId = 'akun_1'
+): void {
+  const storageKey = workspace === 'akun_2' ? LS_FINANCE_2_KEY : LS_FINANCE_KEY;
   markBrowserScopeWrite('finance');
-  writeStorageItem(LS_FINANCE_KEY, JSON.stringify(db));
-  void syncFinanceToSupabaseBrowser(db).finally(() => {
-    markBrowserScopeWrite('finance');
-  });
+  writeStorageItem(storageKey, JSON.stringify({ ...db, workspaceId: workspace }));
+  if (workspace === 'akun_1') {
+    void syncFinanceToSupabaseBrowser(db).finally(() => {
+      markBrowserScopeWrite('finance');
+    });
+  }
+}
+
+function readConsolidatedClientFinanceDb(): FinanceDatabaseState {
+  const settings = readAttendanceDbSync().settings;
+  const wsCfg = normalizeFinanceWorkspaces(settings.financeWorkspaces);
+  const ws1Label = wsCfg.find((w) => w.id === 'akun_1')?.name || 'Akun Keuangan 1';
+  const ws2Label = wsCfg.find((w) => w.id === 'akun_2')?.name || 'Akun Keuangan 2';
+  const fin1 = readFinanceDbSync('akun_1');
+  const fin2 = readFinanceDbSync('akun_2');
+  const summarize = (ws: FinanceWorkspaceId, fin: FinanceDatabaseState, label: string): FinanceWorkspaceSummary => {
+    let totalIncome = 0;
+    let totalExpense = 0;
+    const bal = new Map<string, number>();
+    for (const a of fin.accounts) bal.set(a.id, a.openingBalance || 0);
+    for (const tx of fin.transactions) {
+      if (tx.type === 'pendapatan') {
+        totalIncome += tx.amount;
+        if (tx.accountId && bal.has(tx.accountId)) bal.set(tx.accountId, (bal.get(tx.accountId) || 0) + tx.amount);
+      } else {
+        totalExpense += tx.amount;
+        if (tx.accountId && bal.has(tx.accountId)) bal.set(tx.accountId, (bal.get(tx.accountId) || 0) - tx.amount);
+      }
+    }
+    for (const tr of fin.transfers) {
+      if (bal.has(tr.fromAccountId)) bal.set(tr.fromAccountId, (bal.get(tr.fromAccountId) || 0) - tr.amount);
+      if (bal.has(tr.toAccountId)) bal.set(tr.toAccountId, (bal.get(tr.toAccountId) || 0) + tr.amount);
+    }
+    return {
+      workspaceId: ws,
+      label,
+      totalIncome,
+      totalExpense,
+      netCashflow: totalIncome - totalExpense,
+      totalAccountBalance: Array.from(bal.values()).reduce((s, v) => s + v, 0),
+      transactionCount: fin.transactions.length,
+    };
+  };
+  return {
+    workspaceId: 'all',
+    accounts: [...fin1.accounts, ...fin2.accounts],
+    categories: [...fin1.categories, ...fin2.categories],
+    transactions: [...fin1.transactions, ...fin2.transactions],
+    transfers: [...fin1.transfers, ...fin2.transfers],
+    workspaceSummaries: [
+      summarize('akun_1', fin1, ws1Label),
+      summarize('akun_2', fin2, ws2Label),
+    ],
+  };
 }
 
 function getBrowserSupabaseClient(cfg?: DatabaseConnectionConfig): SupabaseClient | null {
@@ -1424,6 +1587,7 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
           ...(db.settings.companyProfile ?? buildDefaultCompanyProfile()),
           _matrixColors: normalizeMatrixColors(db.settings.matrixColors),
           _mealAllowancePerDay: db.settings.mealAllowancePerDay ?? 10000,
+          _financeWorkspaces: normalizeFinanceWorkspaces(db.settings.financeWorkspaces),
         },
         updated_at: nowIso,
       },
@@ -1468,6 +1632,7 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
         notes: packNotesWithShift(a.notes || '', a.shiftName),
         late_reason: a.lateReason || null,
         late_proof_photo: a.lateProofPhoto ? sanitizeProofPhotoDataUrl(a.lateProofPhoto) || null : null,
+        sick_note_photo: a.sickNotePhoto ? sanitizeProofPhotoDataUrl(a.sickNotePhoto) || null : null,
         late_permit_reason: a.latePermitReason || null,
         late_permit_estimated_arrival: a.latePermitEstimatedArrival || null,
         late_permit_approved_by: a.latePermitApprovedBy || null,
@@ -1485,10 +1650,10 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
     );
     if (
       r3.error &&
-      /(late_reason|late_proof_photo|PGRST204|column .* does not exist)/i.test(r3.error)
+      /(late_reason|late_proof_photo|sick_note_photo|PGRST204|column .* does not exist)/i.test(r3.error)
     ) {
       const legacyRows = attRows.map(
-        ({ late_reason: _lr, late_proof_photo: _lpp, ...rest }) => rest
+        ({ late_reason: _lr, late_proof_photo: _lpp, sick_note_photo: _snp, ...rest }) => rest
       );
       r3 = await upsertBrowserSupabase(
         sb,
@@ -1797,11 +1962,23 @@ async function syncSecurityToSupabaseBrowser(sec: SecurityConfigStore): Promise<
       {
         id: 'default',
         admin_pin_sha256: sec.adminPinSha256,
+        admin_pin_2_sha256: sec.adminPin2Sha256,
         attendance_pin_sha256: sec.attendancePinSha256,
         database_pin_sha256: sec.databasePinSha256 || null,
         updated_at: sec.updatedAt || new Date().toISOString(),
       },
     ]);
+    if (res.error && /admin_pin_2_sha256|PGRST204|42703/i.test(res.error)) {
+      res = await upsertBrowserSupabase(sb, 'security_config', [
+        {
+          id: 'default',
+          admin_pin_sha256: sec.adminPinSha256,
+          attendance_pin_sha256: sec.attendancePinSha256,
+          database_pin_sha256: sec.databasePinSha256 || null,
+          updated_at: sec.updatedAt || new Date().toISOString(),
+        },
+      ]);
+    }
     if (res.error && /attendance_pin_sha256|PGRST204|42703/i.test(res.error)) {
       res = await upsertBrowserSupabase(sb, 'security_config', [
         {
@@ -1919,6 +2096,9 @@ async function pullAllFromSupabaseBrowser(): Promise<{
           lateReason: a.late_reason ? String(a.late_reason) : undefined,
           lateProofPhoto: a.late_proof_photo
             ? sanitizeProofPhotoDataUrl(String(a.late_proof_photo)) || undefined
+            : undefined,
+          sickNotePhoto: a.sick_note_photo
+            ? sanitizeProofPhotoDataUrl(String(a.sick_note_photo)) || undefined
             : undefined,
           latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
           latePermitEstimatedArrival: a.late_permit_estimated_arrival
@@ -2242,15 +2422,29 @@ async function pullAllFromSupabaseBrowser(): Promise<{
       const sr = secRows[0] as Record<string, unknown>;
       if (typeof sr.admin_pin_sha256 === 'string' && /^[a-f0-9]{64}$/i.test(sr.admin_pin_sha256)) {
         const curSec = readSecurityCfg();
+        const remoteAdmin1 = sr.admin_pin_sha256.toLowerCase();
         const remoteAttPin =
           typeof sr.attendance_pin_sha256 === 'string' &&
           /^[a-f0-9]{64}$/i.test(sr.attendance_pin_sha256)
             ? sr.attendance_pin_sha256.toLowerCase()
             : curSec.attendancePinSha256;
+        const rawRemotePin2 =
+          typeof sr.admin_pin_2_sha256 === 'string' &&
+          /^[a-f0-9]{64}$/i.test(sr.admin_pin_2_sha256)
+            ? sr.admin_pin_2_sha256.toLowerCase()
+            : curSec.adminPin2Sha256;
+        const nextPin2 =
+          rawRemotePin2 &&
+          rawRemotePin2 !== LEGACY_INVALID_FINANCE_2_PIN_SHA256 &&
+          rawRemotePin2 !== remoteAdmin1 &&
+          rawRemotePin2 !== remoteAttPin
+            ? rawRemotePin2
+            : DEFAULT_FINANCE_2_PIN_SHA256;
         writeStorageItem(
           LS_SECURITY_KEY,
           JSON.stringify({
-            adminPinSha256: sr.admin_pin_sha256.toLowerCase(),
+            adminPinSha256: remoteAdmin1,
+            adminPin2Sha256: nextPin2,
             attendancePinSha256: remoteAttPin,
             databasePinSha256:
               typeof sr.database_pin_sha256 === 'string' &&
@@ -2397,6 +2591,9 @@ async function pullBrowserScopeFromSupabase(
             lateReason: a.late_reason ? String(a.late_reason) : undefined,
             lateProofPhoto: a.late_proof_photo
               ? sanitizeProofPhotoDataUrl(String(a.late_proof_photo)) || undefined
+              : undefined,
+            sickNotePhoto: a.sick_note_photo
+              ? sanitizeProofPhotoDataUrl(String(a.sick_note_photo)) || undefined
               : undefined,
             latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
             latePermitEstimatedArrival: a.late_permit_estimated_arrival
@@ -2973,6 +3170,7 @@ export async function clientCreateAttendanceRecord(payload: {
   notes: string;
   lateReason?: string;
   lateProofPhoto?: string;
+  sickNotePhoto?: string;
   latePermitReason?: string;
   latePermitEstimatedArrival?: string;
   latePermitApprovedBy?: string;
@@ -2990,6 +3188,7 @@ export async function clientCreateAttendanceRecord(payload: {
   }
   const nowIso = new Date().toISOString();
   const isLatePermit = payload.status === 'izin_terlambat';
+  const isSickStatus = payload.status === 'sakit';
   const canCarryLateProof =
     payload.status === 'terlambat' || payload.status === 'pulang_cepat';
   const needsTime =
@@ -3016,6 +3215,11 @@ export async function clientCreateAttendanceRecord(payload: {
     const existing = db.attendanceRecords[existingIdx];
     const nextShiftName =
       cleanShiftName !== undefined ? cleanShiftName || undefined : existing.shiftName;
+    const resolvedSickNotePhoto = isSickStatus
+      ? payload.sickNotePhoto !== undefined
+        ? sanitizeProofPhotoDataUrl(payload.sickNotePhoto) || undefined
+        : existing.sickNotePhoto
+      : undefined;
     const updatedRecord: AttendanceRecord = {
       ...existing,
       employeeName: emp.name,
@@ -3027,6 +3231,7 @@ export async function clientCreateAttendanceRecord(payload: {
       notes: cleanNotes,
       lateReason: cleanLateReason,
       lateProofPhoto: cleanLateProofPhoto,
+      sickNotePhoto: resolvedSickNotePhoto,
       latePermitReason: isLatePermit
         ? String(payload.latePermitReason || '').trim().slice(0, 200)
         : undefined,
@@ -3044,6 +3249,10 @@ export async function clientCreateAttendanceRecord(payload: {
     return updatedRecord;
   }
 
+  const cleanSickNotePhoto = isSickStatus
+    ? sanitizeProofPhotoDataUrl(payload.sickNotePhoto) || undefined
+    : undefined;
+
   const record: AttendanceRecord = {
     id: `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     employeeId: emp.id,
@@ -3057,6 +3266,7 @@ export async function clientCreateAttendanceRecord(payload: {
     notes: cleanNotes,
     ...(cleanLateReason ? { lateReason: cleanLateReason } : {}),
     ...(cleanLateProofPhoto ? { lateProofPhoto: cleanLateProofPhoto } : {}),
+    ...(cleanSickNotePhoto ? { sickNotePhoto: cleanSickNotePhoto } : {}),
     ...(isLatePermit
       ? {
           latePermitReason: String(payload.latePermitReason || '').trim().slice(0, 200),
@@ -3088,6 +3298,7 @@ export async function clientUpdateAttendanceRecord(
     notes?: string;
     lateReason?: string;
     lateProofPhoto?: string;
+    sickNotePhoto?: string;
     latePermitReason?: string;
     latePermitEstimatedArrival?: string;
     latePermitApprovedBy?: string;
@@ -3103,6 +3314,7 @@ export async function clientUpdateAttendanceRecord(
   const existing = db.attendanceRecords[idx];
   const nextStatus = payload.status ?? existing.status;
   const isLatePermit = nextStatus === 'izin_terlambat';
+  const isSickStatus = nextStatus === 'sakit';
   const canCarryLateProof =
     nextStatus === 'terlambat' || nextStatus === 'pulang_cepat';
   const needsTime =
@@ -3141,6 +3353,11 @@ export async function clientUpdateAttendanceRecord(
       ? payload.lateProofPhoto !== undefined
         ? sanitizeProofPhotoDataUrl(payload.lateProofPhoto) || undefined
         : existing.lateProofPhoto
+      : undefined,
+    sickNotePhoto: isSickStatus
+      ? payload.sickNotePhoto !== undefined
+        ? sanitizeProofPhotoDataUrl(payload.sickNotePhoto) || undefined
+        : existing.sickNotePhoto
       : undefined,
     latePermitReason: isLatePermit
       ? payload.latePermitReason !== undefined
@@ -3473,6 +3690,128 @@ export async function clientDeleteWarningLetter(letterId: string): Promise<void>
   void deleteBrowserSupabaseRow('warning_letters', letterId);
 }
 
+const CLIENT_MAX_ACTIVITY_LOGS = 3000;
+
+function readClientActivityLogsSync(): ActivityLogEntry[] {
+  const raw = readStorageItem(LS_ACTIVITY_LOGS_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as ActivityLogEntry[];
+    } catch {
+      // ignore parse failure
+    }
+  }
+  return [];
+}
+
+function writeClientActivityLogsSync(logs: ActivityLogEntry[]): void {
+  writeStorageItem(
+    LS_ACTIVITY_LOGS_KEY,
+    JSON.stringify(logs.slice(0, CLIENT_MAX_ACTIVITY_LOGS))
+  );
+  notifyScopeRefresh('activity');
+}
+
+function resolveClientActorContext(
+  attendanceToken?: string,
+  financeToken?: string
+): {
+  actorRole: ActivityLogEntry['actorRole'];
+  actorLabel: string;
+  authMethod: string;
+  financeWorkspaceId?: FinanceWorkspaceId;
+} {
+  const tokAtt = String(attendanceToken || getAttendanceAdminToken() || '').trim();
+  const tokFin = String(financeToken || getFinanceAdminToken() || '').trim();
+  const sessions = readSessions();
+  const now = Date.now();
+  const attValid = Boolean(tokAtt && sessions.attendanceAdmin[tokAtt] && sessions.attendanceAdmin[tokAtt] > now);
+  const finValid = Boolean(tokFin && sessions.admin[tokFin] && sessions.admin[tokFin] > now);
+
+  if (
+    (attValid && superuserClientAdminTokens.has(tokAtt)) ||
+    (finValid && superuserClientAdminTokens.has(tokFin))
+  ) {
+    return {
+      actorRole: 'superuser',
+      actorLabel: 'Superuser',
+      authMethod: 'PIN Superuser',
+    };
+  }
+  if (finValid) {
+    const ws = clientFinanceTokenWorkspaces.get(tokFin);
+    const finWs: FinanceWorkspaceId = ws === 'akun_2' ? 'akun_2' : 'akun_1';
+    return {
+      actorRole: finWs === 'akun_2' ? 'admin_keuangan_2' : 'admin_keuangan_1',
+      actorLabel: finWs === 'akun_2' ? 'Admin Keuangan (Akun 2)' : 'Admin Keuangan (Akun 1)',
+      authMethod: finWs === 'akun_2' ? 'PIN Keuangan Akun 2' : 'PIN Keuangan Akun 1',
+      financeWorkspaceId: finWs,
+    };
+  }
+  if (attValid) {
+    return {
+      actorRole: 'admin_absensi',
+      actorLabel: 'Admin Absensi & Pengaturan',
+      authMethod: 'PIN Admin Absensi',
+    };
+  }
+  return {
+    actorRole: 'biasa',
+    actorLabel: 'Pengguna Aplikasi',
+    authMethod: 'Mode Standar',
+  };
+}
+
+function appendClientActivityLog(
+  entry: Omit<
+    ActivityLogEntry,
+    | 'id'
+    | 'timestamp'
+    | 'actorRole'
+    | 'actorLabel'
+    | 'authMethod'
+    | 'ipAddress'
+    | 'userAgent'
+    | 'deviceSummary'
+  > & {
+    actorRole?: ActivityLogEntry['actorRole'];
+    actorLabel?: string;
+    authMethod?: string;
+    ipAddress?: string;
+    userAgent?: string;
+    deviceSummary?: string;
+  }
+): ActivityLogEntry {
+  const ctx = resolveClientActorContext();
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : 'Browser Client';
+  const full: ActivityLogEntry = {
+    id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    actorRole: entry.actorRole || ctx.actorRole,
+    actorLabel: entry.actorLabel || ctx.actorLabel,
+    authMethod: entry.authMethod || ctx.authMethod,
+    category: entry.category,
+    action: entry.action,
+    severity: entry.severity || 'info',
+    summary: String(entry.summary || '').slice(0, 320),
+    entityType: entry.entityType,
+    entityId: entry.entityId,
+    entityLabel: entry.entityLabel,
+    financeWorkspaceId: entry.financeWorkspaceId ?? ctx.financeWorkspaceId,
+    httpMethod: entry.httpMethod,
+    endpoint: entry.endpoint,
+    ipAddress: entry.ipAddress || 'local-browser',
+    userAgent: entry.userAgent || ua,
+    deviceSummary: entry.deviceSummary || ua.slice(0, 120),
+    changes: entry.changes,
+    metadata: entry.metadata,
+  };
+  const prev = readClientActivityLogsSync();
+  writeClientActivityLogsSync([full, ...prev].slice(0, CLIENT_MAX_ACTIVITY_LOGS));
+  return full;
+}
+
 export async function clientUpdateAppSettings(payload: {
   companyName?: string;
   companySubtitle?: string;
@@ -3481,11 +3820,13 @@ export async function clientUpdateAppSettings(payload: {
   shifts?: ShiftConfig[];
   companyProfile?: Partial<CompanyProfile>;
   matrixColors?: Partial<MatrixColorSettings>;
+  financeWorkspaces?: FinanceWorkspaceConfig[];
   syncEmployees?: boolean;
 }): Promise<AppSettings> {
   await ensureClientHydratedOnce();
   assertAttendanceAdminSession();
   const db = readAttendanceDbSync();
+  const prevSettings = db.settings;
   const mergedProfile = payload.companyProfile
     ? { ...buildDefaultCompanyProfile(), ...db.settings.companyProfile, ...payload.companyProfile }
     : db.settings.companyProfile;
@@ -3509,6 +3850,9 @@ export async function clientUpdateAppSettings(payload: {
     shifts: Array.isArray(payload.shifts) ? payload.shifts : db.settings.shifts,
     companyProfile: mergedProfile,
     matrixColors: mergedMatrixColors,
+    financeWorkspaces: Array.isArray(payload.financeWorkspaces)
+      ? payload.financeWorkspaces
+      : db.settings.financeWorkspaces,
   });
   db.settings = nextSettings;
   if (payload.syncEmployees) {
@@ -3528,6 +3872,25 @@ export async function clientUpdateAppSettings(payload: {
     });
   }
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'pengaturan',
+    action: 'update_settings',
+    severity: 'info',
+    summary: `Memperbarui pengaturan aplikasi (${nextSettings.companyName})`,
+    entityType: 'settings',
+    entityId: 'default',
+    entityLabel: nextSettings.companyName,
+    httpMethod: 'PUT',
+    endpoint: '/api/settings',
+    metadata: {
+      previousCompanyName: prevSettings.companyName,
+      newCompanyName: nextSettings.companyName,
+      mealAllowancePerDay: nextSettings.mealAllowancePerDay,
+      lateDeductionPerMinute: nextSettings.lateDeductionPerMinute,
+      financeWorkspacesUpdated: Boolean(payload.financeWorkspaces),
+      syncEmployees: Boolean(payload.syncEmployees),
+    },
+  });
   return db.settings;
 }
 
@@ -3566,6 +3929,15 @@ export async function clientRestoreDatabaseBackup(
     settings: normalizeSettings(body.settings),
   };
   writeAttendanceDbSync(restored);
+  appendClientActivityLog({
+    category: 'backup_reset',
+    action: 'restore_attendance_backup',
+    severity: 'warning',
+    summary: `Merestore backup data absensi (${restored.employees.length} karyawan, ${restored.attendanceRecords.length} log absensi)`,
+    entityType: 'backup',
+    httpMethod: 'POST',
+    endpoint: '/api/restore',
+  });
   return restored;
 }
 
@@ -3589,6 +3961,14 @@ async function verifyFinancePinHash(pin: string): Promise<boolean> {
   return h === cfg.adminPinSha256 || h === SUPERUSER_PIN_SHA256;
 }
 
+async function verifyFinance2PinHash(pin: string): Promise<boolean> {
+  const clean = String(pin || '').trim();
+  if (!clean) return false;
+  const h = await sha256Hex(clean);
+  const cfg = readSecurityCfg();
+  return h === cfg.adminPin2Sha256 || h === SUPERUSER_PIN_SHA256;
+}
+
 async function verifySuperuserPinHash(pin: string): Promise<boolean> {
   const clean = String(pin || '').trim();
   if (!clean) return false;
@@ -3604,43 +3984,207 @@ async function verifyDatabasePinHash(pin: string): Promise<boolean> {
   if (cfg.databasePinSha256) {
     return h === cfg.databasePinSha256 || h === SUPERUSER_PIN_SHA256;
   }
-  return h === cfg.attendancePinSha256 || h === cfg.adminPinSha256 || h === SUPERUSER_PIN_SHA256;
+  return (
+    h === cfg.attendancePinSha256 ||
+    h === cfg.adminPinSha256 ||
+    h === cfg.adminPin2Sha256 ||
+    h === SUPERUSER_PIN_SHA256
+  );
+}
+
+function isFinance2ClientEnabled(): boolean {
+  const db = readAttendanceDbSync();
+  const ws = normalizeFinanceWorkspaces(db.settings.financeWorkspaces).find(
+    (w) => w.id === 'akun_2'
+  );
+  return ws ? ws.enabled !== false : true;
+}
+
+const CLIENT_MAX_PIN_ATTEMPTS = 3;
+const CLIENT_PIN_LOCKOUT_MS = 10 * 1000;
+const CLIENT_PIN_LOCKOUT_SECONDS = 10;
+const clientPinAttemptMemory = new Map<string, { count: number; lockedUntil: number }>();
+
+function readClientPinAttemptRecord(scopeKey: string): { count: number; lockedUntil: number } {
+  const mem = clientPinAttemptMemory.get(scopeKey);
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.sessionStorage.getItem(`kp_fb_pin_${scopeKey}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { count?: unknown; lockedUntil?: unknown };
+        const count = typeof parsed.count === 'number' ? parsed.count : 0;
+        const lockedUntil = typeof parsed.lockedUntil === 'number' ? parsed.lockedUntil : 0;
+        if (mem && mem.lockedUntil > lockedUntil) return mem;
+        return { count, lockedUntil };
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return mem || { count: 0, lockedUntil: 0 };
+}
+
+function writeClientPinAttemptRecord(
+  scopeKey: string,
+  record: { count: number; lockedUntil: number }
+): void {
+  clientPinAttemptMemory.set(scopeKey, record);
+  if (typeof window !== 'undefined') {
+    try {
+      if (record.count === 0 && record.lockedUntil <= Date.now()) {
+        window.sessionStorage.removeItem(`kp_fb_pin_${scopeKey}`);
+      } else {
+        window.sessionStorage.setItem(`kp_fb_pin_${scopeKey}`, JSON.stringify(record));
+      }
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function clearClientPinAttempts(scopeKey: string): void {
+  clientPinAttemptMemory.delete(scopeKey);
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.removeItem(`kp_fb_pin_${scopeKey}`);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function assertClientPinNotLocked(scopeKey: string): void {
+  const now = Date.now();
+  const tracker = readClientPinAttemptRecord(scopeKey);
+  if (tracker.lockedUntil > now) {
+    const waitSeconds = Math.max(1, Math.ceil((tracker.lockedUntil - now) / 1000));
+    throw new HttpApiError(
+      429,
+      `Terlalu banyak percobaan PIN salah. Tunggu ${waitSeconds} detik sebelum mencoba lagi.`,
+      {
+        retryAfterSeconds: waitSeconds,
+        lockedUntil: tracker.lockedUntil,
+        remainingAttempts: 0,
+        maxAttempts: CLIENT_MAX_PIN_ATTEMPTS,
+      }
+    );
+  }
+}
+
+function throwClientPinFailure(scopeKey: string, baseMessage: string): never {
+  const now = Date.now();
+  const tracker = readClientPinAttemptRecord(scopeKey);
+  const prevCount = tracker.lockedUntil <= now ? tracker.count : 0;
+  const nextCount = prevCount + 1;
+  if (nextCount >= CLIENT_MAX_PIN_ATTEMPTS) {
+    const lockedUntil = now + CLIENT_PIN_LOCKOUT_MS;
+    writeClientPinAttemptRecord(scopeKey, { count: 0, lockedUntil });
+    throw new HttpApiError(
+      429,
+      `PIN salah ${CLIENT_MAX_PIN_ATTEMPTS} kali. Tunggu ${CLIENT_PIN_LOCKOUT_SECONDS} detik untuk masuk kembali.`,
+      {
+        retryAfterSeconds: CLIENT_PIN_LOCKOUT_SECONDS,
+        lockedUntil,
+        remainingAttempts: 0,
+        maxAttempts: CLIENT_MAX_PIN_ATTEMPTS,
+      }
+    );
+  }
+  const remainingAttempts = CLIENT_MAX_PIN_ATTEMPTS - nextCount;
+  writeClientPinAttemptRecord(scopeKey, { count: nextCount, lockedUntil: 0 });
+  throw new HttpApiError(
+    401,
+    `${baseMessage} Sisa percobaan: ${remainingAttempts} dari ${CLIENT_MAX_PIN_ATTEMPTS}.`,
+    {
+      remainingAttempts,
+      maxAttempts: CLIENT_MAX_PIN_ATTEMPTS,
+    }
+  );
 }
 
 export async function clientUnlockAdminModeWithPin(
   pin: string,
-  scope: 'auto' | 'attendance' | 'finance' = 'auto'
+  scope: 'auto' | 'attendance' | 'finance' | 'finance_1' | 'finance_2' = 'auto'
 ): Promise<{
   token: string;
   role: 'attendance' | 'finance' | 'both';
   attendanceToken?: string;
   financeToken?: string;
+  financeWorkspaceId?: FinanceWorkspaceAccess;
   isSuperuser?: boolean;
   expiresAt: number;
 }> {
   await ensureClientHydratedOnce();
+  assertClientPinNotLocked('admin_unlock');
   const isSuper = await verifySuperuserPinHash(pin);
+  const fin2Enabled = isFinance2ClientEnabled();
   let matchedRole: 'attendance' | 'finance' | 'both' | null = null;
+  let matchedWorkspace: FinanceWorkspaceAccess | undefined;
+
   if (isSuper) {
     matchedRole = 'both';
+    matchedWorkspace = 'all';
   } else if (scope === 'attendance') {
     if (await verifyAttendancePinHash(pin)) matchedRole = 'attendance';
+  } else if (scope === 'finance_1') {
+    if (await verifyFinancePinHash(pin)) {
+      matchedRole = 'finance';
+      matchedWorkspace = 'akun_1';
+    }
+  } else if (scope === 'finance_2') {
+    if (fin2Enabled && (await verifyFinance2PinHash(pin))) {
+      matchedRole = 'finance';
+      matchedWorkspace = 'akun_2';
+    }
   } else if (scope === 'finance') {
-    if (await verifyFinancePinHash(pin)) matchedRole = 'finance';
+    if (await verifyFinancePinHash(pin)) {
+      matchedRole = 'finance';
+      matchedWorkspace = 'akun_1';
+    } else if (fin2Enabled && (await verifyFinance2PinHash(pin))) {
+      matchedRole = 'finance';
+      matchedWorkspace = 'akun_2';
+    }
   } else {
-    if (await verifyAttendancePinHash(pin)) matchedRole = 'attendance';
-    else if (await verifyFinancePinHash(pin)) matchedRole = 'finance';
+    if (await verifyAttendancePinHash(pin)) {
+      matchedRole = 'attendance';
+    } else if (await verifyFinancePinHash(pin)) {
+      matchedRole = 'finance';
+      matchedWorkspace = 'akun_1';
+    } else if (fin2Enabled && (await verifyFinance2PinHash(pin))) {
+      matchedRole = 'finance';
+      matchedWorkspace = 'akun_2';
+    }
   }
 
   if (!matchedRole) {
+    appendClientActivityLog({
+      actorRole: 'biasa',
+      actorLabel: 'Percobaan Login Gagal',
+      authMethod: `Scope: ${scope}`,
+      category: 'autentikasi',
+      action: 'admin_unlock_failed',
+      severity: 'warning',
+      summary: `Percobaan membuka Mode Admin gagal (scope: ${scope})`,
+      httpMethod: 'POST',
+      endpoint: '/api/admin-mode/unlock',
+      metadata: { scope },
+    });
     const errMsg =
       scope === 'attendance'
         ? 'PIN Admin Absensi tidak valid.'
-        : scope === 'finance'
-          ? 'PIN Admin Keuangan tidak valid.'
-          : 'PIN Admin Absensi / Admin Keuangan tidak valid.';
-    throw new HttpApiError(401, errMsg);
+        : scope === 'finance_1'
+          ? 'PIN Admin Keuangan Akun 1 tidak valid.'
+          : scope === 'finance_2'
+            ? fin2Enabled
+              ? 'PIN Admin Keuangan Akun 2 tidak valid.'
+              : 'Akun Keuangan 2 sedang dinonaktifkan di Pengaturan.'
+            : scope === 'finance'
+              ? 'PIN Admin Keuangan tidak valid.'
+              : 'PIN Admin Absensi / Admin Keuangan tidak valid.';
+    throwClientPinFailure('admin_unlock', errMsg);
   }
+
+  clearClientPinAttempts('admin_unlock');
 
   if (matchedRole === 'both') {
     const attSess = issueClientSession('attendanceAdmin', 'kp_att');
@@ -3648,18 +4192,48 @@ export async function clientUnlockAdminModeWithPin(
     if (isSuper) {
       superuserClientAdminTokens.add(attSess.token);
       superuserClientAdminTokens.add(finSess.token);
+      clientFinanceTokenWorkspaces.set(finSess.token, 'all');
+    } else {
+      clientFinanceTokenWorkspaces.set(finSess.token, 'akun_1');
     }
+    appendClientActivityLog({
+      actorRole: isSuper ? 'superuser' : 'admin_absensi',
+      actorLabel: isSuper ? 'Superuser' : 'Admin Mode',
+      authMethod: isSuper ? 'PIN Superuser' : 'PIN Admin',
+      category: 'autentikasi',
+      action: 'admin_unlock_success',
+      severity: 'info',
+      summary: isSuper
+        ? 'Sesi Superuser dibuka (akses penuh seluruh modul & Akun 1 + Akun 2)'
+        : 'Sesi Mode Admin dibuka',
+      httpMethod: 'POST',
+      endpoint: '/api/admin-mode/unlock',
+      metadata: { role: 'both', isSuperuser: isSuper },
+    });
     return {
       token: finSess.token,
       role: 'both',
       attendanceToken: attSess.token,
       financeToken: finSess.token,
+      financeWorkspaceId: isSuper ? 'akun_1' : matchedWorkspace || 'akun_1',
       isSuperuser: isSuper,
       expiresAt: finSess.expiresAt,
     };
   }
   if (matchedRole === 'attendance') {
     const attSess = issueClientSession('attendanceAdmin', 'kp_att');
+    appendClientActivityLog({
+      actorRole: 'admin_absensi',
+      actorLabel: 'Admin Absensi & Pengaturan',
+      authMethod: 'PIN Admin Absensi',
+      category: 'autentikasi',
+      action: 'admin_unlock_success',
+      severity: 'info',
+      summary: 'Sesi Admin Absensi & Pengaturan dibuka',
+      httpMethod: 'POST',
+      endpoint: '/api/admin-mode/unlock',
+      metadata: { role: 'attendance' },
+    });
     return {
       token: attSess.token,
       role: 'attendance',
@@ -3669,59 +4243,246 @@ export async function clientUnlockAdminModeWithPin(
     };
   }
   const finSess = issueClientSession('admin', 'kp_fin');
+  const finWs: FinanceWorkspaceId = matchedWorkspace === 'akun_2' ? 'akun_2' : 'akun_1';
+  clientFinanceTokenWorkspaces.set(finSess.token, finWs);
+  appendClientActivityLog({
+    actorRole: finWs === 'akun_2' ? 'admin_keuangan_2' : 'admin_keuangan_1',
+    actorLabel: finWs === 'akun_2' ? 'Admin Keuangan (Akun 2)' : 'Admin Keuangan (Akun 1)',
+    authMethod: finWs === 'akun_2' ? 'PIN Keuangan Akun 2' : 'PIN Keuangan Akun 1',
+    financeWorkspaceId: finWs,
+    category: 'autentikasi',
+    action: 'admin_unlock_success',
+    severity: 'info',
+    summary: `Sesi Admin Keuangan dibuka untuk ${finWs === 'akun_2' ? 'Akun Keuangan 2' : 'Akun Keuangan 1'}`,
+    httpMethod: 'POST',
+    endpoint: '/api/admin-mode/unlock',
+    metadata: { role: 'finance', financeWorkspaceId: finWs },
+  });
   return {
     token: finSess.token,
     role: 'finance',
     financeToken: finSess.token,
+    financeWorkspaceId: finWs,
     isSuperuser: false,
     expiresAt: finSess.expiresAt,
   };
 }
 
 export async function clientLockAdminModeSession(token: string): Promise<void> {
+  const ctx = resolveClientActorContext(token, token);
   superuserClientAdminTokens.delete(token);
+  clientFinanceTokenWorkspaces.delete(token);
   revokeClientSession('admin', token);
   revokeClientSession('attendanceAdmin', token);
+  appendClientActivityLog({
+    actorRole: ctx.actorRole,
+    actorLabel: ctx.actorLabel,
+    authMethod: ctx.authMethod,
+    financeWorkspaceId: ctx.financeWorkspaceId,
+    category: 'autentikasi',
+    action: 'admin_lock',
+    severity: 'info',
+    summary: `Sesi ${ctx.actorLabel} dikunci/logout`,
+    httpMethod: 'POST',
+    endpoint: '/api/admin-mode/lock',
+  });
 }
 
 export async function clientChangeAdminModePin(payload: {
-  target?: 'attendance' | 'finance';
+  target?: 'attendance' | 'finance' | 'finance_2';
   currentPin: string;
   newPin: string;
 }): Promise<void> {
-  assertAttendanceAdminSession();
-  const pinTarget: 'attendance' | 'finance' =
-    payload.target === 'attendance' ? 'attendance' : 'finance';
+  const attTok = getAttendanceAdminToken() || '';
+  const finTok = getFinanceAdminToken() || '';
+  const sessions = readSessions();
+  const now = Date.now();
+  const hasAtt = Boolean(attTok && sessions.attendanceAdmin[attTok] && sessions.attendanceAdmin[attTok] > now);
+  const hasFin = Boolean(finTok && sessions.admin[finTok] && sessions.admin[finTok] > now);
+  if (!hasAtt && !hasFin) {
+    throw new HttpApiError(401, 'Silakan masuk ke Mode Admin terlebih dahulu untuk mengubah PIN.');
+  }
+
+  assertClientPinNotLocked('admin_pin_change');
+
+  const pinTarget: 'attendance' | 'finance' | 'finance_2' =
+    payload.target === 'attendance'
+      ? 'attendance'
+      : payload.target === 'finance_2'
+        ? 'finance_2'
+        : 'finance';
+
   const validCurrent =
     pinTarget === 'attendance'
       ? await verifyAttendancePinHash(payload.currentPin)
-      : await verifyFinancePinHash(payload.currentPin);
+      : pinTarget === 'finance_2'
+        ? await verifyFinance2PinHash(payload.currentPin)
+        : await verifyFinancePinHash(payload.currentPin);
+
   if (!validCurrent) {
-    throw new HttpApiError(
-      401,
+    throwClientPinFailure(
+      'admin_pin_change',
       pinTarget === 'attendance'
         ? 'PIN Absensi saat ini tidak sesuai.'
-        : 'PIN Keuangan saat ini tidak sesuai.'
+        : pinTarget === 'finance_2'
+          ? 'PIN Keuangan Akun 2 saat ini tidak sesuai.'
+          : 'PIN Keuangan Akun 1 saat ini tidak sesuai.'
     );
   }
+  clearClientPinAttempts('admin_pin_change');
   const cleanNew = String(payload.newPin || '').trim();
   if (cleanNew.length < 4 || cleanNew.length > 20) {
     throw new HttpApiError(400, 'PIN baru harus terdiri dari 4 hingga 20 karakter.');
   }
   const prev = readSecurityCfg();
   const nextHash = await sha256Hex(cleanNew);
-  if (pinTarget === 'attendance' && nextHash === prev.adminPinSha256) {
-    throw new HttpApiError(400, 'PIN Absensi dan PIN Keuangan harus berbeda.');
+  if (nextHash === SUPERUSER_PIN_SHA256) {
+    throw new HttpApiError(400, 'Kombinasi PIN tersebut tidak diperbolehkan. Pilih kombinasi angka lain.');
   }
-  if (pinTarget === 'finance' && nextHash === prev.attendancePinSha256) {
-    throw new HttpApiError(400, 'PIN Keuangan dan PIN Absensi harus berbeda.');
+  if (pinTarget === 'attendance' && (nextHash === prev.adminPinSha256 || nextHash === prev.adminPin2Sha256)) {
+    throw new HttpApiError(400, 'PIN Absensi harus berbeda dari PIN Keuangan Akun 1 maupun Akun 2.');
+  }
+  if (pinTarget === 'finance' && (nextHash === prev.attendancePinSha256 || nextHash === prev.adminPin2Sha256)) {
+    throw new HttpApiError(400, 'PIN Keuangan Akun 1 harus berbeda dari PIN Absensi dan PIN Keuangan Akun 2.');
+  }
+  if (pinTarget === 'finance_2' && (nextHash === prev.attendancePinSha256 || nextHash === prev.adminPinSha256)) {
+    throw new HttpApiError(400, 'PIN Keuangan Akun 2 harus berbeda dari PIN Absensi dan PIN Keuangan Akun 1.');
   }
   writeSecurityCfg({
     ...prev,
     ...(pinTarget === 'attendance'
       ? { attendancePinSha256: nextHash }
-      : { adminPinSha256: nextHash }),
+      : pinTarget === 'finance_2'
+        ? { adminPin2Sha256: nextHash }
+        : { adminPinSha256: nextHash }),
     updatedAt: new Date().toISOString(),
+  });
+  appendClientActivityLog({
+    category: 'autentikasi',
+    action: 'change_pin',
+    severity: 'warning',
+    summary: `Mengubah ${pinTarget === 'attendance' ? 'PIN Admin Absensi' : pinTarget === 'finance_2' ? 'PIN Admin Keuangan Akun 2' : 'PIN Admin Keuangan Akun 1'}`,
+    entityType: 'security_pin',
+    entityId: pinTarget,
+    httpMethod: 'POST',
+    endpoint: '/api/admin-mode/change-pin',
+    metadata: { target: pinTarget },
+  });
+}
+
+export async function clientResetAdminModePinToDefault(payload: {
+  target?: 'attendance' | 'finance' | 'finance_2' | 'all';
+}): Promise<void> {
+  await ensureClientHydratedOnce();
+  const attTok = getAttendanceAdminToken() || '';
+  const finTok = getFinanceAdminToken() || '';
+  const sessions = readSessions();
+  const now = Date.now();
+  const hasAtt = Boolean(
+    attTok && sessions.attendanceAdmin[attTok] && sessions.attendanceAdmin[attTok] > now
+  );
+  const hasFin = Boolean(finTok && sessions.admin[finTok] && sessions.admin[finTok] > now);
+  if (!hasAtt && !hasFin) {
+    throw new HttpApiError(401, 'Sesi Mode Admin tidak aktif atau telah berakhir.');
+  }
+  const isSuper =
+    (attTok && superuserClientAdminTokens.has(attTok)) ||
+    (finTok && superuserClientAdminTokens.has(finTok));
+  if (!isSuper) {
+    throw new HttpApiError(
+      403,
+      'Hanya akun Superuser yang dapat mereset PIN kembali ke pengaturan default.'
+    );
+  }
+
+  const pinTarget: 'attendance' | 'finance' | 'finance_2' | 'all' =
+    payload.target === 'attendance' ||
+    payload.target === 'finance' ||
+    payload.target === 'finance_2' ||
+    payload.target === 'all'
+      ? payload.target
+      : 'all';
+
+  const prev = readSecurityCfg();
+
+  if (pinTarget === 'all') {
+    writeSecurityCfg({
+      ...prev,
+      attendancePinSha256: DEFAULT_ATTENDANCE_PIN_SHA256,
+      adminPinSha256: DEFAULT_ADMIN_PIN_SHA256,
+      adminPin2Sha256: DEFAULT_FINANCE_2_PIN_SHA256,
+      updatedAt: new Date().toISOString(),
+    });
+  } else if (pinTarget === 'attendance') {
+    if (
+      DEFAULT_ATTENDANCE_PIN_SHA256 === prev.adminPinSha256 ||
+      DEFAULT_ATTENDANCE_PIN_SHA256 === prev.adminPin2Sha256
+    ) {
+      throw new HttpApiError(
+        409,
+        'PIN default Absensi saat ini sedang dipakai oleh PIN Admin Keuangan. Gunakan "Reset Semua PIN ke Default" untuk mengembalikan ketiganya sekaligus.'
+      );
+    }
+    writeSecurityCfg({
+      ...prev,
+      attendancePinSha256: DEFAULT_ATTENDANCE_PIN_SHA256,
+      updatedAt: new Date().toISOString(),
+    });
+  } else if (pinTarget === 'finance') {
+    if (
+      DEFAULT_ADMIN_PIN_SHA256 === prev.attendancePinSha256 ||
+      DEFAULT_ADMIN_PIN_SHA256 === prev.adminPin2Sha256
+    ) {
+      throw new HttpApiError(
+        409,
+        'PIN default Admin Keuangan 1 saat ini sedang dipakai oleh peran lain. Gunakan "Reset Semua PIN ke Default" untuk mengembalikan ketiganya sekaligus.'
+      );
+    }
+    writeSecurityCfg({
+      ...prev,
+      adminPinSha256: DEFAULT_ADMIN_PIN_SHA256,
+      updatedAt: new Date().toISOString(),
+    });
+  } else {
+    if (
+      DEFAULT_FINANCE_2_PIN_SHA256 === prev.attendancePinSha256 ||
+      DEFAULT_FINANCE_2_PIN_SHA256 === prev.adminPinSha256
+    ) {
+      throw new HttpApiError(
+        409,
+        'PIN default Admin Keuangan 2 saat ini sedang dipakai oleh peran lain. Gunakan "Reset Semua PIN ke Default" untuk mengembalikan ketiganya sekaligus.'
+      );
+    }
+    writeSecurityCfg({
+      ...prev,
+      adminPin2Sha256: DEFAULT_FINANCE_2_PIN_SHA256,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  clearClientPinAttempts('admin_unlock');
+  clearClientPinAttempts('admin_pin_change');
+
+  const targetLabel =
+    pinTarget === 'all'
+      ? 'Seluruh PIN (Absensi, Keuangan 1, & Keuangan 2)'
+      : pinTarget === 'attendance'
+        ? 'PIN Admin Absensi'
+        : pinTarget === 'finance_2'
+          ? 'PIN Admin Keuangan Akun 2'
+          : 'PIN Admin Keuangan Akun 1';
+
+  appendClientActivityLog({
+    category: 'pengaturan',
+    action: 'admin_pin_reset_default',
+    severity: 'critical',
+    summary: `Superuser mereset ${targetLabel} kembali ke PIN default`,
+    entityType: 'security_pin',
+    entityId: pinTarget,
+    entityLabel: targetLabel,
+    httpMethod: 'POST',
+    endpoint: '/api/admin-mode/pin/reset-default',
+    metadata: { target: pinTarget },
   });
 }
 
@@ -3756,18 +4517,20 @@ export async function clientResetApplicationData(
   ) {
     throw new HttpApiError(400, 'Mode reset data tidak valid.');
   }
+  assertClientPinNotLocked('admin_reset');
   const authorized =
     payload.mode === 'attendance'
       ? await verifyAttendancePinHash(payload.pin)
       : await verifyFinancePinHash(payload.pin);
   if (!authorized) {
-    throw new HttpApiError(
-      401,
+    throwClientPinFailure(
+      'admin_reset',
       payload.mode === 'attendance'
         ? 'PIN Admin Absensi tidak valid. Reset data dibatalkan.'
-        : 'Reset menyeluruh (termasuk Gaji & Keuangan) memerlukan PIN Admin Keuangan atau Superuser.'
+        : 'Reset menyeluruh (termasuk Gaji & Keuangan) memerlukan PIN Admin Keuangan.'
     );
   }
+  clearClientPinAttempts('admin_reset');
 
   const nowIso = new Date().toISOString();
   const curDb = readAttendanceDbSync();
@@ -3825,15 +4588,18 @@ export async function clientResetApplicationData(
     };
     const baseFin = buildDefaultFinanceDb();
     nextFin = {
+      workspaceId: 'akun_1',
       accounts: buildDefaultFinanceAccounts(nowIso),
       categories: baseFin.categories,
       transactions: [],
       transfers: [],
     };
+    const resetFin2 = buildDefaultFinance2ClientDb();
     message = `Semua data absensi, surat peringatan, jadwal shift/libur, gaji, dan transaksi keuangan berhasil direset. ${preservedEmployees.length} data nama karyawan tetap dipertahankan.`;
     writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(nextDb));
     writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(nextPay));
     writeStorageItem(LS_FINANCE_KEY, JSON.stringify(nextFin));
+    writeStorageItem(LS_FINANCE_2_KEY, JSON.stringify(resetFin2));
     await clearBrowserSupabaseTables([
       { table: 'attendance_records', pkColumn: 'id' },
       { table: 'late_settlements', pkColumn: 'id' },
@@ -3867,16 +4633,19 @@ export async function clientResetApplicationData(
     };
     const baseFin = buildDefaultFinanceDb();
     nextFin = {
+      workspaceId: 'akun_1',
       accounts: buildDefaultFinanceAccounts(nowIso),
       categories: baseFin.categories,
       transactions: [],
       transfers: [],
     };
+    const resetFin2 = buildDefaultFinance2ClientDb();
     message =
       'Seluruh data aplikasi (karyawan, absensi, surat peringatan, jadwal, gaji, keuangan, dan pengaturan) berhasil direset ke kondisi awal kosong.';
     writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(nextDb));
     writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(nextPay));
     writeStorageItem(LS_FINANCE_KEY, JSON.stringify(nextFin));
+    writeStorageItem(LS_FINANCE_2_KEY, JSON.stringify(resetFin2));
     await clearBrowserSupabaseTables([
       { table: 'attendance_records', pkColumn: 'id' },
       { table: 'late_settlements', pkColumn: 'id' },
@@ -3895,6 +4664,16 @@ export async function clientResetApplicationData(
     await syncPayrollToSupabaseBrowser(nextPay);
     await syncFinanceToSupabaseBrowser(nextFin);
   }
+  appendClientActivityLog({
+    category: 'backup_reset',
+    action: `reset_${payload.mode}`,
+    severity: 'critical',
+    summary: `Melakukan reset data aplikasi (mode: ${payload.mode})`,
+    entityType: 'database',
+    httpMethod: 'POST',
+    endpoint: '/api/reset-data',
+    metadata: { mode: payload.mode },
+  });
 
   return {
     ok: true,
@@ -3917,9 +4696,11 @@ export async function clientUnlockPayrollWithPin(
   pin: string
 ): Promise<{ token: string; expiresAt: number }> {
   await ensureClientHydratedOnce();
+  assertClientPinNotLocked('payroll_unlock');
   if (!(await verifyFinancePinHash(pin))) {
-    throw new HttpApiError(401, 'PIN tidak valid. Gunakan PIN Admin Keuangan atau PIN Superuser.');
+    throwClientPinFailure('payroll_unlock', 'PIN tidak valid. Gunakan PIN Admin Keuangan.');
   }
+  clearClientPinAttempts('payroll_unlock');
   return issueClientSession('payroll', 'kp_payroll');
 }
 
@@ -3939,8 +4720,8 @@ function assertPayrollSession(token: string): void {
   requireClientSession(
     'payroll',
     token,
-    'Akses gaji terkunci. Masukkan PIN Admin atau PIN Superuser terlebih dahulu.',
-    'Sesi akses gaji telah kedaluwarsa. Masukkan kembali PIN Admin atau PIN Superuser.'
+    'Akses gaji terkunci. Masukkan PIN Admin Keuangan terlebih dahulu.',
+    'Sesi akses gaji telah kedaluwarsa. Masukkan kembali PIN Admin Keuangan.'
   );
 }
 
@@ -4257,7 +5038,7 @@ export async function clientRestorePayrollBackup(
 }
 
 // ============================================================================
-// FINANCE DIRECT CLIENT OPERATIONS (Admin Mode gated)
+// FINANCE DIRECT CLIENT OPERATIONS (Admin Mode gated & Dual Workspace isolated)
 // ============================================================================
 
 function assertAdminSession(token: string): void {
@@ -4269,13 +5050,125 @@ function assertAdminSession(token: string): void {
   );
 }
 
+function assertSuperuserSessionToken(token: string): void {
+  const sessions = readSessions();
+  const now = Date.now();
+  const isAtt = Boolean(
+    token &&
+      sessions.attendanceAdmin[token] &&
+      sessions.attendanceAdmin[token] > now &&
+      superuserClientAdminTokens.has(token)
+  );
+  const isFin = Boolean(
+    token &&
+      sessions.admin[token] &&
+      sessions.admin[token] > now &&
+      superuserClientAdminTokens.has(token)
+  );
+  if (!isAtt && !isFin) {
+    throw new HttpApiError(403, 'Halaman Log Aktivitas hanya tersedia untuk sesi Superuser aktif.');
+  }
+}
+
+function getClientTokenFinanceWorkspace(adminToken: string): FinanceWorkspaceAccess {
+  if (superuserClientAdminTokens.has(adminToken)) return 'all';
+  return clientFinanceTokenWorkspaces.get(adminToken) || 'akun_1';
+}
+
+function resolveClientFinanceWorkspace(
+  adminToken: string,
+  requestedWorkspace?: FinanceWorkspaceAccess,
+  allowConsolidated = false
+): FinanceWorkspaceAccess {
+  const isSuper = superuserClientAdminTokens.has(adminToken);
+  const sessionAccess = getClientTokenFinanceWorkspace(adminToken);
+  const reqWs = requestedWorkspace;
+
+  if (isSuper) {
+    if (reqWs === 'all' && allowConsolidated) return 'all';
+    if (reqWs === 'akun_1' || reqWs === 'akun_2') return reqWs;
+    return allowConsolidated ? 'all' : 'akun_1';
+  }
+
+  const fixedWs: FinanceWorkspaceId = sessionAccess === 'akun_2' ? 'akun_2' : 'akun_1';
+  if (reqWs === 'all') {
+    appendClientActivityLog({
+      category: 'keuangan',
+      action: 'finance_workspace_forbidden',
+      severity: 'critical',
+      summary: `Upaya akses gabungan seluruh akun keuangan ditolak (${fixedWs})`,
+      financeWorkspaceId: fixedWs,
+      httpMethod: 'GET',
+      endpoint: '/api/finance/state',
+    });
+    throw new HttpApiError(403, 'Akses gabungan seluruh akun keuangan tidak diizinkan untuk sesi ini.');
+  }
+  if (reqWs && reqWs !== fixedWs) {
+    appendClientActivityLog({
+      category: 'keuangan',
+      action: 'finance_workspace_forbidden',
+      severity: 'critical',
+      summary: `Upaya akses lintas akun keuangan ditolak (diminta: ${reqWs}, sesi: ${fixedWs})`,
+      financeWorkspaceId: fixedWs,
+      metadata: { requestedWorkspace: reqWs, sessionWorkspace: fixedWs },
+    });
+    throw new HttpApiError(403, 'Akses ditolak: sesi ini hanya memiliki izin untuk satu akun keuangan.');
+  }
+  return fixedWs;
+}
+
+function resolveClientConcreteFinanceWorkspace(
+  adminToken: string,
+  requestedWorkspace?: FinanceWorkspaceAccess,
+  fallbackExistingId?: string,
+  collection?: 'accounts' | 'categories' | 'transactions' | 'transfers'
+): FinanceWorkspaceId {
+  const isSuper = superuserClientAdminTokens.has(adminToken);
+  const sessionAccess = getClientTokenFinanceWorkspace(adminToken);
+
+  if (!isSuper) {
+    const fixedWs: FinanceWorkspaceId = sessionAccess === 'akun_2' ? 'akun_2' : 'akun_1';
+    if (requestedWorkspace && requestedWorkspace !== fixedWs) {
+      appendClientActivityLog({
+        category: 'keuangan',
+        action: 'finance_workspace_forbidden',
+        severity: 'critical',
+        summary: `Upaya mutasi lintas akun keuangan ditolak (diminta: ${requestedWorkspace}, sesi: ${fixedWs})`,
+        financeWorkspaceId: fixedWs,
+      });
+      throw new HttpApiError(403, 'Akses ditolak: sesi ini tidak diizinkan mengakses akun keuangan lain.');
+    }
+    return fixedWs;
+  }
+
+  if (requestedWorkspace === 'akun_1' || requestedWorkspace === 'akun_2') {
+    return requestedWorkspace;
+  }
+
+  if (fallbackExistingId && collection) {
+    const fin2 = readFinanceDbSync('akun_2');
+    const in2 = (fin2[collection] as { id: string }[]).some((item) => item.id === fallbackExistingId);
+    if (in2) return 'akun_2';
+    const fin1 = readFinanceDbSync('akun_1');
+    const in1 = (fin1[collection] as { id: string }[]).some((item) => item.id === fallbackExistingId);
+    if (in1) return 'akun_1';
+    if (fallbackExistingId.startsWith('ak2_')) return 'akun_2';
+  }
+  return 'akun_1';
+}
+
 export async function clientFetchFinanceState(
-  adminToken: string
+  adminToken: string,
+  workspaceId?: FinanceWorkspaceAccess
 ): Promise<FinanceDatabaseState> {
   await ensureClientHydratedOnce();
   assertAdminSession(adminToken);
   await ensureBrowserScopeFreshFromSupabase('finance');
-  return readFinanceDbSync();
+  const resolved = resolveClientFinanceWorkspace(adminToken, workspaceId, true);
+  if (resolved === 'all') {
+    return readConsolidatedClientFinanceDb();
+  }
+  return readFinanceDbSync(resolved);
 }
 
 export async function clientFetchFinancePayrollOverview(
@@ -4301,6 +5194,7 @@ export async function clientPayEmployeeSalary(
     amount: number;
     notes?: string;
     markPayrollPaid?: boolean;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<{
   transaction: FinanceTransaction;
@@ -4309,8 +5203,9 @@ export async function clientPayEmployeeSalary(
 }> {
   await ensureClientHydratedOnce();
   assertAdminSession(adminToken);
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, payload.workspaceId);
   const mainDb = readAttendanceDbSync();
-  const finDb = readFinanceDbSync();
+  const finDb = readFinanceDbSync(ws);
   const payDb = readPayrollDbSync();
 
   const emp = mainDb.employees.find((e) => e.id === String(payload.employeeId || '').trim());
@@ -4343,15 +5238,17 @@ export async function clientPayEmployeeSalary(
     cat = finDb.categories.find(
       (c) =>
         c.type === 'pengeluaran' &&
-        (c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji'))
+        (c.id === 'fcat_exp_gaji' || c.id === 'ak2_fcat_exp_gaji' || c.name.toLowerCase().includes('gaji'))
     );
   }
   if (!cat) {
-    const hasDefaultId = finDb.categories.some((c) => c.id === 'fcat_exp_gaji');
+    const defaultSalaryCatId = prefixClientIdForWorkspace('fcat_exp_gaji', ws);
+    const hasDefaultId = finDb.categories.some((c) => c.id === defaultSalaryCatId);
     createdCategory = {
       id: hasDefaultId
-        ? `fcat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
-        : 'fcat_exp_gaji',
+        ? prefixClientIdForWorkspace(`fcat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ws)
+        : defaultSalaryCatId,
+      workspaceId: ws,
       name: 'Gaji & Tunjangan Karyawan',
       type: 'pengeluaran',
       description: 'Pembayaran gaji bulanan, lembur, tunjangan, dan bonus karyawan',
@@ -4369,7 +5266,8 @@ export async function clientPayEmployeeSalary(
     candidateAccount || finDb.accounts.find((a) => a.kind === targetKind);
 
   const tx: FinanceTransaction = {
-    id: `ftx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: prefixClientIdForWorkspace(`ftx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ws),
+    workspaceId: ws,
     date: dateStr,
     type: 'pengeluaran',
     method,
@@ -4396,7 +5294,7 @@ export async function clientPayEmployeeSalary(
   };
 
   finDb.transactions.push(tx);
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
 
   let payrollStatus: PayrollMonthlyStatus | undefined;
   if (payload.markPayrollPaid !== false) {
@@ -4416,6 +5314,19 @@ export async function clientPayEmployeeSalary(
     writePayrollDbSync(payDb);
   }
 
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'pay_employee_salary',
+    severity: 'info',
+    summary: `Membayar gaji ${emp.name} (${ym}) sebesar Rp ${amount.toLocaleString('id-ID')} via ${tx.bankAccount}`,
+    entityType: 'finance_transaction',
+    entityId: tx.id,
+    entityLabel: tx.title,
+    financeWorkspaceId: ws,
+    httpMethod: 'POST',
+    endpoint: '/api/finance/pay-salary',
+  });
+
   return {
     transaction: tx,
     ...(createdCategory ? { categoryCreated: createdCategory } : {}),
@@ -4432,10 +5343,12 @@ export async function clientCreateFinanceAccount(
     accountNumber?: string;
     holderName?: string;
     openingBalance?: number;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceAccount> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, payload.workspaceId);
+  const finDb = readFinanceDbSync(ws);
   const name = String(payload.name || '').trim().slice(0, 80);
   if (!name) throw new HttpApiError(400, 'Nama kas atau rekening wajib diisi.');
   if (finDb.accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
@@ -4443,7 +5356,8 @@ export async function clientCreateFinanceAccount(
   }
   const kind: FinanceAccountKind = payload.kind === 'cash' ? 'cash' : 'rekening';
   const newAcc: FinanceAccount = {
-    id: `facc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: prefixClientIdForWorkspace(`facc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ws),
+    workspaceId: ws,
     name,
     kind,
     bankName:
@@ -4459,7 +5373,19 @@ export async function clientCreateFinanceAccount(
     createdAt: new Date().toISOString(),
   };
   finDb.accounts.push(newAcc);
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'create_finance_account',
+    severity: 'info',
+    summary: `Membuat akun kas/rekening "${newAcc.name}" (${ws})`,
+    entityType: 'finance_account',
+    entityId: newAcc.id,
+    entityLabel: newAcc.name,
+    financeWorkspaceId: ws,
+    httpMethod: 'POST',
+    endpoint: '/api/finance/accounts',
+  });
   return newAcc;
 }
 
@@ -4472,10 +5398,17 @@ export async function clientUpdateFinanceAccount(
     accountNumber: string;
     holderName: string;
     openingBalance: number;
+    workspaceId: FinanceWorkspaceId;
   }>
 ): Promise<FinanceAccount> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(
+    adminToken,
+    payload.workspaceId,
+    accountId,
+    'accounts'
+  );
+  const finDb = readFinanceDbSync(ws);
   const idx = finDb.accounts.findIndex((a) => a.id === accountId);
   if (idx === -1) throw new HttpApiError(404, 'Akun kas atau rekening tidak ditemukan.');
   const existing = finDb.accounts[idx];
@@ -4491,6 +5424,7 @@ export async function clientUpdateFinanceAccount(
   }
   const updated: FinanceAccount = {
     ...existing,
+    workspaceId: ws,
     name: nextName,
     bankName:
       payload.bankName !== undefined
@@ -4519,17 +5453,32 @@ export async function clientUpdateFinanceAccount(
     fromAccountName: tr.fromAccountId === accountId ? label : tr.fromAccountName,
     toAccountName: tr.toAccountId === accountId ? label : tr.toAccountName,
   }));
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'update_finance_account',
+    severity: 'info',
+    summary: `Memperbarui akun kas/rekening "${updated.name}" (${ws})`,
+    entityType: 'finance_account',
+    entityId: updated.id,
+    entityLabel: updated.name,
+    financeWorkspaceId: ws,
+    httpMethod: 'PUT',
+    endpoint: `/api/finance/accounts/${accountId}`,
+  });
   return updated;
 }
 
 export async function clientDeleteFinanceAccount(
   adminToken: string,
-  accountId: string
+  accountId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
-  if (!finDb.accounts.some((a) => a.id === accountId)) {
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, workspaceId, accountId, 'accounts');
+  const finDb = readFinanceDbSync(ws);
+  const targetAcc = finDb.accounts.find((a) => a.id === accountId);
+  if (!targetAcc) {
     throw new HttpApiError(404, 'Akun kas atau rekening tidak ditemukan.');
   }
   if (finDb.transactions.some((t) => t.accountId === accountId)) {
@@ -4549,8 +5498,22 @@ export async function clientDeleteFinanceAccount(
     );
   }
   finDb.accounts = finDb.accounts.filter((a) => a.id !== accountId);
-  writeFinanceDbSync(finDb);
-  void deleteBrowserSupabaseRow('finance_accounts', accountId);
+  writeFinanceDbSync(finDb, ws);
+  if (ws === 'akun_1') {
+    void deleteBrowserSupabaseRow('finance_accounts', accountId);
+  }
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'delete_finance_account',
+    severity: 'warning',
+    summary: `Menghapus akun kas/rekening "${targetAcc.name}" (${ws})`,
+    entityType: 'finance_account',
+    entityId: accountId,
+    entityLabel: targetAcc.name,
+    financeWorkspaceId: ws,
+    httpMethod: 'DELETE',
+    endpoint: `/api/finance/accounts/${accountId}`,
+  });
 }
 
 export async function clientCreateFinanceTransfer(
@@ -4562,10 +5525,12 @@ export async function clientCreateFinanceTransfer(
     amount: number;
     referenceNo?: string;
     notes?: string;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceTransfer> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, payload.workspaceId);
+  const finDb = readFinanceDbSync(ws);
   if (!payload.date || !payload.fromAccountId || !payload.toAccountId) {
     throw new HttpApiError(400, 'Tanggal, akun asal, dan akun tujuan wajib diisi.');
   }
@@ -4582,7 +5547,8 @@ export async function clientCreateFinanceTransfer(
     throw new HttpApiError(400, 'Nominal perpindahan dana harus lebih dari Rp 0.');
   }
   const tr: FinanceTransfer = {
-    id: `ftr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: prefixClientIdForWorkspace(`ftr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ws),
+    workspaceId: ws,
     date: String(payload.date).slice(0, 10),
     fromAccountId: fromAcc.id,
     fromAccountName: formatFinanceAccountDisplay(fromAcc),
@@ -4595,27 +5561,62 @@ export async function clientCreateFinanceTransfer(
     createdAt: new Date().toISOString(),
   };
   finDb.transfers.push(tr);
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'create_finance_transfer',
+    severity: 'info',
+    summary: `Transfer internal ${tr.fromAccountName} → ${tr.toAccountName} (Rp ${tr.amount.toLocaleString('id-ID')})`,
+    entityType: 'finance_transfer',
+    entityId: tr.id,
+    entityLabel: `${tr.fromAccountName} → ${tr.toAccountName}`,
+    financeWorkspaceId: ws,
+    httpMethod: 'POST',
+    endpoint: '/api/finance/transfers',
+  });
   return tr;
 }
 
 export async function clientDeleteFinanceTransfer(
   adminToken: string,
-  transferId: string
+  transferId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, workspaceId, transferId, 'transfers');
+  const finDb = readFinanceDbSync(ws);
+  const existing = finDb.transfers.find((tr) => tr.id === transferId);
+  if (!existing) throw new HttpApiError(404, 'Riwayat perpindahan dana tidak ditemukan.');
   finDb.transfers = finDb.transfers.filter((tr) => tr.id !== transferId);
-  writeFinanceDbSync(finDb);
-  void deleteBrowserSupabaseRow('finance_transfers', transferId);
+  writeFinanceDbSync(finDb, ws);
+  if (ws === 'akun_1') {
+    void deleteBrowserSupabaseRow('finance_transfers', transferId);
+  }
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'delete_finance_transfer',
+    severity: 'warning',
+    summary: `Menghapus transfer internal ${existing.fromAccountName} → ${existing.toAccountName}`,
+    entityType: 'finance_transfer',
+    entityId: transferId,
+    financeWorkspaceId: ws,
+    httpMethod: 'DELETE',
+    endpoint: `/api/finance/transfers/${transferId}`,
+  });
 }
 
 export async function clientCreateFinanceCategory(
   adminToken: string,
-  payload: { name: string; type: FinanceTransactionType; description?: string }
+  payload: {
+    name: string;
+    type: FinanceTransactionType;
+    description?: string;
+    workspaceId?: FinanceWorkspaceId;
+  }
 ): Promise<FinanceCategory> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, payload.workspaceId);
+  const finDb = readFinanceDbSync(ws);
   const name = String(payload.name || '').trim().slice(0, 60);
   if (!name) throw new HttpApiError(400, 'Nama kategori keuangan wajib diisi.');
   if (
@@ -4626,24 +5627,43 @@ export async function clientCreateFinanceCategory(
     throw new HttpApiError(400, `Kategori "${name}" sudah terdaftar.`);
   }
   const newCat: FinanceCategory = {
-    id: `fcat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: prefixClientIdForWorkspace(`fcat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ws),
+    workspaceId: ws,
     name,
     type: payload.type === 'pendapatan' ? 'pendapatan' : 'pengeluaran',
     description: String(payload.description || '').trim().slice(0, 160),
     createdAt: new Date().toISOString(),
   };
   finDb.categories.push(newCat);
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'create_finance_category',
+    severity: 'info',
+    summary: `Menambahkan kategori keuangan "${newCat.name}" (${newCat.type})`,
+    entityType: 'finance_category',
+    entityId: newCat.id,
+    entityLabel: newCat.name,
+    financeWorkspaceId: ws,
+    httpMethod: 'POST',
+    endpoint: '/api/finance/categories',
+  });
   return newCat;
 }
 
 export async function clientUpdateFinanceCategory(
   adminToken: string,
   categoryId: string,
-  payload: { name?: string; description?: string }
+  payload: { name?: string; description?: string; workspaceId?: FinanceWorkspaceId }
 ): Promise<FinanceCategory> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(
+    adminToken,
+    payload.workspaceId,
+    categoryId,
+    'categories'
+  );
+  const finDb = readFinanceDbSync(ws);
   const idx = finDb.categories.findIndex((c) => c.id === categoryId);
   if (idx === -1) throw new HttpApiError(404, 'Kategori tidak ditemukan.');
   const existing = finDb.categories[idx];
@@ -4659,6 +5679,7 @@ export async function clientUpdateFinanceCategory(
   }
   const updated: FinanceCategory = {
     ...existing,
+    workspaceId: ws,
     name: nextName,
     description:
       payload.description !== undefined
@@ -4671,16 +5692,35 @@ export async function clientUpdateFinanceCategory(
       t.categoryId === categoryId ? { ...t, categoryName: nextName } : t
     );
   }
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'update_finance_category',
+    severity: 'info',
+    summary: `Memperbarui kategori keuangan "${updated.name}"`,
+    entityType: 'finance_category',
+    entityId: updated.id,
+    entityLabel: updated.name,
+    financeWorkspaceId: ws,
+    httpMethod: 'PUT',
+    endpoint: `/api/finance/categories/${categoryId}`,
+  });
   return updated;
 }
 
 export async function clientDeleteFinanceCategory(
   adminToken: string,
-  categoryId: string
+  categoryId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(
+    adminToken,
+    workspaceId,
+    categoryId,
+    'categories'
+  );
+  const finDb = readFinanceDbSync(ws);
   const cat = finDb.categories.find((c) => c.id === categoryId);
   if (!cat) throw new HttpApiError(404, 'Kategori tidak ditemukan.');
   if (finDb.transactions.some((t) => t.categoryId === categoryId)) {
@@ -4693,8 +5733,22 @@ export async function clientDeleteFinanceCategory(
     throw new HttpApiError(400, `Minimal harus tersisa 1 kategori ${cat.type}.`);
   }
   finDb.categories = finDb.categories.filter((c) => c.id !== categoryId);
-  writeFinanceDbSync(finDb);
-  void deleteBrowserSupabaseRow('finance_categories', categoryId);
+  writeFinanceDbSync(finDb, ws);
+  if (ws === 'akun_1') {
+    void deleteBrowserSupabaseRow('finance_categories', categoryId);
+  }
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'delete_finance_category',
+    severity: 'warning',
+    summary: `Menghapus kategori keuangan "${cat.name}"`,
+    entityType: 'finance_category',
+    entityId: categoryId,
+    entityLabel: cat.name,
+    financeWorkspaceId: ws,
+    httpMethod: 'DELETE',
+    endpoint: `/api/finance/categories/${categoryId}`,
+  });
 }
 
 export async function clientCreateFinanceTransaction(
@@ -4711,10 +5765,12 @@ export async function clientCreateFinanceTransaction(
     referenceNo?: string;
     amount: number;
     notes?: string;
+    workspaceId?: FinanceWorkspaceId;
   }
 ): Promise<FinanceTransaction> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, payload.workspaceId);
+  const finDb = readFinanceDbSync(ws);
   if (!payload.date || !payload.type || !payload.method || !payload.title || !payload.categoryId) {
     throw new HttpApiError(
       400,
@@ -4740,7 +5796,8 @@ export async function clientCreateFinanceTransaction(
   }
   const nowIso = new Date().toISOString();
   const tx: FinanceTransaction = {
-    id: `ftx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: prefixClientIdForWorkspace(`ftx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ws),
+    workspaceId: ws,
     date: String(payload.date).slice(0, 10),
     type: payload.type,
     method: payload.method,
@@ -4762,7 +5819,19 @@ export async function clientCreateFinanceTransaction(
     updatedAt: nowIso,
   };
   finDb.transactions.push(tx);
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'create_finance_transaction',
+    severity: 'info',
+    summary: `Mencatat ${tx.type} "${tx.title}" sebesar Rp ${tx.amount.toLocaleString('id-ID')}`,
+    entityType: 'finance_transaction',
+    entityId: tx.id,
+    entityLabel: tx.title,
+    financeWorkspaceId: ws,
+    httpMethod: 'POST',
+    endpoint: '/api/finance/transactions',
+  });
   return tx;
 }
 
@@ -4781,10 +5850,17 @@ export async function clientUpdateFinanceTransaction(
     referenceNo: string;
     amount: number;
     notes: string;
+    workspaceId: FinanceWorkspaceId;
   }>
 ): Promise<FinanceTransaction> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(
+    adminToken,
+    payload.workspaceId,
+    txId,
+    'transactions'
+  );
+  const finDb = readFinanceDbSync(ws);
   const idx = finDb.transactions.findIndex((t) => t.id === txId);
   if (idx === -1) throw new HttpApiError(404, 'Transaksi tidak ditemukan.');
   const existing = finDb.transactions[idx];
@@ -4817,6 +5893,7 @@ export async function clientUpdateFinanceTransaction(
 
   const updated: FinanceTransaction = {
     ...existing,
+    workspaceId: ws,
     date: payload.date ? String(payload.date).slice(0, 10) : existing.date,
     type: nextType,
     method: nextMethod,
@@ -4842,29 +5919,74 @@ export async function clientUpdateFinanceTransaction(
     updatedAt: new Date().toISOString(),
   };
   finDb.transactions[idx] = updated;
-  writeFinanceDbSync(finDb);
+  writeFinanceDbSync(finDb, ws);
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'update_finance_transaction',
+    severity: 'info',
+    summary: `Memperbarui transaksi "${updated.title}" (Rp ${updated.amount.toLocaleString('id-ID')})`,
+    entityType: 'finance_transaction',
+    entityId: updated.id,
+    entityLabel: updated.title,
+    financeWorkspaceId: ws,
+    httpMethod: 'PUT',
+    endpoint: `/api/finance/transactions/${txId}`,
+  });
   return updated;
 }
 
 export async function clientDeleteFinanceTransaction(
   adminToken: string,
-  txId: string
+  txId: string,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<void> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, workspaceId, txId, 'transactions');
+  const finDb = readFinanceDbSync(ws);
+  const existing = finDb.transactions.find((t) => t.id === txId);
+  if (!existing) throw new HttpApiError(404, 'Transaksi tidak ditemukan.');
   finDb.transactions = finDb.transactions.filter((t) => t.id !== txId);
-  writeFinanceDbSync(finDb);
-  void deleteBrowserSupabaseRow('finance_transactions', txId);
+  writeFinanceDbSync(finDb, ws);
+  if (ws === 'akun_1') {
+    void deleteBrowserSupabaseRow('finance_transactions', txId);
+  }
+  appendClientActivityLog({
+    category: 'keuangan',
+    action: 'delete_finance_transaction',
+    severity: 'warning',
+    summary: `Menghapus transaksi "${existing.title}" (Rp ${existing.amount.toLocaleString('id-ID')})`,
+    entityType: 'finance_transaction',
+    entityId: txId,
+    entityLabel: existing.title,
+    financeWorkspaceId: ws,
+    httpMethod: 'DELETE',
+    endpoint: `/api/finance/transactions/${txId}`,
+  });
 }
 
 export async function clientGetFinanceBackupPayload(
-  adminToken: string
+  adminToken: string,
+  workspaceId?: FinanceWorkspaceAccess
 ): Promise<Record<string, unknown>> {
   assertAdminSession(adminToken);
-  const finDb = readFinanceDbSync();
+  const resolved = resolveClientFinanceWorkspace(adminToken, workspaceId, true);
+  if (resolved === 'all') {
+    const fin1 = readFinanceDbSync('akun_1');
+    const fin2 = readFinanceDbSync('akun_2');
+    return {
+      app: 'KaryaPresensi-Finance',
+      version: 3,
+      workspaceId: 'all',
+      exportedAt: new Date().toISOString(),
+      akun_1: fin1,
+      akun_2: fin2,
+    };
+  }
+  const finDb = readFinanceDbSync(resolved);
   return {
     app: 'KaryaPresensi-Finance',
-    version: 2,
+    version: 3,
+    workspaceId: resolved,
     exportedAt: new Date().toISOString(),
     ...finDb,
   };
@@ -4872,15 +5994,35 @@ export async function clientGetFinanceBackupPayload(
 
 export async function clientRestoreFinanceBackup(
   adminToken: string,
-  backupPayload: unknown
+  backupPayload: unknown,
+  workspaceId?: FinanceWorkspaceId
 ): Promise<FinanceDatabaseState> {
   assertAdminSession(adminToken);
+  const ws = resolveClientConcreteFinanceWorkspace(adminToken, workspaceId);
   const body = backupPayload as Partial<FinanceDatabaseState>;
   if (!body || !Array.isArray(body.categories) || !Array.isArray(body.transactions)) {
     throw new HttpApiError(400, 'Format file backup keuangan tidak valid.');
   }
-  const restored = normalizeFinanceDb(body);
-  writeFinanceDbSync(restored);
+  const normalized = normalizeFinanceDb(body);
+  const restored: FinanceDatabaseState = {
+    ...normalized,
+    workspaceId: ws,
+    accounts: normalized.accounts.map((a) => ({ ...a, workspaceId: ws })),
+    categories: normalized.categories.map((c) => ({ ...c, workspaceId: ws })),
+    transactions: normalized.transactions.map((t) => ({ ...t, workspaceId: ws })),
+    transfers: normalized.transfers.map((tr) => ({ ...tr, workspaceId: ws })),
+  };
+  writeFinanceDbSync(restored, ws);
+  appendClientActivityLog({
+    category: 'backup_reset',
+    action: 'restore_finance_backup',
+    severity: 'warning',
+    summary: `Merestore backup data keuangan (${ws})`,
+    entityType: 'finance_backup',
+    financeWorkspaceId: ws,
+    httpMethod: 'POST',
+    endpoint: '/api/finance/restore',
+  });
   return restored;
 }
 
@@ -4901,9 +6043,11 @@ export async function clientUnlockDatabaseWithPin(
   pin: string
 ): Promise<{ token: string; expiresAt: number }> {
   await ensureClientHydratedOnce();
+  assertClientPinNotLocked('database_unlock');
   if (!(await verifyDatabasePinHash(pin))) {
-    throw new HttpApiError(401, 'PIN pengaturan database tidak valid.');
+    throwClientPinFailure('database_unlock', 'PIN pengaturan database tidak valid.');
   }
+  clearClientPinAttempts('database_unlock');
   return issueClientSession('database', 'kp_db');
 }
 
@@ -5009,7 +6153,7 @@ const CLIENT_REQUIRED_TABLES: {
     tableName: 'payroll_profiles',
     firestoreCollection: '(server-protected)',
     module: 'Penggajian',
-    description: 'Gaji pokok, tunjangan, dan rekening payroll tiap karyawan (PIN Admin / Superuser)',
+    description: 'Gaji pokok, tunjangan, dan rekening payroll tiap karyawan (PIN Admin Keuangan)',
     requiredColumns: ['employee_id', 'base_salary', 'position_allowance', 'transport_meal_allowance', 'bank_account_number'],
     getLocalCount: () => readPayrollDbSync().profiles.length,
   },
@@ -5583,3 +6727,149 @@ export async function clientSyncSupabaseDatabase(
     status,
   };
 }
+
+// ============================================================================
+// SUPERUSER ACTIVITY LOGS (CLIENT FALLBACK)
+// ============================================================================
+
+export async function clientFetchActivityLogs(
+  token: string,
+  filter: ActivityLogFilter = {}
+): Promise<ActivityLogListResponse> {
+  assertSuperuserSessionToken(token);
+  const allLogs = readClientActivityLogsSync();
+
+  const todayStr = formatDateLocal(new Date());
+  const byCategory: Record<string, number> = {};
+  let todayCount = 0;
+  let criticalCount = 0;
+  let warningCount = 0;
+  let authFailedCount = 0;
+  let financeActionCount = 0;
+
+  for (const log of allLogs) {
+    byCategory[log.category] = (byCategory[log.category] || 0) + 1;
+    if (log.timestamp.slice(0, 10) === todayStr) todayCount += 1;
+    if (log.severity === 'critical') criticalCount += 1;
+    else if (log.severity === 'warning') warningCount += 1;
+    if (
+      log.category === 'autentikasi' &&
+      (log.action.includes('failed') || log.action.includes('forbidden') || log.severity === 'critical')
+    ) {
+      authFailedCount += 1;
+    }
+    if (log.category === 'keuangan') financeActionCount += 1;
+  }
+
+  let filtered = allLogs;
+  if (filter.category && filter.category !== 'all') {
+    filtered = filtered.filter((l) => l.category === filter.category);
+  }
+  if (filter.severity && filter.severity !== 'all') {
+    filtered = filtered.filter((l) => l.severity === filter.severity);
+  }
+  if (filter.actorRole && filter.actorRole !== 'all') {
+    filtered = filtered.filter((l) => l.actorRole === filter.actorRole);
+  }
+  if (filter.financeWorkspaceId && filter.financeWorkspaceId !== 'all') {
+    filtered = filtered.filter((l) => l.financeWorkspaceId === filter.financeWorkspaceId);
+  }
+  if (filter.startDate) {
+    filtered = filtered.filter((l) => l.timestamp.slice(0, 10) >= filter.startDate!);
+  }
+  if (filter.endDate) {
+    filtered = filtered.filter((l) => l.timestamp.slice(0, 10) <= filter.endDate!);
+  }
+  if (filter.search?.trim()) {
+    const q = filter.search.trim().toLowerCase();
+    filtered = filtered.filter(
+      (l) =>
+        l.summary.toLowerCase().includes(q) ||
+        l.action.toLowerCase().includes(q) ||
+        l.actorLabel.toLowerCase().includes(q) ||
+        (l.entityLabel || '').toLowerCase().includes(q) ||
+        (l.endpoint || '').toLowerCase().includes(q)
+    );
+  }
+
+  const limit = Math.max(1, Math.min(500, Number(filter.limit ?? 100)));
+  const offset = Math.max(0, Number(filter.offset ?? 0));
+  const paged = filtered.slice(offset, offset + limit);
+
+  return {
+    logs: paged,
+    total: filtered.length,
+    stats: {
+      totalAll: allLogs.length,
+      todayCount,
+      criticalCount,
+      warningCount,
+      authFailedCount,
+      financeActionCount,
+      byCategory,
+    },
+  };
+}
+
+export async function clientClearActivityLogs(
+  token: string,
+  pin: string
+): Promise<{ ok: boolean; clearedCount: number }> {
+  assertSuperuserSessionToken(token);
+  if (!(await verifySuperuserPinHash(pin))) {
+    throw new HttpApiError(401, 'PIN verifikasi tidak valid.');
+  }
+  const prev = readClientActivityLogsSync();
+  const clearedCount = prev.length;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : 'Browser Client';
+  const marker: ActivityLogEntry = {
+    id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: new Date().toISOString(),
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'backup_reset',
+    action: 'clear_activity_logs',
+    severity: 'critical',
+    summary: `Membersihkan ${clearedCount} entri log aktivitas sebelumnya`,
+    entityType: 'activity_logs',
+    httpMethod: 'DELETE',
+    endpoint: '/api/activity-logs',
+    ipAddress: 'local-browser',
+    userAgent: ua,
+    deviceSummary: ua.slice(0, 120),
+  };
+  writeClientActivityLogsSync([marker]);
+  return { ok: true, clearedCount };
+}
+
+export async function clientRecordExportPrintActivity(payload: {
+  action: string;
+  summary: string;
+  entityType?: string;
+  entityId?: string;
+  entityLabel?: string;
+  financeWorkspaceId?: FinanceWorkspaceId;
+  metadata?: Record<string, unknown>;
+  attendanceToken?: string;
+  financeToken?: string;
+}): Promise<void> {
+  const ctx = resolveClientActorContext(payload.attendanceToken, payload.financeToken);
+  appendClientActivityLog({
+    actorRole: ctx.actorRole,
+    actorLabel: ctx.actorLabel,
+    authMethod: ctx.authMethod,
+    financeWorkspaceId: payload.financeWorkspaceId ?? ctx.financeWorkspaceId,
+    category: 'ekspor_cetak',
+    action: payload.action,
+    severity: 'info',
+    summary: payload.summary,
+    entityType: payload.entityType,
+    entityId: payload.entityId,
+    entityLabel: payload.entityLabel,
+    httpMethod: 'POST',
+    endpoint: '/api/activity-logs',
+    metadata: payload.metadata,
+  });
+}
+

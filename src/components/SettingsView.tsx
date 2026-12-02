@@ -22,6 +22,7 @@ import {
   Trash2,
   Upload,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -30,12 +31,15 @@ import {
   calculateDurationHours,
   DEFAULT_MATRIX_COLORS,
   Employee,
+  FinanceWorkspaceColorTheme,
+  FinanceWorkspaceConfig,
   getShiftMembersForWeekday,
   HARI_WEEKDAYS,
   LateSettlement,
   MATRIX_COLOR_PRESETS,
   MatrixColorSettings,
   NavSection,
+  normalizeFinanceWorkspaces,
   normalizeMatrixColors,
   pickContrastTextColor,
   ResetDataMode,
@@ -47,16 +51,18 @@ import {
   restoreDatabaseBackup,
   updateAppSettings,
 } from '../services/attendanceService';
-import { changeAdminModePin } from '../services/payrollService';
+import { changeAdminModePin, resetAdminModePinToDefault } from '../services/payrollService';
 import { lockDatabaseSession } from '../services/databaseService';
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
 import { CompanyProfileView } from './CompanyProfileView';
+import { PinLockoutBanner, usePinCooldown } from './PinLockoutBanner';
 
 export type SettingsGroup =
   | 'semua'
   | 'shift'
   | 'identitas'
   | 'profil-perusahaan'
+  | 'keuangan-akun'
   | 'warna-matriks'
   | 'backup'
   | 'reset'
@@ -148,6 +154,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     text: string;
   } | null>(null);
 
+  // Dual Finance Workspaces (Akun 1 & Akun 2) config state
+  const [financeWorkspaces, setFinanceWorkspaces] = useState<FinanceWorkspaceConfig[]>(
+    () => normalizeFinanceWorkspaces(settings.financeWorkspaces)
+  );
+  const [savingFinWs, setSavingFinWs] = useState<boolean>(false);
+  const [finWsNotice, setFinWsNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   // Matrix Color state
   const [matrixColors, setMatrixColors] = useState<MatrixColorSettings>(() =>
     normalizeMatrixColors(settings.matrixColors)
@@ -168,7 +184,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Dual Admin Mode PIN change state (Absensi vs Keuangan)
+  // Multi-PIN Admin Mode change state (Absensi, Keuangan Akun 1, Keuangan Akun 2)
   const [currentAttPin, setCurrentAttPin] = useState<string>('');
   const [newAttPin, setNewAttPin] = useState<string>('');
   const [confirmAttPin, setConfirmAttPin] = useState<string>('');
@@ -187,7 +203,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     text: string;
   } | null>(null);
 
+  const [currentFin2Pin, setCurrentFin2Pin] = useState<string>('');
+  const [newFin2Pin, setNewFin2Pin] = useState<string>('');
+  const [confirmFin2Pin, setConfirmFin2Pin] = useState<string>('');
+  const [savingFin2Pin, setSavingFin2Pin] = useState<boolean>(false);
+  const [fin2PinNotice, setFin2PinNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   const [showPinFields, setShowPinFields] = useState<boolean>(false);
+  const [resettingPinTarget, setResettingPinTarget] = useState<
+    'attendance' | 'finance' | 'finance_2' | 'all' | null
+  >(null);
+  const [confirmResetPinTarget, setConfirmResetPinTarget] = useState<
+    'attendance' | 'finance' | 'finance_2' | 'all' | null
+  >(null);
+  const [superPinResetNotice, setSuperPinResetNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const resetPinInputRef = useRef<HTMLInputElement | null>(null);
+  const resetPinCooldown = usePinCooldown('admin_reset', {
+    onCooldownFinished: () => {
+      setResetModalError(null);
+      window.setTimeout(() => resetPinInputRef.current?.focus(), 40);
+    },
+  });
+  const changePinCooldown = usePinCooldown('admin_pin_change', {
+    onCooldownFinished: () => {
+      setAttPinNotice(null);
+      setFinPinNotice(null);
+      setFin2PinNotice(null);
+    },
+  });
 
   // Reset Data Sistem state
   const [resetModalMode, setResetModalMode] = useState<ResetDataMode | null>(null);
@@ -223,6 +272,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setMealAllowancePerDay(settings.mealAllowancePerDay ?? 10000);
     setCompanyName(settings.companyName || 'KARYAPRESENSI');
     setCompanySubtitle(settings.companySubtitle || 'HRIS PERUSAHAAN');
+    setFinanceWorkspaces(normalizeFinanceWorkspaces(settings.financeWorkspaces));
     setMatrixColors(normalizeMatrixColors(settings.matrixColors));
   }, [settings]);
 
@@ -345,6 +395,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
     } finally {
       setSavingIdentity(false);
+    }
+  };
+
+  const handleUpdateFinanceWorkspaceField = <K extends keyof FinanceWorkspaceConfig>(
+    id: 'akun_1' | 'akun_2',
+    field: K,
+    value: FinanceWorkspaceConfig[K]
+  ) => {
+    setFinanceWorkspaces((prev) =>
+      prev.map((ws) => {
+        if (ws.id !== id) return ws;
+        if (id === 'akun_1' && field === 'enabled') {
+          return { ...ws, enabled: true };
+        }
+        return { ...ws, [field]: value };
+      })
+    );
+    setFinWsNotice(null);
+  };
+
+  const handleSaveFinanceWorkspaces = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFinWsNotice(null);
+    const normalized = normalizeFinanceWorkspaces(financeWorkspaces).map((ws) => ({
+      ...ws,
+      name: ws.name.trim() || (ws.id === 'akun_1' ? 'Akun Keuangan 1' : 'Akun Keuangan 2'),
+      subtitle: ws.subtitle.trim(),
+      enabled: ws.id === 'akun_1' ? true : ws.enabled,
+    }));
+
+    setSavingFinWs(true);
+    try {
+      await updateAppSettings({ financeWorkspaces: normalized });
+      await onRefresh();
+      setFinWsNotice({
+        type: 'success',
+        text: 'Konfigurasi Akun Keuangan 1 & Akun Keuangan 2 berhasil disimpan.',
+      });
+    } catch (err) {
+      setFinWsNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan konfigurasi akun keuangan.',
+      });
+    } finally {
+      setSavingFinWs(false);
     }
   };
 
@@ -498,7 +596,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!currentAttPin.trim()) {
       setAttPinNotice({
         type: 'error',
-        text: 'Masukkan PIN Admin Absensi saat ini (atau Superuser) untuk verifikasi.',
+        text: 'Masukkan PIN Admin Absensi saat ini untuk verifikasi.',
       });
       return;
     }
@@ -518,6 +616,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
 
+    if (changePinCooldown.isLocked) {
+      return;
+    }
     setSavingAttPin(true);
     try {
       await changeAdminModePin({
@@ -525,6 +626,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         currentPin: currentAttPin.trim(),
         newPin: cleanNew,
       });
+      changePinCooldown.resetCooldown();
       setCurrentAttPin('');
       setNewAttPin('');
       setConfirmAttPin('');
@@ -533,9 +635,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         text: 'PIN Admin Absensi & Pengaturan berhasil diperbarui dan langsung berlaku.',
       });
     } catch (err) {
+      const msg = changePinCooldown.registerPinError(err, 'Gagal mengubah PIN Admin Absensi.');
       setAttPinNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mengubah PIN Admin Absensi.',
+        text: msg,
       });
     } finally {
       setSavingAttPin(false);
@@ -549,7 +652,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!currentFinPin.trim()) {
       setFinPinNotice({
         type: 'error',
-        text: 'Masukkan PIN Admin Keuangan saat ini (atau Superuser) untuk verifikasi.',
+        text: 'Masukkan PIN Admin Keuangan Akun 1 saat ini untuk verifikasi.',
       });
       return;
     }
@@ -557,18 +660,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (cleanNew.length < 4 || cleanNew.length > 20) {
       setFinPinNotice({
         type: 'error',
-        text: 'PIN Admin Keuangan baru minimal 4 karakter dan maksimal 20 karakter.',
+        text: 'PIN Admin Keuangan Akun 1 baru minimal 4 karakter dan maksimal 20 karakter.',
       });
       return;
     }
     if (cleanNew !== confirmFinPin.trim()) {
       setFinPinNotice({
         type: 'error',
-        text: 'Konfirmasi PIN Admin Keuangan baru tidak cocok.',
+        text: 'Konfirmasi PIN Admin Keuangan Akun 1 baru tidak cocok.',
       });
       return;
     }
 
+    if (changePinCooldown.isLocked) {
+      return;
+    }
     setSavingFinPin(true);
     try {
       await changeAdminModePin({
@@ -576,20 +682,133 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         currentPin: currentFinPin.trim(),
         newPin: cleanNew,
       });
+      changePinCooldown.resetCooldown();
       setCurrentFinPin('');
       setNewFinPin('');
       setConfirmFinPin('');
       setFinPinNotice({
         type: 'success',
-        text: 'PIN Admin Keuangan & Rekap Gaji berhasil diperbarui dan langsung berlaku.',
+        text: 'PIN Admin Keuangan Akun 1 berhasil diperbarui dan langsung berlaku.',
       });
     } catch (err) {
+      const msg = changePinCooldown.registerPinError(err, 'Gagal mengubah PIN Admin Keuangan Akun 1.');
       setFinPinNotice({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Gagal mengubah PIN Admin Keuangan.',
+        text: msg,
       });
     } finally {
       setSavingFinPin(false);
+    }
+  };
+
+  const handleChangeFinance2Pin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFin2PinNotice(null);
+
+    if (!currentFin2Pin.trim()) {
+      setFin2PinNotice({
+        type: 'error',
+        text: 'Masukkan PIN Admin Keuangan Akun 2 saat ini untuk verifikasi.',
+      });
+      return;
+    }
+    const cleanNew = newFin2Pin.trim();
+    if (cleanNew.length < 4 || cleanNew.length > 20) {
+      setFin2PinNotice({
+        type: 'error',
+        text: 'PIN Admin Keuangan Akun 2 baru minimal 4 karakter dan maksimal 20 karakter.',
+      });
+      return;
+    }
+    if (cleanNew !== confirmFin2Pin.trim()) {
+      setFin2PinNotice({
+        type: 'error',
+        text: 'Konfirmasi PIN Admin Keuangan Akun 2 baru tidak cocok.',
+      });
+      return;
+    }
+
+    if (changePinCooldown.isLocked) {
+      return;
+    }
+    setSavingFin2Pin(true);
+    try {
+      await changeAdminModePin({
+        target: 'finance_2',
+        currentPin: currentFin2Pin.trim(),
+        newPin: cleanNew,
+      });
+      changePinCooldown.resetCooldown();
+      setCurrentFin2Pin('');
+      setNewFin2Pin('');
+      setConfirmFin2Pin('');
+      setFin2PinNotice({
+        type: 'success',
+        text: 'PIN Admin Keuangan Akun 2 berhasil diperbarui dan langsung berlaku.',
+      });
+    } catch (err) {
+      const msg = changePinCooldown.registerPinError(err, 'Gagal mengubah PIN Admin Keuangan Akun 2.');
+      setFin2PinNotice({
+        type: 'error',
+        text: msg,
+      });
+    } finally {
+      setSavingFin2Pin(false);
+    }
+  };
+
+  const handleSuperuserResetPinToDefault = async (
+    target: 'attendance' | 'finance' | 'finance_2' | 'all'
+  ) => {
+    if (!isSuperuser) return;
+    setSuperPinResetNotice(null);
+    if (target === 'attendance' || target === 'all') setAttPinNotice(null);
+    if (target === 'finance' || target === 'all') setFinPinNotice(null);
+    if (target === 'finance_2' || target === 'all') setFin2PinNotice(null);
+
+    setResettingPinTarget(target);
+    try {
+      await resetAdminModePinToDefault(target);
+      changePinCooldown.resetCooldown();
+      setConfirmResetPinTarget(null);
+      if (target === 'attendance' || target === 'all') {
+        setCurrentAttPin('');
+        setNewAttPin('');
+        setConfirmAttPin('');
+      }
+      if (target === 'finance' || target === 'all') {
+        setCurrentFinPin('');
+        setNewFinPin('');
+        setConfirmFinPin('');
+      }
+      if (target === 'finance_2' || target === 'all') {
+        setCurrentFin2Pin('');
+        setNewFin2Pin('');
+        setConfirmFin2Pin('');
+      }
+      const successText =
+        target === 'all'
+          ? 'Seluruh PIN berhasil dikembalikan ke PIN default (Absensi: 1234, Keuangan 1: 123456, Keuangan 2: 654321).'
+          : target === 'attendance'
+            ? 'PIN Admin Absensi berhasil dikembalikan ke PIN default (1234).'
+            : target === 'finance_2'
+              ? 'PIN Admin Keuangan Akun 2 berhasil dikembalikan ke PIN default (654321).'
+              : 'PIN Admin Keuangan Akun 1 berhasil dikembalikan ke PIN default (123456).';
+      setSuperPinResetNotice({ type: 'success', text: successText });
+      if (target === 'attendance') setAttPinNotice({ type: 'success', text: successText });
+      if (target === 'finance') setFinPinNotice({ type: 'success', text: successText });
+      if (target === 'finance_2') setFin2PinNotice({ type: 'success', text: successText });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal mereset PIN kembali ke pengaturan default.';
+      setSuperPinResetNotice({ type: 'error', text: msg });
+      if (target === 'attendance') setAttPinNotice({ type: 'error', text: msg });
+      if (target === 'finance') setFinPinNotice({ type: 'error', text: msg });
+      if (target === 'finance_2') setFin2PinNotice({ type: 'error', text: msg });
+    } finally {
+      setResettingPinTarget(null);
     }
   };
 
@@ -699,8 +918,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setResetModalError(
         resetModalMode === 'attendance'
           ? 'Masukkan PIN Admin Absensi untuk memverifikasi reset data absensi.'
-          : 'Masukkan PIN Admin Keuangan atau Superuser untuk memverifikasi reset data menyeluruh.'
+          : 'Masukkan PIN Admin Keuangan untuk memverifikasi reset data menyeluruh.'
       );
+      return;
+    }
+
+    if (resetPinCooldown.isLocked) {
       return;
     }
 
@@ -710,6 +933,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         mode: resetModalMode,
         pin: resetPinInput.trim(),
       });
+      resetPinCooldown.resetCooldown();
       await onRefresh();
       setResetModalMode(null);
       setResetConfirmText('');
@@ -719,9 +943,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         text: result.message,
       });
     } catch (err) {
-      setResetModalError(
-        err instanceof Error ? err.message : 'Gagal menjalankan reset data aplikasi.'
+      const msg = resetPinCooldown.registerPinError(
+        err,
+        'Gagal menjalankan reset data aplikasi.'
       );
+      setResetModalError(msg);
+      setResetPinInput('');
     } finally {
       setResettingData(false);
     }
@@ -756,6 +983,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       label: 'Profil Perusahaan',
       desc: 'Logo, SIPA/NIB, alamat, pimpinan & cabang',
       icon: Landmark,
+    },
+    {
+      id: 'keuangan-akun',
+      label: 'Akun Keuangan (1 & 2)',
+      desc: 'Kelola 2 buku kas terpisah & status aktif',
+      icon: Wallet,
     },
     {
       id: 'warna-matriks',
@@ -793,6 +1026,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const showIdentitas = activeGroup === 'semua' || activeGroup === 'identitas';
   const showProfilPerusahaan = activeGroup === 'profil-perusahaan';
   const showProfilLauncherInAll = activeGroup === 'semua';
+  const showKeuanganAkun = activeGroup === 'semua' || activeGroup === 'keuangan-akun';
   const showWarnaMatriks = activeGroup === 'semua' || activeGroup === 'warna-matriks';
   const showBackup = activeGroup === 'semua' || activeGroup === 'backup';
   const showReset = activeGroup === 'semua' || activeGroup === 'reset';
@@ -1433,6 +1667,173 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           />
         )}
 
+        {/* KELOMPOK 2B: PENGATURAN 2 AKUN KEUANGAN TERPISAH */}
+        {showKeuanganAkun && (
+          <section className="surface-3d rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex items-start gap-3">
+              <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-white shrink-0">
+                <Wallet className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  Pengaturan Akun Keuangan Perusahaan (Akun 1 &amp; Akun 2)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Atur dua buku kas/keuangan dengan fitur identik namun data rekening, kategori, dan transaksi terpisah total satu sama lain.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveFinanceWorkspaces} className="p-4 sm:p-6 space-y-4">
+              {finWsNotice && (
+                <div
+                  className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+                    finWsNotice.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-800'
+                  }`}
+                >
+                  {finWsNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{finWsNotice.text}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {financeWorkspaces.map((ws) => {
+                  const isSecond = ws.id === 'akun_2';
+                  return (
+                    <div
+                      key={ws.id}
+                      className={`p-4 rounded-xl border space-y-3 ${
+                        ws.enabled
+                          ? 'bg-white border-slate-200'
+                          : 'bg-slate-50/80 border-slate-200 opacity-85'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 text-[10.5px] font-bold rounded border ${
+                              isSecond
+                                ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                            }`}
+                          >
+                            {isSecond ? 'AKUN 2' : 'AKUN 1'}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900">
+                            {isSecond ? 'Buku Keuangan Kedua' : 'Buku Keuangan Utama'}
+                          </span>
+                        </div>
+
+                        {isSecond ? (
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={ws.enabled}
+                              onChange={(e) =>
+                                handleUpdateFinanceWorkspaceField(
+                                  'akun_2',
+                                  'enabled',
+                                  e.target.checked
+                                )
+                              }
+                              className="rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
+                            />
+                            <span>{ws.enabled ? 'Aktif' : 'Nonaktif'}</span>
+                          </label>
+                        ) : (
+                          <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded">
+                            Selalu Aktif
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Nama Tampilan Akun
+                        </label>
+                        <input
+                          type="text"
+                          value={ws.name}
+                          onChange={(e) =>
+                            handleUpdateFinanceWorkspaceField(ws.id, 'name', e.target.value)
+                          }
+                          maxLength={40}
+                          placeholder={
+                            isSecond ? 'Akun Keuangan 2' : 'Akun Keuangan 1'
+                          }
+                          className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Subjudul / Deskripsi Unit
+                        </label>
+                        <input
+                          type="text"
+                          value={ws.subtitle}
+                          onChange={(e) =>
+                            handleUpdateFinanceWorkspaceField(
+                              ws.id,
+                              'subtitle',
+                              e.target.value
+                            )
+                          }
+                          maxLength={80}
+                          placeholder="Contoh: Operasional Cabang / Kas Proyek"
+                          className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Tema Warna Identitas
+                        </label>
+                        <select
+                          value={ws.colorTheme}
+                          onChange={(e) =>
+                            handleUpdateFinanceWorkspaceField(
+                              ws.id,
+                              'colorTheme',
+                              e.target.value as FinanceWorkspaceColorTheme
+                            )
+                          }
+                          className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        >
+                          <option value="emerald">Emerald (Hijau Korporat)</option>
+                          <option value="indigo">Indigo (Biru Nila)</option>
+                          <option value="blue">Blue (Biru Utama)</option>
+                          <option value="amber">Amber (Emas Hangat)</option>
+                        </select>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-slate-100">
+                <p className="text-[11.5px] text-slate-500">
+                  Masing-masing akun memiliki PIN akses terpisah yang dapat diubah pada bagian <strong>Keamanan &amp; PIN Admin</strong>.
+                </p>
+                <button
+                  type="submit"
+                  disabled={savingFinWs}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingFinWs ? 'Menyimpan...' : 'Simpan Pengaturan Akun Keuangan'}</span>
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
         {/* KELOMPOK 3: PENGATURAN WARNA MATRIKS */}
         {showWarnaMatriks && (
           <section className="surface-3d rounded-2xl overflow-hidden">
@@ -1984,7 +2385,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   4. Reset Data Aplikasi
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Pilih tingkat pembersihan data sesuai kebutuhan. Reset absensi diverifikasi dengan PIN Admin Absensi, sedangkan reset menyeluruh membutuhkan PIN Admin Keuangan atau Superuser.
+                  Pilih tingkat pembersihan data sesuai kebutuhan. Reset absensi diverifikasi dengan PIN Admin Absensi, sedangkan reset menyeluruh membutuhkan PIN Admin Keuangan.
                 </p>
               </div>
             </div>
@@ -2100,7 +2501,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     5. Keamanan &amp; PIN Akses Terpisah
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    PIN Absensi (bawaan: <code className="font-mono font-semibold text-slate-700">1234</code>) membuka fitur input/edit absensi, jadwal, profil &amp; Pengaturan. PIN Keuangan (bawaan: <code className="font-mono font-semibold text-slate-700">123456</code>) membuka Keuangan Perusahaan &amp; Rekap Gaji. Kedua PIN wajib berbeda.
+                    PIN Absensi, PIN Keuangan Akun 1, dan PIN Keuangan Akun 2 bersifat rahasia, terpisah secara independen, dan wajib berbeda satu sama lain.
                   </p>
                 </div>
               </div>
@@ -2180,22 +2581,170 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              {/* Two Independent PIN Change Forms */}
+              {(changePinCooldown.isLocked ||
+                changePinCooldown.justUnlocked ||
+                (changePinCooldown.remainingAttempts !== null &&
+                  changePinCooldown.remainingAttempts < 3)) && (
+                <PinLockoutBanner
+                  isLocked={changePinCooldown.isLocked}
+                  remainingMs={changePinCooldown.remainingMs}
+                  remainingSeconds={changePinCooldown.remainingSeconds}
+                  remainingAttempts={changePinCooldown.remainingAttempts}
+                  errorMessage={null}
+                  justUnlocked={changePinCooldown.justUnlocked}
+                />
+              )}
+
+              {isSuperuser && (
+                <div className="p-4 sm:p-5 rounded-xl border border-indigo-200 bg-gradient-to-br from-indigo-50 via-slate-50 to-amber-50/40 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-indigo-900 text-white text-[10px] font-bold uppercase tracking-wider">
+                        <ShieldCheck className="w-3 h-3 text-amber-300" />
+                        <span>Kontrol Khusus Superuser</span>
+                      </div>
+                      <h3 className="font-display text-sm font-bold text-slate-900">
+                        Reset PIN Kembali ke PIN Default
+                      </h3>
+                      <p className="text-xs text-slate-600">
+                        Khusus akun Superuser: kembalikan PIN Absensi, PIN Admin Keuangan 1, dan PIN Admin Keuangan 2 ke kombinasi default kapan saja.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {confirmResetPinTarget === 'all' ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={resettingPinTarget !== null}
+                            onClick={() => void handleSuperuserResetPinToDefault('all')}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl disabled:opacity-50 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>
+                              {resettingPinTarget === 'all'
+                                ? 'Mereset...'
+                                : 'Ya, Reset Semua PIN Default'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={resettingPinTarget !== null}
+                            onClick={() => setConfirmResetPinTarget(null)}
+                            className="inline-flex items-center px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={resettingPinTarget !== null}
+                          onClick={() => setConfirmResetPinTarget('all')}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-900 hover:bg-indigo-950 rounded-xl disabled:opacity-50 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+                          <span>Reset Semua PIN ke Default</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <div className="px-3 py-2 rounded-lg bg-white border border-indigo-100 flex items-center justify-between gap-2">
+                      <span className="text-slate-600 font-medium">PIN Absensi Default</span>
+                      <span className="font-mono font-bold text-slate-900 px-2 py-0.5 rounded bg-slate-100">
+                        1234
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 rounded-lg bg-white border border-indigo-100 flex items-center justify-between gap-2">
+                      <span className="text-slate-600 font-medium">PIN Keuangan 1 Default</span>
+                      <span className="font-mono font-bold text-slate-900 px-2 py-0.5 rounded bg-slate-100">
+                        123456
+                      </span>
+                    </div>
+                    <div className="px-3 py-2 rounded-lg bg-white border border-indigo-100 flex items-center justify-between gap-2">
+                      <span className="text-slate-600 font-medium">PIN Keuangan 2 Default</span>
+                      <span className="font-mono font-bold text-slate-900 px-2 py-0.5 rounded bg-slate-100">
+                        654321
+                      </span>
+                    </div>
+                  </div>
+
+                  {superPinResetNotice && (
+                    <div
+                      className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+                        superPinResetNotice.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border-red-200 text-red-800'
+                      }`}
+                    >
+                      {superPinResetNotice.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{superPinResetNotice.text}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Three Independent PIN Change Forms */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 {/* Form 1: PIN Absensi & Pengaturan */}
                 <form
                   onSubmit={handleChangeAttendancePin}
-                  className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-white space-y-4"
+                  className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-white space-y-4 lg:col-span-2"
                 >
-                  <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
                     <div>
                       <h3 className="font-display text-sm font-bold text-slate-900">
                         PIN Admin Absensi &amp; Pengaturan
                       </h3>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Untuk input/ubah absensi, jadwal shift &amp; libur, profil, dan membuka halaman Pengaturan. Bawaan: <span className="font-mono font-semibold text-slate-700">1234</span>.
+                        Untuk input/ubah absensi, jadwal shift &amp; libur, SP, profil, dan membuka halaman Pengaturan.
                       </p>
                     </div>
+                    {isSuperuser && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {confirmResetPinTarget === 'attendance' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={resettingPinTarget !== null}
+                              onClick={() => void handleSuperuserResetPinToDefault('attendance')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>
+                                {resettingPinTarget === 'attendance'
+                                  ? 'Mereset...'
+                                  : 'Reset ke 1234'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resettingPinTarget !== null}
+                              onClick={() => setConfirmResetPinTarget(null)}
+                              className="px-2 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={resettingPinTarget !== null}
+                            onClick={() => setConfirmResetPinTarget('attendance')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset Default (1234)</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {attPinNotice && (
@@ -2215,79 +2764,129 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   )}
 
-                  <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        PIN Absensi Saat Ini (atau Superuser)
+                        PIN Absensi Saat Ini
                       </label>
                       <input
                         type={showPinFields ? 'text' : 'password'}
                         inputMode="numeric"
                         autoComplete="off"
+                        disabled={changePinCooldown.isLocked || savingAttPin}
                         value={currentAttPin}
                         onChange={(e) => setCurrentAttPin(e.target.value)}
-                        placeholder="Masukkan PIN absensi saat ini"
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        placeholder={
+                          changePinCooldown.isLocked
+                            ? `Tunggu ${changePinCooldown.remainingSeconds} detik...`
+                            : 'Masukkan PIN absensi saat ini'
+                        }
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
-                          PIN Absensi Baru
-                        </label>
-                        <input
-                          type={showPinFields ? 'text' : 'password'}
-                          inputMode="numeric"
-                          autoComplete="new-password"
-                          value={newAttPin}
-                          onChange={(e) => setNewAttPin(e.target.value)}
-                          placeholder="Min. 4 karakter"
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Konfirmasi PIN Baru
-                        </label>
-                        <input
-                          type={showPinFields ? 'text' : 'password'}
-                          inputMode="numeric"
-                          autoComplete="new-password"
-                          value={confirmAttPin}
-                          onChange={(e) => setConfirmAttPin(e.target.value)}
-                          placeholder="Ulangi PIN baru"
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                        />
-                      </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        PIN Absensi Baru
+                      </label>
+                      <input
+                        type={showPinFields ? 'text' : 'password'}
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        disabled={changePinCooldown.isLocked || savingAttPin}
+                        value={newAttPin}
+                        onChange={(e) => setNewAttPin(e.target.value)}
+                        placeholder="Min. 4 karakter"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Konfirmasi PIN Baru
+                      </label>
+                      <input
+                        type={showPinFields ? 'text' : 'password'}
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        disabled={changePinCooldown.isLocked || savingAttPin}
+                        value={confirmAttPin}
+                        onChange={(e) => setConfirmAttPin(e.target.value)}
+                        placeholder="Ulangi PIN baru"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      />
                     </div>
                   </div>
 
                   <div className="flex justify-end pt-2 border-t border-slate-100">
                     <button
                       type="submit"
-                      disabled={savingAttPin}
-                      className="btn-3d-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 rounded-lg hover:from-blue-500 hover:to-blue-600 disabled:opacity-50 cursor-pointer"
+                      disabled={changePinCooldown.isLocked || savingAttPin}
+                      className="btn-3d-primary inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 rounded-lg hover:from-blue-500 hover:to-blue-600 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>{savingAttPin ? 'Menyimpan...' : 'Simpan PIN Absensi'}</span>
+                      <span>
+                        {changePinCooldown.isLocked
+                          ? `Tunggu ${changePinCooldown.remainingSeconds} dtk`
+                          : savingAttPin
+                            ? 'Menyimpan...'
+                            : 'Simpan PIN Absensi'}
+                      </span>
                     </button>
                   </div>
                 </form>
 
-                {/* Form 2: PIN Keuangan & Rekap Gaji */}
+                {/* Form 2: PIN Keuangan Akun 1 & Rekap Gaji */}
                 <form
                   onSubmit={handleChangeFinancePin}
                   className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-white space-y-4"
                 >
-                  <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                  <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
                     <div>
                       <h3 className="font-display text-sm font-bold text-slate-900">
-                        PIN Admin Keuangan &amp; Rekap Gaji
+                        PIN Admin {financeWorkspaces.find((w) => w.id === 'akun_1')?.name || 'Keuangan Akun 1'}
                       </h3>
                       <p className="text-[11px] text-slate-500 mt-0.5">
-                        Untuk membuka Keuangan Perusahaan, Rekap Gaji, serta verifikasi reset menyeluruh. Bawaan: <span className="font-mono font-semibold text-slate-700">123456</span>.
+                        Membuka buku keuangan Akun 1 &amp; Rekap Gaji secara terpisah.
                       </p>
                     </div>
+                    {isSuperuser && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {confirmResetPinTarget === 'finance' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={resettingPinTarget !== null}
+                              onClick={() => void handleSuperuserResetPinToDefault('finance')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>
+                                {resettingPinTarget === 'finance'
+                                  ? 'Mereset...'
+                                  : 'Reset ke 123456'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resettingPinTarget !== null}
+                              onClick={() => setConfirmResetPinTarget(null)}
+                              className="px-2 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={resettingPinTarget !== null}
+                            onClick={() => setConfirmResetPinTarget('finance')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset Default (123456)</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {finPinNotice && (
@@ -2310,31 +2909,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="space-y-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        PIN Keuangan Saat Ini (atau Superuser)
+                        PIN Keuangan Akun 1 Saat Ini
                       </label>
                       <input
                         type={showPinFields ? 'text' : 'password'}
                         inputMode="numeric"
                         autoComplete="off"
+                        disabled={changePinCooldown.isLocked || savingFinPin}
                         value={currentFinPin}
                         onChange={(e) => setCurrentFinPin(e.target.value)}
-                        placeholder="Masukkan PIN keuangan saat ini"
-                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        placeholder={
+                          changePinCooldown.isLocked
+                            ? `Tunggu ${changePinCooldown.remainingSeconds} detik...`
+                            : 'Masukkan PIN Akun 1 saat ini'
+                        }
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                       />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
-                          PIN Keuangan Baru
+                          PIN Baru
                         </label>
                         <input
                           type={showPinFields ? 'text' : 'password'}
                           inputMode="numeric"
                           autoComplete="new-password"
+                          disabled={changePinCooldown.isLocked || savingFinPin}
                           value={newFinPin}
                           onChange={(e) => setNewFinPin(e.target.value)}
                           placeholder="Min. 4 karakter"
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                         />
                       </div>
                       <div>
@@ -2345,10 +2950,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           type={showPinFields ? 'text' : 'password'}
                           inputMode="numeric"
                           autoComplete="new-password"
+                          disabled={changePinCooldown.isLocked || savingFinPin}
                           value={confirmFinPin}
                           onChange={(e) => setConfirmFinPin(e.target.value)}
                           placeholder="Ulangi PIN baru"
-                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                         />
                       </div>
                     </div>
@@ -2357,11 +2963,161 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="flex justify-end pt-2 border-t border-slate-100">
                     <button
                       type="submit"
-                      disabled={savingFinPin}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer"
+                      disabled={changePinCooldown.isLocked || savingFinPin}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>{savingFinPin ? 'Menyimpan...' : 'Simpan PIN Keuangan'}</span>
+                      <span>
+                        {changePinCooldown.isLocked
+                          ? `Tunggu ${changePinCooldown.remainingSeconds} dtk`
+                          : savingFinPin
+                            ? 'Menyimpan...'
+                            : 'Simpan PIN Akun 1'}
+                      </span>
+                    </button>
+                  </div>
+                </form>
+
+                {/* Form 3: PIN Keuangan Akun 2 & Rekap Gaji */}
+                <form
+                  onSubmit={handleChangeFinance2Pin}
+                  className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-white space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-slate-900">
+                        PIN Admin {financeWorkspaces.find((w) => w.id === 'akun_2')?.name || 'Keuangan Akun 2'}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Membuka buku keuangan terpisah Akun 2 &amp; Rekap Gaji.
+                      </p>
+                    </div>
+                    {isSuperuser && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {confirmResetPinTarget === 'finance_2' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={resettingPinTarget !== null}
+                              onClick={() => void handleSuperuserResetPinToDefault('finance_2')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>
+                                {resettingPinTarget === 'finance_2'
+                                  ? 'Mereset...'
+                                  : 'Reset ke 654321'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resettingPinTarget !== null}
+                              onClick={() => setConfirmResetPinTarget(null)}
+                              className="px-2 py-1.5 text-[11px] font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={resettingPinTarget !== null}
+                            onClick={() => setConfirmResetPinTarget('finance_2')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 rounded-lg cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Reset Default (654321)</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {fin2PinNotice && (
+                    <div
+                      className={`p-3 rounded-lg border text-xs flex items-center gap-2 ${
+                        fin2PinNotice.type === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border-red-200 text-red-800'
+                      }`}
+                    >
+                      {fin2PinNotice.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{fin2PinNotice.text}</span>
+                    </div>
+                  )}
+
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        PIN Keuangan Akun 2 Saat Ini
+                      </label>
+                      <input
+                        type={showPinFields ? 'text' : 'password'}
+                        inputMode="numeric"
+                        autoComplete="off"
+                        disabled={changePinCooldown.isLocked || savingFin2Pin}
+                        value={currentFin2Pin}
+                        onChange={(e) => setCurrentFin2Pin(e.target.value)}
+                        placeholder={
+                          changePinCooldown.isLocked
+                            ? `Tunggu ${changePinCooldown.remainingSeconds} detik...`
+                            : 'Masukkan PIN Akun 2 saat ini'
+                        }
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          PIN Baru
+                        </label>
+                        <input
+                          type={showPinFields ? 'text' : 'password'}
+                          inputMode="numeric"
+                          autoComplete="new-password"
+                          disabled={changePinCooldown.isLocked || savingFin2Pin}
+                          value={newFin2Pin}
+                          onChange={(e) => setNewFin2Pin(e.target.value)}
+                          placeholder="Min. 4 karakter"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Konfirmasi PIN Baru
+                        </label>
+                        <input
+                          type={showPinFields ? 'text' : 'password'}
+                          inputMode="numeric"
+                          autoComplete="new-password"
+                          disabled={changePinCooldown.isLocked || savingFin2Pin}
+                          value={confirmFin2Pin}
+                          onChange={(e) => setConfirmFin2Pin(e.target.value)}
+                          placeholder="Ulangi PIN baru"
+                          className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-2 border-t border-slate-100">
+                    <button
+                      type="submit"
+                      disabled={changePinCooldown.isLocked || savingFin2Pin}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-indigo-700 rounded-lg hover:bg-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>
+                        {changePinCooldown.isLocked
+                          ? `Tunggu ${changePinCooldown.remainingSeconds} dtk`
+                          : savingFin2Pin
+                            ? 'Menyimpan...'
+                            : 'Simpan PIN Akun 2'}
+                      </span>
                     </button>
                   </div>
                 </form>
@@ -2475,12 +3231,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 </div>
 
-                {resetModalError && (
-                  <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>{resetModalError}</span>
-                  </div>
-                )}
+                <PinLockoutBanner
+                  isLocked={resetPinCooldown.isLocked}
+                  remainingMs={resetPinCooldown.remainingMs}
+                  remainingSeconds={resetPinCooldown.remainingSeconds}
+                  remainingAttempts={resetPinCooldown.remainingAttempts}
+                  errorMessage={resetModalError}
+                  justUnlocked={resetPinCooldown.justUnlocked}
+                />
 
                 <div>
                   <label
@@ -2507,28 +3265,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     {resetModalMode === 'attendance'
                       ? 'Verifikasi PIN Admin Absensi'
-                      : 'Verifikasi PIN Admin Keuangan / Superuser'}
+                      : 'Verifikasi PIN Admin Keuangan'}
                   </label>
                   <div className="relative">
                     <input
+                      ref={resetPinInputRef}
                       id="reset-admin-pin"
                       type={showResetPin ? 'text' : 'password'}
                       inputMode="numeric"
                       autoComplete="off"
+                      disabled={resetPinCooldown.isLocked || resettingData}
                       value={resetPinInput}
                       onChange={(e) => setResetPinInput(e.target.value)}
                       placeholder={
-                        resetModalMode === 'attendance'
-                          ? 'Masukkan PIN Admin Absensi'
-                          : 'Masukkan PIN Admin Keuangan / Superuser'
+                        resetPinCooldown.isLocked
+                          ? `Tunggu ${resetPinCooldown.remainingSeconds} detik...`
+                          : resetModalMode === 'attendance'
+                            ? 'Masukkan PIN Admin Absensi'
+                            : 'Masukkan PIN Admin Keuangan'
                       }
-                      className="w-full min-h-[44px] pl-3.5 pr-11 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      className="w-full min-h-[44px] pl-3.5 pr-11 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                     />
                     <button
                       type="button"
+                      disabled={resetPinCooldown.isLocked}
                       onClick={() => setShowResetPin((prev) => !prev)}
                       aria-label={showResetPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-slate-700 disabled:opacity-40 cursor-pointer"
                     >
                       {showResetPin ? (
                         <EyeOff className="w-4 h-4" />
@@ -2550,12 +3313,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled={resettingData}
-                    className={`w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-semibold text-white rounded-xl sm:rounded-lg disabled:opacity-50 inline-flex items-center justify-center gap-1.5 cursor-pointer ${submitBg}`}
+                    disabled={resettingData || resetPinCooldown.isLocked}
+                    className={`w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-4 py-2 text-xs font-semibold text-white rounded-xl sm:rounded-lg disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 cursor-pointer tabular-nums ${submitBg}`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>
-                      {resettingData ? 'Mereset Data...' : `Jalankan ${meta.buttonLabel}`}
+                      {resetPinCooldown.isLocked
+                        ? `Tunggu ${resetPinCooldown.remainingSeconds} dtk...`
+                        : resettingData
+                          ? 'Mereset Data...'
+                          : `Jalankan ${meta.buttonLabel}`}
                     </span>
                   </button>
                 </div>

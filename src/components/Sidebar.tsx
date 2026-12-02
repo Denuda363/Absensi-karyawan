@@ -18,8 +18,9 @@ import {
   ChevronRight,
   BookOpen,
   FileWarning,
+  ScrollText,
 } from 'lucide-react';
-import { NavSection } from '../types';
+import { FinanceWorkspaceAccess, NavSection } from '../types';
 import { PWAInstallButton } from './PWAInstallControls';
 
 interface SidebarProps {
@@ -32,7 +33,11 @@ interface SidebarProps {
   companyLogo?: string;
   isAttendanceAdmin: boolean;
   isFinanceAdmin: boolean;
-  onOpenAdminModeModal: (scope?: 'auto' | 'attendance' | 'finance') => void;
+  isSuperuser?: boolean;
+  financeWorkspaceAccess?: FinanceWorkspaceAccess | null;
+  onOpenAdminModeModal: (
+    scope?: 'auto' | 'attendance' | 'finance' | 'finance_1' | 'finance_2'
+  ) => void;
   onExitAdminRole: (role: 'attendance' | 'finance' | 'all') => void;
 }
 
@@ -68,6 +73,7 @@ const NAV_GROUPS: {
     groupLabel: 'Organisasi & Sistem',
     items: [
       { id: 'panduan', label: 'Panduan Pengguna', icon: BookOpen },
+      { id: 'log-aktivitas', label: 'Log Aktivitas', icon: ScrollText },
       { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
     ],
   },
@@ -90,17 +96,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
   companyLogo,
   isAttendanceAdmin,
   isFinanceAdmin,
+  isSuperuser = false,
+  financeWorkspaceAccess = null,
   onOpenAdminModeModal,
   onExitAdminRole,
 }) => {
   const hasAnyAdmin = isAttendanceAdmin || isFinanceAdmin;
+  const financeRoleTitle =
+    financeWorkspaceAccess === 'akun_2'
+      ? 'Admin Keuangan 2 Aktif'
+      : 'Admin Keuangan Aktif';
+  const financeRoleSub =
+    financeWorkspaceAccess === 'akun_2'
+      ? 'Keuangan Akun 2 & Rekap Gaji'
+      : 'Keuangan & Rekap Gaji';
   const adminStatusTitle =
     isAttendanceAdmin && isFinanceAdmin
       ? 'Admin Absensi & Keuangan'
       : isAttendanceAdmin
         ? 'Admin Absensi Aktif'
         : isFinanceAdmin
-          ? 'Admin Keuangan Aktif'
+          ? financeRoleTitle
           : 'Mode Biasa';
   const adminStatusSub =
     isAttendanceAdmin && isFinanceAdmin
@@ -108,7 +124,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       : isAttendanceAdmin
         ? 'Input Absensi, SP, Shift & Pengaturan'
         : isFinanceAdmin
-          ? 'Keuangan & Rekap Gaji'
+          ? financeRoleSub
           : 'Hanya Lihat · Operasional Harian';
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -230,6 +246,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {NAV_GROUPS.map((group, groupIndex) => {
           const visibleItems = group.items.filter((item) => {
+            if (item.id === 'log-aktivitas') {
+              return isSuperuser === true;
+            }
             if (item.id === 'pengaturan' || item.id === 'surat-peringatan') {
               return isAttendanceAdmin;
             }
@@ -269,6 +288,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     item.id === 'rekap-gaji' ||
                     item.id === 'keuangan' ||
                     item.id === 'surat-peringatan' ||
+                    item.id === 'log-aktivitas' ||
                     item.id === 'pengaturan';
                   const badgeCount =
                     item.id === 'matriks' && unloggedTodayCount > 0

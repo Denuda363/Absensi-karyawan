@@ -1,5 +1,6 @@
 {
   "adminPinSha256": "8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92",
+  "adminPin2Sha256": "481f6cc0511143ccdd7e2d1b1b94faf0a700a8b49cd13922a70b5ae28acaa8c5",
   "attendancePinSha256": "03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4",
-  "updatedAt": "2026-11-23T08:29:03.51+00:00"
+  "updatedAt": "2026-12-01T09:33:41.494+00:00"
 }

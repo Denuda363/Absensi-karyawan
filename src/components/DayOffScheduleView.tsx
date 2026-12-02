@@ -147,7 +147,7 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   const openScheduleModal = (emp: Employee) => {
     if (!isAttendanceAdmin) {
       setPageError(
-        'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk mengubah jadwal libur.'
+        'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk mengubah jadwal libur.'
       );
       return;
     }

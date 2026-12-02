@@ -39,6 +39,7 @@ import {
 import { exportWarningLetterToPdf } from '../utils/pdfWarningLetterExport';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
 import { SearchableEmployeeSelect } from './SearchableEmployeeSelect';
+import { recordExportPrintActivity } from '../services/activityLogService';
 
 interface SuratPeringatanViewProps {
   employees: Employee[];
@@ -693,6 +694,20 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
   };
 
   const handlePrint = () => {
+    recordExportPrintActivity({
+      action: 'print_warning_letter',
+      summary: `Mencetak Surat Peringatan (${level}) No. ${letterNumber || '-'} untuk ${employeeName || 'Karyawan'} (${activePaperSpec.shortLabel}).`,
+      entityType: 'warning_letter',
+      entityId: editingId || undefined,
+      entityLabel: `${level} - ${employeeName || 'Karyawan'}`,
+      metadata: {
+        format: 'print',
+        level,
+        letterNumber,
+        employeeName,
+        paperSize: activePaperSpec.shortLabel,
+      },
+    });
     window.print();
   };
 
@@ -715,6 +730,20 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
         paperWidthMm: activePaperSpec.widthMm,
         paperHeightMm: activePaperSpec.heightMm,
         paddingPx: activePaperSpec.screenPaddingPx,
+      });
+      recordExportPrintActivity({
+        action: 'print_warning_letter',
+        summary: `Mengekspor PDF Surat Peringatan (${level}) No. ${letterNumber || '-'} untuk ${employeeName || 'Karyawan'} (${activePaperSpec.shortLabel}).`,
+        entityType: 'warning_letter',
+        entityId: editingId || undefined,
+        entityLabel: `${level} - ${employeeName || 'Karyawan'}`,
+        metadata: {
+          format: 'pdf',
+          level,
+          letterNumber,
+          employeeName,
+          paperSize: activePaperSpec.shortLabel,
+        },
       });
     } catch (err) {
       setFeedback({

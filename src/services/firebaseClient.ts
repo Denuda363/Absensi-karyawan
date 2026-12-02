@@ -67,6 +67,10 @@ export const FIREBASE_APPLET_META = {
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'assyfachanel99@gmail.com';
 export const DEFAULT_ADMIN_PIN_SHA256 =
   '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92';
+export const DEFAULT_FINANCE_2_PIN_SHA256 =
+  '481f6cc0511143ccdd7e2d1b1b94faf0a700a8b49cd13922a70b5ae28acaa8c5';
+const LEGACY_INVALID_FINANCE_2_PIN_SHA256 =
+  'c88e9c67041a74e0357befdff93f87dde090421464db228f1be7b1b32227f3e4';
 export const DEFAULT_ATTENDANCE_PIN_SHA256 =
   '03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4';
 
@@ -465,6 +469,7 @@ function buildAttendanceDocData(rec: AttendanceRecord, ownerUid: string, existin
     notes: packNotesWithShift(String(rec.notes || ''), rec.shiftName),
     lateReason: String(rec.lateReason || '').trim().slice(0, 300),
     lateProofPhoto: sanitizeProofPhotoDataUrl(rec.lateProofPhoto),
+    sickNotePhoto: sanitizeProofPhotoDataUrl(rec.sickNotePhoto),
     latePermitReason: String(rec.latePermitReason || '').slice(0, 200),
     latePermitEstimatedArrival: normalizeTime(rec.latePermitEstimatedArrival, ''),
     latePermitApprovedBy: String(rec.latePermitApprovedBy || '').slice(0, 100),
@@ -792,6 +797,7 @@ export interface AutoInitFirestorePayload {
   financeTransfers?: FinanceTransfer[];
   securityConfig?: {
     adminPinSha256: string;
+    adminPin2Sha256?: string;
     attendancePinSha256?: string;
     databasePinSha256?: string;
   };
@@ -1187,6 +1193,15 @@ export async function autoInitializeFirestoreCollections(
         /^[a-f0-9]{64}$/i.test(payload.securityConfig.adminPinSha256)
           ? payload.securityConfig.adminPinSha256.toLowerCase()
           : DEFAULT_ADMIN_PIN_SHA256;
+      const rawPin2 =
+        payload.securityConfig?.adminPin2Sha256 &&
+        /^[a-f0-9]{64}$/i.test(payload.securityConfig.adminPin2Sha256)
+          ? payload.securityConfig.adminPin2Sha256.toLowerCase()
+          : '';
+      const adminPin2 =
+        rawPin2 && rawPin2 !== LEGACY_INVALID_FINANCE_2_PIN_SHA256
+          ? rawPin2
+          : DEFAULT_FINANCE_2_PIN_SHA256;
       const attendancePin =
         payload.securityConfig?.attendancePinSha256 &&
         /^[a-f0-9]{64}$/i.test(payload.securityConfig.attendancePinSha256)
@@ -1200,6 +1215,7 @@ export async function autoInitializeFirestoreCollections(
       await setDoc(secRef, {
         id: 'primary',
         adminPinSha256: adminPin,
+        adminPin2Sha256: adminPin2,
         attendancePinSha256: attendancePin,
         databasePinSha256: dbPin,
         updatedAt: serverTimestamp(),
@@ -1233,7 +1249,7 @@ export interface PulledFirestoreState {
   financeCategories: FinanceCategory[];
   financeTransactions: FinanceTransaction[];
   financeTransfers: FinanceTransfer[];
-  securityConfig: { adminPinSha256: string; attendancePinSha256?: string; databasePinSha256?: string } | null;
+  securityConfig: { adminPinSha256: string; adminPin2Sha256?: string; attendancePinSha256?: string; databasePinSha256?: string } | null;
 }
 
 export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState> {
@@ -1305,6 +1321,7 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
         notes: unpacked.notes,
         lateReason: x.lateReason ? String(x.lateReason) : undefined,
         lateProofPhoto: x.lateProofPhoto ? sanitizeProofPhotoDataUrl(String(x.lateProofPhoto)) || undefined : undefined,
+        sickNotePhoto: x.sickNotePhoto ? sanitizeProofPhotoDataUrl(String(x.sickNotePhoto)) || undefined : undefined,
         latePermitReason: x.latePermitReason ? String(x.latePermitReason) : undefined,
         latePermitEstimatedArrival: x.latePermitEstimatedArrival
           ? String(x.latePermitEstimatedArrival)
@@ -1586,14 +1603,22 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     handleFirestoreError(error, OperationType.LIST, 'financeTransfers');
   }
 
-  let securityConfig: { adminPinSha256: string; attendancePinSha256?: string; databasePinSha256?: string } | null = null;
+  let securityConfig: { adminPinSha256: string; adminPin2Sha256?: string; attendancePinSha256?: string; databasePinSha256?: string } | null = null;
   try {
     const snap = await getDoc(doc(db, 'securityConfig', 'primary'));
     if (snap.exists()) {
       const x = snap.data();
       if (typeof x.adminPinSha256 === 'string' && /^[a-f0-9]{64}$/i.test(x.adminPinSha256)) {
+        const rawPin2 =
+          typeof x.adminPin2Sha256 === 'string' && /^[a-f0-9]{64}$/i.test(x.adminPin2Sha256)
+            ? x.adminPin2Sha256.toLowerCase()
+            : undefined;
         securityConfig = {
           adminPinSha256: x.adminPinSha256,
+          adminPin2Sha256:
+            rawPin2 === LEGACY_INVALID_FINANCE_2_PIN_SHA256
+              ? DEFAULT_FINANCE_2_PIN_SHA256
+              : rawPin2,
           attendancePinSha256:
             typeof x.attendancePinSha256 === 'string' && /^[a-f0-9]{64}$/i.test(x.attendancePinSha256)
               ? x.attendancePinSha256
@@ -1825,15 +1850,24 @@ export async function deleteFinanceTransferFromFirestore(transferId: string): Pr
 
 export async function syncSecurityConfigToFirestore(sec: {
   adminPinSha256: string;
+  adminPin2Sha256?: string;
   attendancePinSha256?: string;
   databasePinSha256?: string;
 }): Promise<void> {
   if (!getVerifiedCurrentUser()) return;
   const path = 'securityConfig/primary';
   try {
+    const rawPin2 =
+      sec.adminPin2Sha256 && /^[a-f0-9]{64}$/i.test(sec.adminPin2Sha256)
+        ? sec.adminPin2Sha256.toLowerCase()
+        : '';
     await setDoc(doc(db, 'securityConfig', 'primary'), {
       id: 'primary',
       adminPinSha256: sec.adminPinSha256,
+      adminPin2Sha256:
+        rawPin2 && rawPin2 !== LEGACY_INVALID_FINANCE_2_PIN_SHA256
+          ? rawPin2
+          : DEFAULT_FINANCE_2_PIN_SHA256,
       attendancePinSha256:
         sec.attendancePinSha256 && /^[a-f0-9]{64}$/i.test(sec.attendancePinSha256)
           ? sec.attendancePinSha256.toLowerCase()
@@ -2094,6 +2128,7 @@ export function subscribeFirestoreRealtime(
               notes: unpacked.notes,
               lateReason: x.lateReason ? String(x.lateReason) : undefined,
               lateProofPhoto: x.lateProofPhoto ? sanitizeProofPhotoDataUrl(String(x.lateProofPhoto)) || undefined : undefined,
+              sickNotePhoto: x.sickNotePhoto ? sanitizeProofPhotoDataUrl(String(x.sickNotePhoto)) || undefined : undefined,
               latePermitReason: x.latePermitReason ? String(x.latePermitReason) : undefined,
               latePermitEstimatedArrival: x.latePermitEstimatedArrival
                 ? String(x.latePermitEstimatedArrival)

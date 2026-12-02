@@ -19,6 +19,7 @@ export type NavSection =
   | 'rekap-gaji'
   | 'profil-perusahaan'
   | 'pengaturan'
+  | 'log-aktivitas'
   | 'panduan';
 
 export type AdminRoleScope = 'attendance' | 'finance' | 'both';
@@ -201,6 +202,75 @@ export function pickContrastTextColor(bgHex: string): string {
   return luminance > 0.62 ? '#0F172A' : '#FFFFFF';
 }
 
+export type FinanceWorkspaceId = 'akun_1' | 'akun_2';
+export type FinanceWorkspaceAccess = FinanceWorkspaceId | 'all';
+export type FinanceWorkspaceColorTheme = 'emerald' | 'indigo' | 'blue' | 'amber';
+
+export interface FinanceWorkspaceConfig {
+  id: FinanceWorkspaceId;
+  name: string;
+  subtitle: string;
+  enabled: boolean;
+  colorTheme: FinanceWorkspaceColorTheme;
+}
+
+export const DEFAULT_FINANCE_WORKSPACES: FinanceWorkspaceConfig[] = [
+  {
+    id: 'akun_1',
+    name: 'Akun Keuangan 1',
+    subtitle: 'Operasional Utama',
+    enabled: true,
+    colorTheme: 'emerald',
+  },
+  {
+    id: 'akun_2',
+    name: 'Akun Keuangan 2',
+    subtitle: 'Unit / Dana Khusus',
+    enabled: true,
+    colorTheme: 'indigo',
+  },
+];
+
+const VALID_FINANCE_COLOR_THEMES: readonly FinanceWorkspaceColorTheme[] = [
+  'emerald',
+  'indigo',
+  'blue',
+  'amber',
+];
+
+export function normalizeFinanceWorkspaces(
+  raw?: Partial<FinanceWorkspaceConfig>[] | null
+): FinanceWorkspaceConfig[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return DEFAULT_FINANCE_WORKSPACES.map((def) => {
+    const found = list.find((item) => item && item.id === def.id);
+    const theme =
+      found &&
+      typeof found.colorTheme === 'string' &&
+      (VALID_FINANCE_COLOR_THEMES as readonly string[]).includes(found.colorTheme)
+        ? (found.colorTheme as FinanceWorkspaceColorTheme)
+        : def.colorTheme;
+    return {
+      id: def.id,
+      name:
+        found && typeof found.name === 'string' && found.name.trim()
+          ? found.name.trim().slice(0, 50)
+          : def.name,
+      subtitle:
+        found && typeof found.subtitle === 'string' && found.subtitle.trim()
+          ? found.subtitle.trim().slice(0, 60)
+          : def.subtitle,
+      enabled:
+        def.id === 'akun_1'
+          ? true
+          : found && typeof found.enabled === 'boolean'
+            ? found.enabled
+            : def.enabled,
+      colorTheme: theme,
+    };
+  });
+}
+
 export interface AppSettings {
   companyName: string;
   companySubtitle: string;
@@ -209,6 +279,7 @@ export interface AppSettings {
   shifts: ShiftConfig[];
   companyProfile?: CompanyProfile;
   matrixColors?: MatrixColorSettings;
+  financeWorkspaces?: FinanceWorkspaceConfig[];
 }
 
 export type LateSettlementMethod = 'tambahan_jam_kerja' | 'potongan_gaji';
@@ -267,6 +338,7 @@ export interface AttendanceRecord {
   notes: string;
   lateReason?: string;
   lateProofPhoto?: string; // Compressed JPEG/PNG/WebP data URL
+  sickNotePhoto?: string; // Compressed JPEG/PNG/WebP data URL surat dokter/sakit
   latePermitReason?: string;
   latePermitEstimatedArrival?: string; // HH:mm
   latePermitApprovedBy?: string;
@@ -421,6 +493,7 @@ export type FinanceAccountKind = 'cash' | 'rekening';
 
 export interface FinanceAccount {
   id: string;
+  workspaceId?: FinanceWorkspaceId;
   name: string;
   kind: FinanceAccountKind;
   bankName: string;
@@ -432,6 +505,7 @@ export interface FinanceAccount {
 
 export interface FinanceCategory {
   id: string;
+  workspaceId?: FinanceWorkspaceId;
   name: string;
   type: FinanceTransactionType;
   description: string;
@@ -440,6 +514,7 @@ export interface FinanceCategory {
 
 export interface FinanceTransaction {
   id: string;
+  workspaceId?: FinanceWorkspaceId;
   date: string; // YYYY-MM-DD
   type: FinanceTransactionType;
   method: FinancePaymentMethod;
@@ -459,6 +534,7 @@ export interface FinanceTransaction {
 
 export interface FinanceTransfer {
   id: string;
+  workspaceId?: FinanceWorkspaceId;
   date: string; // YYYY-MM-DD
   fromAccountId: string;
   fromAccountName: string;
@@ -471,7 +547,19 @@ export interface FinanceTransfer {
   createdAt?: string;
 }
 
+export interface FinanceWorkspaceSummary {
+  workspaceId: FinanceWorkspaceId;
+  label: string;
+  totalIncome: number;
+  totalExpense: number;
+  netCashflow: number;
+  totalAccountBalance: number;
+  transactionCount: number;
+}
+
 export interface FinanceDatabaseState {
+  workspaceId?: FinanceWorkspaceAccess;
+  workspaceSummaries?: FinanceWorkspaceSummary[];
   accounts: FinanceAccount[];
   categories: FinanceCategory[];
   transactions: FinanceTransaction[];
@@ -1423,5 +1511,92 @@ export function packPayrollProfileNotes(
   })}]`;
   return cleanNotes ? `${cleanNotes} ${tag}` : tag;
 }
+
+export type ActivityLogCategory =
+  | 'autentikasi'
+  | 'karyawan'
+  | 'absensi'
+  | 'surat_peringatan'
+  | 'penggajian'
+  | 'keuangan'
+  | 'pengaturan'
+  | 'database'
+  | 'backup_reset'
+  | 'ekspor_cetak';
+
+export type ActivityLogSeverity = 'info' | 'warning' | 'critical';
+
+export type ActivityLogActorRole =
+  | 'biasa'
+  | 'admin_absensi'
+  | 'admin_keuangan_1'
+  | 'admin_keuangan_2'
+  | 'superuser'
+  | 'database_admin'
+  | 'payroll_admin'
+  | 'sistem';
+
+export interface ActivityLogFieldChange {
+  field: string;
+  label: string;
+  before: string;
+  after: string;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  timestamp: string;
+  category: ActivityLogCategory;
+  action: string;
+  summary: string;
+  severity: ActivityLogSeverity;
+  actorRole: ActivityLogActorRole;
+  actorLabel: string;
+  authMethod: string;
+  ipAddress: string;
+  userAgent: string;
+  deviceSummary: string;
+  entityType?: string;
+  entityId?: string;
+  entityLabel?: string;
+  financeWorkspaceId?: FinanceWorkspaceId;
+  httpMethod?: string;
+  endpoint?: string;
+  statusCode?: number;
+  changes?: ActivityLogFieldChange[];
+  beforeSnapshot?: Record<string, unknown> | null;
+  afterSnapshot?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ActivityLogFilter {
+  search?: string;
+  category?: ActivityLogCategory | 'all';
+  severity?: ActivityLogSeverity | 'all';
+  actorRole?: ActivityLogActorRole | 'all';
+  financeWorkspaceId?: FinanceWorkspaceId | 'all';
+  startDate?: string;
+  endDate?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface ActivityLogStats {
+  totalAll: number;
+  todayCount: number;
+  criticalCount: number;
+  warningCount: number;
+  authFailedCount: number;
+  financeActionCount: number;
+  byCategory: Record<string, number>;
+}
+
+export interface ActivityLogListResponse {
+  logs: ActivityLogEntry[];
+  total: number;
+  stats: ActivityLogStats;
+}
+
+
 
 

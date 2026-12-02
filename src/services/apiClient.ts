@@ -5,19 +5,37 @@ export class BackendUnavailableError extends Error {
   }
 }
 
+export interface HttpApiErrorMeta {
+  retryAfterSeconds?: number;
+  lockedUntil?: number;
+  remainingAttempts?: number;
+  maxAttempts?: number;
+}
+
 export class HttpApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  retryAfterSeconds?: number;
+  lockedUntil?: number;
+  remainingAttempts?: number;
+  maxAttempts?: number;
+  constructor(status: number, message: string, meta?: HttpApiErrorMeta) {
     super(message);
     this.name = 'HttpApiError';
     this.status = status;
+    this.retryAfterSeconds = meta?.retryAfterSeconds;
+    this.lockedUntil = meta?.lockedUntil;
+    this.remainingAttempts = meta?.remainingAttempts;
+    this.maxAttempts = meta?.maxAttempts;
   }
 }
 
 let clientDirectModeActive = false;
 
+import { FinanceWorkspaceAccess } from '../types';
+
 let activeAttendanceAdminToken: string | null = null;
 let activeFinanceAdminToken: string | null = null;
+let activeFinanceWorkspace: FinanceWorkspaceAccess | null = null;
 
 export function setAttendanceAdminToken(token: string | null): void {
   activeAttendanceAdminToken = token && token.trim() ? token.trim() : null;
@@ -35,9 +53,18 @@ export function getFinanceAdminToken(): string | null {
   return activeFinanceAdminToken;
 }
 
+export function setActiveFinanceWorkspace(ws: FinanceWorkspaceAccess | null): void {
+  activeFinanceWorkspace = ws;
+}
+
+export function getActiveFinanceWorkspace(): FinanceWorkspaceAccess | null {
+  return activeFinanceWorkspace;
+}
+
 export function clearAllAdminTokens(): void {
   activeAttendanceAdminToken = null;
   activeFinanceAdminToken = null;
+  activeFinanceWorkspace = null;
 }
 
 export function isClientDirectModeActive(): boolean {
@@ -101,12 +128,27 @@ export async function parseApiJsonResponse<T>(res: Response): Promise<T> {
 
   if (!res.ok) {
     const errObj =
-      parsed && typeof parsed === 'object' ? (parsed as { error?: unknown }) : {};
+      parsed && typeof parsed === 'object'
+        ? (parsed as {
+            error?: unknown;
+            retryAfterSeconds?: unknown;
+            lockedUntil?: unknown;
+            remainingAttempts?: unknown;
+            maxAttempts?: unknown;
+          })
+        : {};
     const errMsg =
       typeof errObj.error === 'string' && errObj.error.trim()
         ? errObj.error
         : `HTTP ${res.status}`;
-    throw new HttpApiError(res.status, errMsg);
+    throw new HttpApiError(res.status, errMsg, {
+      retryAfterSeconds:
+        typeof errObj.retryAfterSeconds === 'number' ? errObj.retryAfterSeconds : undefined,
+      lockedUntil: typeof errObj.lockedUntil === 'number' ? errObj.lockedUntil : undefined,
+      remainingAttempts:
+        typeof errObj.remainingAttempts === 'number' ? errObj.remainingAttempts : undefined,
+      maxAttempts: typeof errObj.maxAttempts === 'number' ? errObj.maxAttempts : undefined,
+    });
   }
 
   return parsed as T;

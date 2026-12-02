@@ -9,6 +9,7 @@ import {
   Clock,
   Download,
   FileSpreadsheet,
+  FileText,
   Plus,
   Printer,
   Search,
@@ -43,9 +44,11 @@ import {
   deleteLateSettlement,
 } from '../services/attendanceService';
 import { exportAttendanceMatrixToExcel } from '../utils/excelAttendanceExport';
+import { sanitizeProofPhotoDataUrl } from '../utils/imageCompression';
 import { SearchableEmployeeSelect } from './SearchableEmployeeSelect';
 import { Tilt3DCard } from './Tilt3DCard';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
+import { recordExportPrintActivity } from '../services/activityLogService';
 
 interface ReportsViewProps {
   employees: Employee[];
@@ -68,6 +71,11 @@ interface EmployeeMonthlySummary {
   terlambatCount: number;
   pulangCepatCount: number;
   izinTerlambatCount: number;
+  izinCount: number;
+  sakitCount: number;
+  sakitWithNoteCount: number;
+  sakitWithoutNoteCount: number;
+  sakitRecords: { record: AttendanceRecord; hasNote: boolean }[];
   izinSakitCount: number;
   alphaCount: number;
   totalWorkHours: number;
@@ -217,9 +225,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         const izinTerlambatCount = monthAtt.filter(
           (r) => r.status === 'izin_terlambat'
         ).length;
-        const izinSakitCount = monthAtt.filter(
-          (r) => r.status === 'izin' || r.status === 'sakit'
-        ).length;
+        const izinCount = monthAtt.filter((r) => r.status === 'izin').length;
+        const sakitRecords = monthAtt
+          .filter((r) => r.status === 'sakit')
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .map((r) => ({
+            record: r,
+            hasNote: Boolean(sanitizeProofPhotoDataUrl(r.sickNotePhoto)),
+          }));
+        const sakitCount = sakitRecords.length;
+        const sakitWithNoteCount = sakitRecords.filter((item) => item.hasNote).length;
+        const sakitWithoutNoteCount = sakitCount - sakitWithNoteCount;
+        const izinSakitCount = izinCount + sakitCount;
         const alphaCount = monthAtt.filter((r) => r.status === 'alpha').length;
 
         const totalWorkHours = monthAtt.reduce((acc, rec) => {
@@ -248,6 +265,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           terlambatCount,
           pulangCepatCount,
           izinTerlambatCount,
+          izinCount,
+          sakitCount,
+          sakitWithNoteCount,
+          sakitWithoutNoteCount,
+          sakitRecords,
           izinSakitCount,
           alphaCount,
           totalWorkHours: Math.round(totalWorkHours * 10) / 10,
@@ -277,6 +299,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       (acc, s) => acc + s.izinTerlambatCount,
       0
     );
+    const totalIzin = summaries.reduce((acc, s) => acc + s.izinCount, 0);
+    const totalSakit = summaries.reduce((acc, s) => acc + s.sakitCount, 0);
+    const totalSakitWithNote = summaries.reduce(
+      (acc, s) => acc + s.sakitWithNoteCount,
+      0
+    );
+    const totalSakitWithoutNote = summaries.reduce(
+      (acc, s) => acc + s.sakitWithoutNoteCount,
+      0
+    );
     const totalWorkHours = summaries.reduce((acc, s) => acc + s.totalWorkHours, 0);
     const totalOtHours = summaries.reduce(
       (acc, s) => acc + s.manualOvertimeHours,
@@ -287,6 +319,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       totalLate,
       totalPulangCepat,
       totalIzinTerlambat,
+      totalIzin,
+      totalSakit,
+      totalSakitWithNote,
+      totalSakitWithoutNote,
       totalWorkHours: Math.round(totalWorkHours * 10) / 10,
       totalOtHours: Math.round(totalOtHours * 10) / 10,
     };
@@ -735,7 +771,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const openSettlementModal = (employeeId?: string) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat laporan. Masuk Admin Absensi (PIN 1234) untuk mencatat cicilan atau potongan keterlambatan.'
+        'Mode Biasa hanya dapat melihat laporan. Masuk Mode Admin Absensi untuk mencatat cicilan atau potongan keterlambatan.'
       );
       return;
     }
@@ -922,7 +958,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const handleDeleteSettlement = async (settlement: LateSettlement) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat laporan. Masuk Admin Absensi (PIN 1234) untuk menghapus catatan keterlambatan.'
+        'Mode Biasa hanya dapat melihat laporan. Masuk Mode Admin Absensi untuk menghapus catatan keterlambatan.'
       );
       return;
     }
@@ -957,28 +993,51 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       'Izin Terlambat',
       'Terlambat',
       'Pulang Cepat',
-      'Izin/Sakit',
+      'Izin',
+      'Sakit (Total)',
+      'Sakit dengan surat sakit',
+      'Sakit tanpa surat sakit',
+      'Keterangan Sakit',
       'Alpha',
       'Total Jam Kerja',
       'Lembur (Jam)',
       'Kehadiran (%)',
     ];
-    const rows = summaries.map((s) => [
-      s.employee.employeeCode,
-      `"${s.employee.name.replace(/"/g, '""')}"`,
-      `"${s.employee.department.replace(/"/g, '""')}"`,
-      `"${formatOffDaysSummary(s.employee.offDays)}"`,
-      s.effectiveWorkDays,
-      s.hadirCount,
-      s.izinTerlambatCount,
-      s.terlambatCount,
-      s.pulangCepatCount,
-      s.izinSakitCount,
-      s.alphaCount,
-      s.totalWorkHours.toFixed(1),
-      s.manualOvertimeHours.toFixed(1),
-      `${s.attendancePct}%`,
-    ]);
+    const rows = summaries.map((s) => {
+      const sickNoteSummary =
+        s.sakitCount === 0
+          ? '-'
+          : [
+              s.sakitWithNoteCount > 0
+                ? `Sakit dengan surat sakit (${s.sakitWithNoteCount} hr)`
+                : '',
+              s.sakitWithoutNoteCount > 0
+                ? `Sakit tanpa surat sakit (${s.sakitWithoutNoteCount} hr)`
+                : '',
+            ]
+              .filter(Boolean)
+              .join('; ');
+      return [
+        s.employee.employeeCode,
+        `"${s.employee.name.replace(/"/g, '""')}"`,
+        `"${s.employee.department.replace(/"/g, '""')}"`,
+        `"${formatOffDaysSummary(s.employee.offDays)}"`,
+        s.effectiveWorkDays,
+        s.hadirCount,
+        s.izinTerlambatCount,
+        s.terlambatCount,
+        s.pulangCepatCount,
+        s.izinCount,
+        s.sakitCount,
+        s.sakitWithNoteCount,
+        s.sakitWithoutNoteCount,
+        `"${sickNoteSummary.replace(/"/g, '""')}"`,
+        s.alphaCount,
+        s.totalWorkHours.toFixed(1),
+        s.manualOvertimeHours.toFixed(1),
+        `${s.attendancePct}%`,
+      ];
+    });
     const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -989,6 +1048,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    recordExportPrintActivity({
+      action: 'export_report_csv',
+      summary: `Mengekspor CSV Rekap Kehadiran periode ${selectedMonth} (${summaries.length} karyawan, divisi: ${deptFilter}).`,
+      entityType: 'attendance_report',
+      entityId: selectedMonth,
+      entityLabel: `Rekap Kehadiran ${selectedMonth}`,
+      metadata: {
+        format: 'csv',
+        tab: 'kehadiran',
+        yearMonth: selectedMonth,
+        departmentFilter: deptFilter,
+        rowCount: summaries.length,
+      },
+    });
   };
 
   const handleExportLatenessCsv = () => {
@@ -1116,6 +1189,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    recordExportPrintActivity({
+      action: 'export_report_csv',
+      summary: `Mengekspor CSV Rekap Keterlambatan & Pulang Cepat periode ${selectedMonth} (${lateEmployeeSummaries.length} karyawan).`,
+      entityType: 'lateness_report',
+      entityId: selectedMonth,
+      entityLabel: `Rekap Telat ${selectedMonth}`,
+      metadata: {
+        format: 'csv',
+        tab: 'terlambat',
+        yearMonth: selectedMonth,
+        departmentFilter: deptFilter,
+        rowCount: lateEmployeeSummaries.length,
+      },
+    });
   };
 
   const companyProfile = settings?.companyProfile;
@@ -1279,7 +1366,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => {
+                recordExportPrintActivity({
+                  action: 'print_attendance_matrix',
+                  summary: `Mencetak / menyimpan PDF Laporan ${activeTab === 'kehadiran' ? 'Rekap Kehadiran' : 'Keterlambatan & Pulang Cepat'} periode ${selectedMonth}.`,
+                  entityType: 'attendance_report',
+                  entityId: selectedMonth,
+                  entityLabel: `Laporan ${activeTab} ${selectedMonth}`,
+                  metadata: {
+                    format: 'print',
+                    tab: activeTab,
+                    yearMonth: selectedMonth,
+                    departmentFilter: deptFilter,
+                  },
+                });
+                window.print();
+              }}
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
             >
               <Printer className="w-3.5 h-3.5" />
@@ -1325,6 +1427,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     companyName: settings?.companyName,
                     companySubtitle: settings?.companySubtitle,
                     companyProfile: settings?.companyProfile,
+                  });
+                  recordExportPrintActivity({
+                    action: 'export_attendance_excel',
+                    summary: `Mengekspor Excel Laporan Kehadiran periode ${selectedMonth} (${scopedEmployees.length} karyawan, divisi: ${deptFilter}).`,
+                    entityType: 'attendance_report',
+                    entityId: selectedMonth,
+                    entityLabel: `Laporan Excel ${selectedMonth}`,
+                    metadata: {
+                      format: 'xlsx',
+                      yearMonth: selectedMonth,
+                      departmentFilter: deptFilter,
+                      employeeCount: scopedEmployees.length,
+                    },
                   });
                 } catch (err) {
                   setErrorMessage(
@@ -1468,6 +1583,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 </div>
               </Tilt3DCard>
             </div>
+
+            <div className="relative mt-3 pt-3 border-t border-slate-800/80 print:border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-300 print:text-slate-700">
+                Rincian Izin &amp; Sakit ({formatIndonesianMonth(selectedMonth)}):
+              </span>
+              <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-900/90 print:bg-slate-100 border border-slate-700/80 print:border-slate-300 text-sky-300 print:text-sky-900">
+                  Izin: <strong>{aggregate.totalIzin} hr</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 print:bg-emerald-50 border border-emerald-700/60 print:border-emerald-200 text-emerald-300 print:text-emerald-800">
+                  Sakit dengan surat sakit: <strong>{aggregate.totalSakitWithNote} hr</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-950/70 print:bg-amber-50 border border-amber-700/60 print:border-amber-200 text-amber-300 print:text-amber-800">
+                  Sakit tanpa surat sakit: <strong>{aggregate.totalSakitWithoutNote} hr</strong>
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Monthly Attendance Table */}
@@ -1535,12 +1667,56 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-600 tabular-nums pt-0.5">
                         <span>
-                          Plg Cepat: <strong className="text-orange-700">{row.pulangCepatCount}</strong> · Izin Telat: <strong className="text-teal-700">{row.izinTerlambatCount}</strong> · Izin/Sakit: <strong className="text-sky-700">{row.izinSakitCount}</strong>
+                          Plg Cepat: <strong className="text-orange-700">{row.pulangCepatCount}</strong> · Izin Telat: <strong className="text-teal-700">{row.izinTerlambatCount}</strong> · Izin: <strong className="text-sky-700">{row.izinCount}</strong> · Sakit: <strong className="text-indigo-700">{row.sakitCount}</strong>
                         </span>
                         <span>
                           Kerja: <strong>{row.totalWorkHours.toFixed(1)}j</strong> · Lembur: <strong className="text-blue-700">{row.manualOvertimeHours.toFixed(1)}j</strong>
                         </span>
                       </div>
+
+                      {row.sakitCount > 0 && (
+                        <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-2.5 py-2 space-y-1.5">
+                          <div className="text-[11px] font-semibold text-slate-700">
+                            Keterangan Sakit:
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {row.sakitWithNoteCount > 0 && (
+                              <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                Sakit dengan surat sakit ({row.sakitWithNoteCount} hr)
+                              </span>
+                            )}
+                            {row.sakitWithoutNoteCount > 0 && (
+                              <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200">
+                                Sakit tanpa surat sakit ({row.sakitWithoutNoteCount} hr)
+                              </span>
+                            )}
+                          </div>
+                          {row.sakitRecords.some((item) => item.hasNote) && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {row.sakitRecords
+                                .filter((item) => item.hasNote)
+                                .map((item) => (
+                                  <button
+                                    key={item.record.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setPhotoPreviewModal({
+                                        title: `Surat Sakit · ${row.employee.name}`,
+                                        subtitle: `${formatIndonesianDate(item.record.date)} · Sakit dengan surat sakit`,
+                                        reason: item.record.notes || 'Sakit dengan surat sakit',
+                                        photoUrl: item.record.sickNotePhoto!,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 cursor-pointer"
+                                  >
+                                    <FileText className="w-3 h-3" />
+                                    <span>Surat {item.record.date.slice(8, 10)}/{item.record.date.slice(5, 7)}</span>
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1558,6 +1734,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         <th className="py-3 px-3 text-right">Terlambat</th>
                         <th className="py-3 px-3 text-right">Plg Cepat</th>
                         <th className="py-3 px-3 text-right">Izin/Sakit</th>
+                        <th className="py-3 px-4">Keterangan Sakit</th>
                         <th className="py-3 px-3 text-right">Alpha</th>
                         <th className="py-3 px-3 text-right">Jam Kerja</th>
                         <th className="py-3 px-3 text-right">Lembur</th>
@@ -1592,8 +1769,54 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           <td className="py-3 px-3 text-right font-mono text-xs font-semibold text-orange-700 tabular-nums">
                             {row.pulangCepatCount}
                           </td>
-                          <td className="py-3 px-3 text-right font-mono text-xs text-sky-700 tabular-nums">
+                          <td
+                            className="py-3 px-3 text-right font-mono text-xs text-sky-700 tabular-nums"
+                            title={`Izin: ${row.izinCount} hr · Sakit: ${row.sakitCount} hr`}
+                          >
                             {row.izinSakitCount}
+                          </td>
+                          <td className="py-3 px-4">
+                            {row.sakitCount === 0 ? (
+                              <span className="text-xs text-slate-400">—</span>
+                            ) : (
+                              <div className="space-y-1">
+                                {row.sakitWithNoteCount > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                                      Sakit dengan surat sakit ({row.sakitWithNoteCount} hr)
+                                    </span>
+                                    {row.sakitRecords
+                                      .filter((item) => item.hasNote)
+                                      .map((item) => (
+                                        <button
+                                          key={item.record.id}
+                                          type="button"
+                                          onClick={() =>
+                                            setPhotoPreviewModal({
+                                              title: `Surat Sakit · ${row.employee.name}`,
+                                              subtitle: `${formatIndonesianDate(item.record.date)} · Sakit dengan surat sakit`,
+                                              reason: item.record.notes || 'Sakit dengan surat sakit',
+                                              photoUrl: item.record.sickNotePhoto!,
+                                            })
+                                          }
+                                          title={`Lihat foto surat sakit tanggal ${item.record.date}`}
+                                          className="no-print inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded hover:bg-sky-100 cursor-pointer"
+                                        >
+                                          <FileText className="w-3 h-3" />
+                                          <span>{item.record.date.slice(8, 10)}/{item.record.date.slice(5, 7)}</span>
+                                        </button>
+                                      ))}
+                                  </div>
+                                )}
+                                {row.sakitWithoutNoteCount > 0 && (
+                                  <div>
+                                    <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                                      Sakit tanpa surat sakit ({row.sakitWithoutNoteCount} hr)
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-xs text-red-700 tabular-nums">
                             {row.alphaCount}
@@ -3160,7 +3383,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
             {photoPreviewModal.reason && (
               <div className="px-4 py-3 bg-amber-50 border-t border-amber-200 text-xs text-amber-950">
-                <span className="font-semibold">Alasan: </span>
+                <span className="font-semibold">Keterangan: </span>
                 {photoPreviewModal.reason}
               </div>
             )}

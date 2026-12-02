@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  ScrollText,
   Settings,
   ShieldCheck,
   Table2,
@@ -25,15 +26,18 @@ import {
   AppSettings,
   AttendanceRecord,
   Employee,
+  FinanceWorkspaceAccess,
   getTodayDateStr,
   isEmployeeOffDay,
   LateSettlement,
   NavSection,
+  normalizeFinanceWorkspaces,
   WarningLetter,
 } from './types';
 import { fetchDatabaseState } from './services/attendanceService';
 import {
   clearAllAdminTokens,
+  setActiveFinanceWorkspace,
   setAttendanceAdminToken,
   setFinanceAdminToken,
 } from './services/apiClient';
@@ -63,6 +67,7 @@ import { FinanceView } from './components/FinanceView';
 import { ShiftScheduleView } from './components/ShiftScheduleView';
 import { PanduanPenggunaView } from './components/PanduanPenggunaView';
 import { SuratPeringatanView } from './components/SuratPeringatanView';
+import { ActivityLogView } from './components/ActivityLogView';
 import { RealtimeClock } from './components/RealtimeClock';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallControls';
 import {
@@ -72,6 +77,7 @@ import {
   useNotificationCenterState,
 } from './components/NotificationCenter';
 import { PageTransitionStage } from './components/PageTransitionStage';
+import { PinLockoutBanner, usePinCooldown } from './components/PinLockoutBanner';
 
 const NAV_ICONS: Record<NavSection, React.ComponentType<{ className?: string }>> = {
   ringkasan: LayoutDashboard,
@@ -84,6 +90,7 @@ const NAV_ICONS: Record<NavSection, React.ComponentType<{ className?: string }>>
   'rekap-gaji': Wallet,
   'profil-perusahaan': Landmark,
   panduan: BookOpen,
+  'log-aktivitas': ScrollText,
   pengaturan: Settings,
 };
 
@@ -118,7 +125,7 @@ const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   },
   'rekap-gaji': {
     title: 'Rekap Gaji Karyawan',
-    subtitle: 'Data penggajian rahasia dilindungi otorisasi PIN Admin Keuangan / Superuser',
+    subtitle: 'Data penggajian rahasia dilindungi otorisasi PIN Admin Keuangan',
   },
   'profil-perusahaan': {
     title: 'Profil Perusahaan',
@@ -127,6 +134,10 @@ const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   panduan: {
     title: 'Panduan Pengguna',
     subtitle: 'Buku panduan operasional resmi siap cetak & jilid A4 — Penyusun & Developer: Denuda',
+  },
+  'log-aktivitas': {
+    title: 'Log Aktivitas Sistem',
+    subtitle: 'Jejak audit lengkap seluruh aktivitas pengguna, admin, transaksi, dan sistem',
   },
   pengaturan: {
     title: 'Pengaturan Sistem',
@@ -164,18 +175,29 @@ function AppWorkspace() {
     permission: deviceNotificationPermission,
   } = useNotificationCenterState();
 
-  // Mode Biasa (Hanya Lihat) vs Dual-PIN Mode Admin (Absensi & Pengaturan vs Keuangan & Gaji)
+  // Mode Biasa (Hanya Lihat) vs Multi-PIN Mode Admin (Absensi & Pengaturan vs Keuangan Akun 1 & Akun 2)
   const [attendanceToken, setAttendanceToken] = useState<string | null>(null);
   const [financeToken, setFinanceToken] = useState<string | null>(null);
+  const [financeWorkspaceAccess, setFinanceWorkspaceAccess] =
+    useState<FinanceWorkspaceAccess | null>(null);
   const [isSuperuserSession, setIsSuperuserSession] = useState<boolean>(false);
   const isAttendanceAdmin = Boolean(attendanceToken);
   const isFinanceAdmin = Boolean(financeToken);
   const [adminModalOpen, setAdminModalOpen] = useState<boolean>(false);
-  const [unlockScope, setUnlockScope] = useState<'auto' | 'attendance' | 'finance'>('auto');
+  const [unlockScope, setUnlockScope] = useState<
+    'auto' | 'attendance' | 'finance' | 'finance_1' | 'finance_2'
+  >('auto');
   const [adminPinInput, setAdminPinInput] = useState<string>('');
   const [showAdminPin, setShowAdminPin] = useState<boolean>(false);
   const [unlockingAdmin, setUnlockingAdmin] = useState<boolean>(false);
   const [adminPinError, setAdminPinError] = useState<string | null>(null);
+  const adminPinInputRef = useRef<HTMLInputElement | null>(null);
+  const adminPinCooldown = usePinCooldown('admin_unlock', {
+    onCooldownFinished: () => {
+      setAdminPinError(null);
+      window.setTimeout(() => adminPinInputRef.current?.focus(), 40);
+    },
+  });
 
   useEffect(() => {
     setAttendanceAdminToken(attendanceToken);
@@ -184,6 +206,10 @@ function AppWorkspace() {
   useEffect(() => {
     setFinanceAdminToken(financeToken);
   }, [financeToken]);
+
+  useEffect(() => {
+    setActiveFinanceWorkspace(financeWorkspaceAccess);
+  }, [financeWorkspaceAccess]);
 
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [activeDbEngine, setActiveDbEngine] = useState<string>(
@@ -307,18 +333,22 @@ function AppWorkspace() {
   }, [employees, attendanceRecords]);
 
   const handleOpenAdminModeModal = useCallback(
-    (scope: 'auto' | 'attendance' | 'finance' = 'auto') => {
+    (scope: 'auto' | 'attendance' | 'finance' | 'finance_1' | 'finance_2' = 'auto') => {
       setUnlockScope(scope);
       setAdminPinInput('');
       setAdminPinError(null);
       setShowAdminPin(false);
+      adminPinCooldown.syncFromStorage();
       setAdminModalOpen(true);
     },
-    []
+    [adminPinCooldown]
   );
 
   const handleUnlockAdminMode = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (adminPinCooldown.isLocked) {
+      return;
+    }
     if (!adminPinInput.trim()) {
       setAdminPinError('Masukkan PIN Mode Admin terlebih dahulu.');
       return;
@@ -327,6 +357,7 @@ function AppWorkspace() {
     setAdminPinError(null);
     try {
       const res = await unlockAdminModeWithPin(adminPinInput.trim(), unlockScope);
+      adminPinCooldown.resetCooldown();
       const nextAttToken =
         res.attendanceToken ||
         (res.role === 'attendance' || res.role === 'both' ? res.token : null);
@@ -343,13 +374,20 @@ function AppWorkspace() {
       }
       if (res.isSuperuser) {
         setIsSuperuserSession(true);
+        setFinanceWorkspaceAccess('all');
+        setActiveFinanceWorkspace('all');
+      } else if (res.financeWorkspaceId) {
+        setFinanceWorkspaceAccess(res.financeWorkspaceId);
+        setActiveFinanceWorkspace(res.financeWorkspaceId);
+      } else if (nextFinToken) {
+        setFinanceWorkspaceAccess('akun_1');
+        setActiveFinanceWorkspace('akun_1');
       }
       setAdminPinInput('');
       setAdminModalOpen(false);
     } catch (err) {
-      setAdminPinError(
-        err instanceof Error ? err.message : 'PIN Mode Admin tidak valid.'
-      );
+      const errMsg = adminPinCooldown.registerPinError(err, 'PIN Mode Admin tidak valid.');
+      setAdminPinError(errMsg);
       setAdminPinInput('');
     } finally {
       setUnlockingAdmin(false);
@@ -363,10 +401,12 @@ function AppWorkspace() {
         setAttendanceToken(null);
         setAttendanceAdminToken(null);
         setIsSuperuserSession(false);
+        setFinanceWorkspaceAccess((prev) => (prev === 'all' ? 'akun_1' : prev));
         setActiveNav((prev) =>
           prev === 'pengaturan' ||
           prev === 'surat-peringatan' ||
-          prev === 'profil-perusahaan'
+          prev === 'profil-perusahaan' ||
+          prev === 'log-aktivitas'
             ? 'ringkasan'
             : prev
         );
@@ -380,9 +420,13 @@ function AppWorkspace() {
         const token = financeToken;
         setFinanceToken(null);
         setFinanceAdminToken(null);
+        setFinanceWorkspaceAccess(null);
+        setActiveFinanceWorkspace(null);
         setIsSuperuserSession(false);
         setActiveNav((prev) =>
-          prev === 'rekap-gaji' || prev === 'keuangan' ? 'ringkasan' : prev
+          prev === 'rekap-gaji' || prev === 'keuangan' || prev === 'log-aktivitas'
+            ? 'ringkasan'
+            : prev
         );
         if (token && token !== attendanceToken) {
           await lockAdminModeSession(token, 'Mode Admin Keuangan & Gaji');
@@ -395,6 +439,7 @@ function AppWorkspace() {
       );
       setAttendanceToken(null);
       setFinanceToken(null);
+      setFinanceWorkspaceAccess(null);
       setIsSuperuserSession(false);
       clearAllAdminTokens();
       setActiveNav((prev) =>
@@ -402,7 +447,8 @@ function AppWorkspace() {
         prev === 'keuangan' ||
         prev === 'pengaturan' ||
         prev === 'surat-peringatan' ||
-        prev === 'profil-perusahaan'
+        prev === 'profil-perusahaan' ||
+        prev === 'log-aktivitas'
           ? 'ringkasan'
           : prev
       );
@@ -415,6 +461,11 @@ function AppWorkspace() {
 
   const handleGuardedNavigate = useCallback(
     (nav: NavSection) => {
+      if (nav === 'log-aktivitas') {
+        if (!isSuperuserSession) return;
+        setActiveNav('log-aktivitas');
+        return;
+      }
       if (nav === 'profil-perusahaan') {
         if (!isAttendanceAdmin) {
           handleOpenAdminModeModal('attendance');
@@ -437,19 +488,23 @@ function AppWorkspace() {
       }
       setActiveNav(nav);
     },
-    [handleOpenAdminModeModal, isAttendanceAdmin, isFinanceAdmin]
+    [handleOpenAdminModeModal, isAttendanceAdmin, isFinanceAdmin, isSuperuserSession]
   );
 
   const effectiveNav: NavSection =
-    activeNav === 'profil-perusahaan'
-      ? isAttendanceAdmin
-        ? 'pengaturan'
+    activeNav === 'log-aktivitas'
+      ? isSuperuserSession
+        ? 'log-aktivitas'
         : 'ringkasan'
-      : (activeNav === 'pengaturan' || activeNav === 'surat-peringatan') && !isAttendanceAdmin
-        ? 'ringkasan'
-        : (activeNav === 'rekap-gaji' || activeNav === 'keuangan') && !isFinanceAdmin
+      : activeNav === 'profil-perusahaan'
+        ? isAttendanceAdmin
+          ? 'pengaturan'
+          : 'ringkasan'
+        : (activeNav === 'pengaturan' || activeNav === 'surat-peringatan') && !isAttendanceAdmin
           ? 'ringkasan'
-          : activeNav;
+          : (activeNav === 'rekap-gaji' || activeNav === 'keuangan') && !isFinanceAdmin
+            ? 'ringkasan'
+            : activeNav;
   const pageMeta = PAGE_TITLES[effectiveNav];
   const ActivePageIcon = NAV_ICONS[effectiveNav];
 
@@ -465,6 +520,8 @@ function AppWorkspace() {
         companyLogo={settings.companyProfile?.logoDataUrl}
         isAttendanceAdmin={isAttendanceAdmin}
         isFinanceAdmin={isFinanceAdmin}
+        isSuperuser={isSuperuserSession}
+        financeWorkspaceAccess={financeWorkspaceAccess}
         onOpenAdminModeModal={handleOpenAdminModeModal}
         onExitAdminRole={handleExitAdminRole}
       />
@@ -684,6 +741,8 @@ function AppWorkspace() {
                 employees={employees}
                 attendanceRecords={attendanceRecords}
                 lateSettlements={lateSettlements}
+                financeWorkspaceAccess={financeWorkspaceAccess ?? undefined}
+                isSuperuser={isSuperuserSession}
                 onExitAdminMode={() => void handleExitAdminRole('finance')}
               />
             )}
@@ -702,6 +761,15 @@ function AppWorkspace() {
             {effectiveNav === 'panduan' && (
               <PanduanPenggunaView settings={settings} />
             )}
+
+            {effectiveNav === 'log-aktivitas' &&
+              isSuperuserSession &&
+              (attendanceToken || financeToken) && (
+                <ActivityLogView
+                  adminToken={(attendanceToken || financeToken)!}
+                  financeWorkspaces={settings.financeWorkspaces}
+                />
+              )}
 
             {effectiveNav === 'pengaturan' && isAttendanceAdmin && (
               <SettingsView
@@ -800,6 +868,7 @@ function AppWorkspace() {
               effectiveNav === 'jadwal-libur' ||
               effectiveNav === 'surat-peringatan' ||
               effectiveNav === 'panduan' ||
+              effectiveNav === 'log-aktivitas' ||
               effectiveNav === 'keuangan' ||
               effectiveNav === 'rekap-gaji' ||
               effectiveNav === 'pengaturan'
@@ -845,49 +914,85 @@ function AppWorkspace() {
             </div>
 
             <form onSubmit={handleUnlockAdminMode} className="p-5 space-y-4">
-              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200">
-                {(
-                  [
-                    { id: 'auto', label: 'Otomatis' },
-                    { id: 'attendance', label: 'Admin Absensi' },
-                    { id: 'finance', label: 'Admin Keuangan' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setUnlockScope(opt.id);
-                      setAdminPinError(null);
-                    }}
-                    className={`min-h-[34px] px-2 py-1.5 text-[11px] font-semibold rounded-lg transition-all cursor-pointer ${
-                      unlockScope === opt.id
-                        ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
+              {(() => {
+                const wsList = normalizeFinanceWorkspaces(settings.financeWorkspaces);
+                const ws1 = wsList.find((w) => w.id === 'akun_1') ?? wsList[0];
+                const ws2 = wsList.find((w) => w.id === 'akun_2');
+                const fin2Enabled = ws2 ? ws2.enabled : true;
+                const scopeOptions = fin2Enabled
+                  ? ([
+                      { id: 'auto', label: 'Otomatis' },
+                      { id: 'attendance', label: 'Absensi' },
+                      { id: 'finance_1', label: ws1.name || 'Keuangan 1' },
+                      { id: 'finance_2', label: ws2?.name || 'Keuangan 2' },
+                    ] as const)
+                  : ([
+                      { id: 'auto', label: 'Otomatis' },
+                      { id: 'attendance', label: 'Admin Absensi' },
+                      { id: 'finance_1', label: ws1.name || 'Admin Keuangan' },
+                    ] as const);
 
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 text-[11.5px] text-slate-600 leading-relaxed space-y-1">
-                <p>
-                  <strong className="text-slate-800">PIN Absensi (default 1234):</strong>{' '}
-                  Membuka input/ubah absensi, jadwal shift & libur, menu <strong className="text-slate-800">Surat Peringatan (SP)</strong>, warna matriks, profil perusahaan, dan menu <strong className="text-slate-800">Pengaturan</strong>.
-                </p>
-                <p>
-                  <strong className="text-slate-800">PIN Keuangan (default 123456):</strong>{' '}
-                  Membuka menu rahasia <strong className="text-slate-800">Keuangan Perusahaan</strong> dan <strong className="text-slate-800">Rekap Gaji</strong>.
-                </p>
-              </div>
+                return (
+                  <>
+                    <div
+                      className={`grid gap-1.5 p-1 rounded-xl bg-slate-100 border border-slate-200 ${
+                        fin2Enabled ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
+                      }`}
+                    >
+                      {scopeOptions.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setUnlockScope(opt.id);
+                            setAdminPinError(null);
+                          }}
+                          className={`min-h-[34px] px-2 py-1.5 text-[11px] font-semibold rounded-lg transition-all cursor-pointer truncate ${
+                            unlockScope === opt.id ||
+                            (unlockScope === 'finance' && opt.id === 'finance_1')
+                              ? 'bg-white text-slate-900 shadow-xs border border-slate-200'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
 
-              {adminPinError && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{adminPinError}</span>
-                </div>
-              )}
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 text-[11.5px] text-slate-600 leading-relaxed space-y-1">
+                      <p>
+                        <strong className="text-slate-800">PIN Absensi:</strong>{' '}
+                        Membuka input/ubah absensi, jadwal shift &amp; libur, menu{' '}
+                        <strong className="text-slate-800">Surat Peringatan (SP)</strong>, warna matriks, profil perusahaan, dan menu{' '}
+                        <strong className="text-slate-800">Pengaturan</strong>.
+                      </p>
+                      <p>
+                        <strong className="text-slate-800">
+                          {fin2Enabled ? `PIN ${ws1.name}:` : 'PIN Keuangan:'}
+                        </strong>{' '}
+                        Membuka menu rahasia <strong className="text-slate-800">Keuangan Perusahaan</strong> dan{' '}
+                        <strong className="text-slate-800">Rekap Gaji</strong>.
+                      </p>
+                      {fin2Enabled && ws2 && (
+                        <p>
+                          <strong className="text-slate-800">PIN {ws2.name}:</strong>{' '}
+                          Membuka buku kas terpisah <strong className="text-slate-800">{ws2.name}</strong> dan{' '}
+                          <strong className="text-slate-800">Rekap Gaji</strong>.
+                        </p>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+
+              <PinLockoutBanner
+                isLocked={adminPinCooldown.isLocked}
+                remainingMs={adminPinCooldown.remainingMs}
+                remainingSeconds={adminPinCooldown.remainingSeconds}
+                remainingAttempts={adminPinCooldown.remainingAttempts}
+                errorMessage={adminPinError}
+                justUnlocked={adminPinCooldown.justUnlocked}
+              />
 
               <div>
                 <label
@@ -896,33 +1001,42 @@ function AppWorkspace() {
                 >
                   {unlockScope === 'attendance'
                     ? 'PIN Admin Absensi & Pengaturan'
-                    : unlockScope === 'finance'
-                      ? 'PIN Admin Keuangan & Rekap Gaji'
-                      : 'PIN Mode Admin (Absensi / Keuangan)'}
+                    : unlockScope === 'finance_2'
+                      ? 'PIN Admin Keuangan Akun 2 & Rekap Gaji'
+                      : unlockScope === 'finance' || unlockScope === 'finance_1'
+                        ? 'PIN Admin Keuangan & Rekap Gaji'
+                        : 'PIN Mode Admin (Absensi / Keuangan)'}
                 </label>
                 <div className="relative">
                   <input
+                    ref={adminPinInputRef}
                     id="admin-mode-pin-input"
                     type={showAdminPin ? 'text' : 'password'}
                     inputMode="numeric"
                     autoComplete="off"
-                    autoFocus
+                    autoFocus={!adminPinCooldown.isLocked}
+                    disabled={adminPinCooldown.isLocked || unlockingAdmin}
                     value={adminPinInput}
                     onChange={(e) => setAdminPinInput(e.target.value)}
                     placeholder={
-                      unlockScope === 'attendance'
-                        ? 'Masukkan PIN Absensi (contoh: 1234)'
-                        : unlockScope === 'finance'
-                          ? 'Masukkan PIN Keuangan (contoh: 123456)'
-                          : 'Masukkan PIN Absensi atau PIN Keuangan'
+                      adminPinCooldown.isLocked
+                        ? `Tunggu ${adminPinCooldown.remainingSeconds} detik...`
+                        : unlockScope === 'attendance'
+                          ? 'Masukkan PIN Absensi'
+                          : unlockScope === 'finance_2'
+                            ? 'Masukkan PIN Keuangan Akun 2'
+                            : unlockScope === 'finance' || unlockScope === 'finance_1'
+                              ? 'Masukkan PIN Keuangan'
+                              : 'Masukkan PIN Absensi atau PIN Keuangan'
                     }
-                    className="w-full min-h-[44px] pl-3.5 pr-11 py-2.5 text-sm font-mono tracking-widest border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full min-h-[44px] pl-3.5 pr-11 py-2.5 text-sm font-mono tracking-widest border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
                   />
                   <button
                     type="button"
+                    disabled={adminPinCooldown.isLocked}
                     onClick={() => setShowAdminPin((prev) => !prev)}
                     aria-label={showAdminPin ? 'Sembunyikan PIN' : 'Tampilkan PIN'}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-slate-700 disabled:opacity-40 cursor-pointer"
                   >
                     {showAdminPin ? (
                       <EyeOff className="w-4 h-4" />
@@ -943,10 +1057,14 @@ function AppWorkspace() {
                 </button>
                 <button
                   type="submit"
-                  disabled={unlockingAdmin}
-                  className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 rounded-xl sm:rounded-lg cursor-pointer"
+                  disabled={unlockingAdmin || adminPinCooldown.isLocked}
+                  className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 disabled:cursor-not-allowed rounded-xl sm:rounded-lg cursor-pointer tabular-nums"
                 >
-                  {unlockingAdmin ? 'Memeriksa...' : 'Verifikasi & Aktifkan'}
+                  {adminPinCooldown.isLocked
+                    ? `Tunggu ${adminPinCooldown.remainingSeconds} dtk...`
+                    : unlockingAdmin
+                      ? 'Memeriksa...'
+                      : 'Verifikasi & Aktifkan'}
                 </button>
               </div>
             </form>

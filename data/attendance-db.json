@@ -290,104 +290,6 @@
       "updatedAt": "2026-11-25T11:05:44.765+00:00"
     },
     {
-      "id": "emp_1795349298608_5gr1j",
-      "employeeCode": "KRY-120",
-      "name": "RESHA",
-      "department": "Operasional",
-      "position": "DELIVERY",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        5
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:08:18.608+00:00",
-      "updatedAt": "2026-11-25T11:05:50.844+00:00"
-    },
-    {
-      "id": "emp_1795349323751_msmr5",
-      "employeeCode": "KRY-121",
-      "name": "SUSI",
-      "department": "Operasional",
-      "position": "DISPENSING",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        4
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:08:43.751+00:00",
-      "updatedAt": "2026-11-25T11:02:58.663+00:00"
-    },
-    {
-      "id": "emp_1795349389952_82ela",
-      "employeeCode": "KRY-124",
-      "name": "TSABITA",
-      "department": "Operasional",
-      "position": "FL",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [],
-      "customOffDates": [
-        "2026-12-03"
-      ],
-      "active": true,
-      "createdAt": "2026-11-22T12:09:49.952+00:00",
-      "updatedAt": "2026-11-26T02:50:51.525+00:00"
-    },
-    {
-      "id": "emp_1795349432440_w4z3b",
-      "employeeCode": "KRY-126",
-      "name": "ADRIAN",
-      "department": "Operasional",
-      "position": "DISPENSING",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [
-        2
-      ],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:10:32.44+00:00",
-      "updatedAt": "2026-11-25T11:03:33.787+00:00"
-    },
-    {
-      "id": "emp_1795351115538_mlhpk",
-      "employeeCode": "KRY-128",
-      "name": "RIJAL",
-      "department": "Operasional",
-      "position": "DISPENSING",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:38:35.538+00:00",
-      "updatedAt": "2026-11-25T11:03:53.836+00:00"
-    },
-    {
-      "id": "emp_1795351129412_2pwny",
-      "employeeCode": "KRY-129",
-      "name": "DEANI",
-      "department": "Operasional",
-      "position": "FL",
-      "shiftName": "Shift Pagi",
-      "shiftStart": "07:00",
-      "shiftEnd": "17:00",
-      "offDays": [],
-      "customOffDates": [],
-      "active": true,
-      "createdAt": "2026-11-22T12:38:49.412+00:00",
-      "updatedAt": "2026-11-25T11:04:02.1+00:00"
-    },
-    {
       "id": "emp_1795348781792_soo2e",
       "employeeCode": "KRY-108",
       "name": "EGA",
@@ -488,9 +390,182 @@
       "active": true,
       "createdAt": "2026-11-22T12:05:34.752+00:00",
       "updatedAt": "2026-11-25T11:04:59.888+00:00"
+    },
+    {
+      "id": "emp_1795349298608_5gr1j",
+      "employeeCode": "KRY-120",
+      "name": "RESHA",
+      "department": "Operasional",
+      "position": "DELIVERY",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        5
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:08:18.608+00:00",
+      "updatedAt": "2026-11-25T11:05:50.844+00:00"
+    },
+    {
+      "id": "emp_1795349323751_msmr5",
+      "employeeCode": "KRY-121",
+      "name": "SUSI",
+      "department": "Operasional",
+      "position": "DISPENSING",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        4
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:08:43.751+00:00",
+      "updatedAt": "2026-11-25T11:02:58.663+00:00"
+    },
+    {
+      "id": "emp_1795349389952_82ela",
+      "employeeCode": "KRY-124",
+      "name": "TSABITA",
+      "department": "Operasional",
+      "position": "FL",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [],
+      "customOffDates": [
+        "2026-12-03"
+      ],
+      "active": true,
+      "createdAt": "2026-11-22T12:09:49.952+00:00",
+      "updatedAt": "2026-11-26T02:50:51.525+00:00"
+    },
+    {
+      "id": "emp_1795349432440_w4z3b",
+      "employeeCode": "KRY-126",
+      "name": "ADRIAN",
+      "department": "Operasional",
+      "position": "DISPENSING",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [
+        2
+      ],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:10:32.44+00:00",
+      "updatedAt": "2026-11-25T11:03:33.787+00:00"
+    },
+    {
+      "id": "emp_1795351115538_mlhpk",
+      "employeeCode": "KRY-128",
+      "name": "RIJAL",
+      "department": "Operasional",
+      "position": "DISPENSING",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:38:35.538+00:00",
+      "updatedAt": "2026-11-25T11:03:53.836+00:00"
+    },
+    {
+      "id": "emp_1795351129412_2pwny",
+      "employeeCode": "KRY-129",
+      "name": "DEANI",
+      "department": "Operasional",
+      "position": "FL",
+      "shiftName": "Shift Pagi",
+      "shiftStart": "07:00",
+      "shiftEnd": "17:00",
+      "offDays": [],
+      "customOffDates": [],
+      "active": true,
+      "createdAt": "2026-11-22T12:38:49.412+00:00",
+      "updatedAt": "2026-11-25T11:04:02.1+00:00"
     }
   ],
   "attendanceRecords": [
+    {
+      "id": "att_1796089071029_e4kr3",
+      "employeeId": "emp_1795347876852_akxij",
+      "employeeName": "BU LINDRI",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:37:51.028+00:00",
+      "updatedAt": "2026-12-01T01:37:51.028+00:00"
+    },
+    {
+      "id": "att_1796089083343_mie42",
+      "employeeId": "emp_1795348555753_fibyr",
+      "employeeName": "ABIL",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:38:03.343+00:00",
+      "updatedAt": "2026-12-01T01:38:03.343+00:00"
+    },
+    {
+      "id": "att_1796089333945_135tw",
+      "employeeId": "emp_1795349015792_4wl55",
+      "employeeName": "FAJAR",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:42:13.945+00:00",
+      "updatedAt": "2026-12-01T01:42:13.945+00:00"
+    },
+    {
+      "id": "att_1796089342383_ayp9l",
+      "employeeId": "emp_1795349100760_mg0bk",
+      "employeeName": "FAUZA",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:42:22.383+00:00",
+      "updatedAt": "2026-12-01T01:42:22.383+00:00"
+    },
+    {
+      "id": "att_1796089356932_evnzh",
+      "employeeId": "emp_1795349298608_5gr1j",
+      "employeeName": "RESHA",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:42:36.932+00:00",
+      "updatedAt": "2026-12-01T01:42:36.932+00:00"
+    },
     {
       "id": "att_1795601895492_e3lwf",
       "employeeId": "emp_1795347862603_njxms",
@@ -504,6 +579,122 @@
       "recordedBy": "Admin HR",
       "createdAt": "2026-11-25T10:18:15.492+00:00",
       "updatedAt": "2026-11-25T10:18:15.492+00:00"
+    },
+    {
+      "id": "att_1796089362352_rm1or",
+      "employeeId": "emp_1795349323751_msmr5",
+      "employeeName": "SUSI",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:42:42.352+00:00",
+      "updatedAt": "2026-12-01T01:42:42.352+00:00"
+    },
+    {
+      "id": "att_1796089368383_8y8ff",
+      "employeeId": "emp_1795349345712_tnjgy",
+      "employeeName": "SYIFA",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:42:48.383+00:00",
+      "updatedAt": "2026-12-01T01:43:01.85+00:00"
+    },
+    {
+      "id": "att_1796089389765_t7j3j",
+      "employeeId": "emp_1795349389952_82ela",
+      "employeeName": "TSABITA",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:43:09.765+00:00",
+      "updatedAt": "2026-12-01T01:43:09.765+00:00"
+    },
+    {
+      "id": "att_1796089542713_jlzud",
+      "employeeId": "emp_1795351115538_mlhpk",
+      "employeeName": "RIJAL",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T01:45:42.713+00:00",
+      "updatedAt": "2026-12-01T01:45:57.624+00:00"
+    },
+    {
+      "id": "att_off_1796113135689_se7fc",
+      "employeeId": "emp_1795349285776_ipars",
+      "employeeName": "NIDA",
+      "date": "2026-12-01",
+      "status": "libur",
+      "checkIn": "",
+      "checkOut": "",
+      "overtimeHours": 0,
+      "notes": "Libur mingguan terjadwal (otomatis admin)",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T08:18:55.689+00:00",
+      "updatedAt": "2026-12-01T08:18:55.689+00:00"
+    },
+    {
+      "id": "att_off_1796113135689_3qwd6",
+      "employeeId": "emp_1795349413570_384ib",
+      "employeeName": "DIMAS",
+      "date": "2026-12-01",
+      "status": "libur",
+      "checkIn": "",
+      "checkOut": "",
+      "overtimeHours": 0,
+      "notes": "Libur mingguan terjadwal (otomatis admin)",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T08:18:55.689+00:00",
+      "updatedAt": "2026-12-01T08:18:55.689+00:00"
+    },
+    {
+      "id": "att_off_1796113135689_cbox2",
+      "employeeId": "emp_1795349134752_itprz",
+      "employeeName": "INDRI",
+      "date": "2026-12-01",
+      "status": "libur",
+      "checkIn": "",
+      "checkOut": "",
+      "overtimeHours": 0,
+      "notes": "Libur mingguan terjadwal (otomatis admin)",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T08:18:55.689+00:00",
+      "updatedAt": "2026-12-01T08:18:55.689+00:00"
+    },
+    {
+      "id": "att_off_1796113135689_7l9dx",
+      "employeeId": "emp_1795349432440_w4z3b",
+      "employeeName": "ADRIAN",
+      "date": "2026-12-01",
+      "status": "libur",
+      "checkIn": "",
+      "checkOut": "",
+      "overtimeHours": 0,
+      "notes": "Libur mingguan terjadwal (otomatis admin)",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T08:18:55.689+00:00",
+      "updatedAt": "2026-12-01T08:18:55.689+00:00"
     }
   ],
   "lateSettlements": [],
@@ -512,6 +703,7 @@
     "companyName": "Assyifa Farma Cideres",
     "companySubtitle": "HRIS PERUSAHAAN",
     "lateDeductionPerMinute": 1000,
+    "mealAllowancePerDay": 10000,
     "shifts": [
       {
         "id": "shift_pagi",
@@ -703,7 +895,7 @@
       "industry": "Distribusi, Ritel & Logistik Terpadu",
       "taxId": "0",
       "nib": "0",
-      "sipa": "",
+      "sipa": "NR32102607011098",
       "establishedYear": "",
       "phone": "0",
       "email": "",
@@ -722,7 +914,7 @@
     },
     "matrixColors": {
       "hadir": {
-        "bg": "#1D4ED8",
+        "bg": "#548235",
         "text": "#FFFFFF"
       },
       "terlambat": {
@@ -742,7 +934,7 @@
         "text": "#0F172A"
       },
       "sakit": {
-        "bg": "#7E22CE",
+        "bg": "#C00000",
         "text": "#FFFFFF"
       },
       "alpha": {
@@ -750,7 +942,7 @@
         "text": "#FFFFFF"
       },
       "libur": {
-        "bg": "#FFC000",
+        "bg": "#E0F2FE",
         "text": "#0F172A"
       },
       "brandHeader": {

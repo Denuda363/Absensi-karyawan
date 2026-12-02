@@ -85,18 +85,18 @@
       "createdAt": "2026-11-25T00:21:34.37+00:00"
     },
     {
-      "id": "fcat_inc_cash",
-      "name": "Penjualan Tunai & Kas Harian",
-      "type": "pendapatan",
-      "description": "Penerimaan penjualan tunai / kas harian operasional",
-      "createdAt": "2026-11-25T00:21:34.37+00:00"
-    },
-    {
       "id": "fcat_exp_gaji",
       "name": "Gaji & Tunjangan Karyawan",
       "type": "pengeluaran",
       "description": "Pembayaran gaji bulanan, lembur, tunjangan, dan bonus karyawan",
       "createdAt": "2026-11-25T08:18:01.105+00:00"
+    },
+    {
+      "id": "fcat_inc_cash",
+      "name": "Penjualan Tunai & Kas Harian",
+      "type": "pendapatan",
+      "description": "Penerimaan penjualan tunai / kas harian operasional",
+      "createdAt": "2026-11-25T00:21:34.37+00:00"
     },
     {
       "id": "fcat_inc_other",
@@ -113,20 +113,25 @@
       "createdAt": "2026-11-25T00:21:34.37+00:00"
     }
   ],
-  "transactions": [],
-  "transfers": [
+  "transactions": [
     {
-      "id": "ftr_1795584940915_3cbvp",
-      "date": "2026-11-25",
-      "fromAccountId": "acc_cash_main",
-      "fromAccountName": "Kas Tunai Utama",
-      "toAccountId": "acc_bank_bri",
-      "toAccountName": "BRI Bisnis (BRI 0234-01-009821-30-5)",
-      "amount": 500000,
+      "id": "ftx_1796042061088_1lw57",
+      "date": "2026-11-30",
+      "type": "pendapatan",
+      "method": "transfer",
+      "categoryId": "fcat_inc_cash",
+      "categoryName": "Penjualan Tunai & Kas Harian",
+      "accountId": "acc_bank_bca",
+      "title": "pendapatan",
+      "counterparty": "",
+      "bankAccount": "BCA Corporate (BCA 001-889-2100)",
       "referenceNo": "",
+      "amount": 5000000,
       "notes": "",
       "recordedBy": "Admin Mode",
-      "createdAt": "2026-11-25T05:35:40.915+00:00"
+      "createdAt": "2026-11-30T12:34:21.088+00:00",
+      "updatedAt": "2026-11-30T12:34:21.088+00:00"
     }
-  ]
+  ],
+  "transfers": []
 }

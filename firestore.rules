@@ -144,7 +144,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'employeeId', 'employeeName', 'userId', 'date', 'status',
           'checkIn', 'checkOut', 'overtimeHours', 'entryType', 'notes',
-          'lateReason', 'lateProofPhoto',
+          'lateReason', 'lateProofPhoto', 'sickNotePhoto',
           'latePermitReason', 'latePermitEstimatedArrival', 'latePermitApprovedBy',
           'recordedBy', 'createdAt', 'updatedAt'
         ])
@@ -164,6 +164,11 @@ service cloud.firestore {
           data.lateProofPhoto is string
           && data.lateProofPhoto.size() <= 260000
           && (data.lateProofPhoto.size() == 0 || data.lateProofPhoto.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        ))
+        && (!('sickNotePhoto' in data) || (
+          data.sickNotePhoto is string
+          && data.sickNotePhoto.size() <= 260000
+          && (data.sickNotePhoto.size() == 0 || data.sickNotePhoto.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
         ))
         && data.latePermitReason is string && data.latePermitReason.size() <= 200
         && isValidOptionalTimeStr(data.latePermitEstimatedArrival)
@@ -454,9 +459,10 @@ service cloud.firestore {
 
     function isValidSecurityConfig(data) {
       return data.keys().hasAll(['id', 'adminPinSha256', 'databasePinSha256', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'adminPinSha256', 'attendancePinSha256', 'databasePinSha256', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'adminPinSha256', 'adminPin2Sha256', 'attendancePinSha256', 'databasePinSha256', 'updatedAt'])
         && isValidId(data.id)
         && data.adminPinSha256 is string && data.adminPinSha256.size() == 64 && data.adminPinSha256.matches('^[a-f0-9]{64}$')
+        && (!('adminPin2Sha256' in data) || (data.adminPin2Sha256 is string && data.adminPin2Sha256.size() == 64 && data.adminPin2Sha256.matches('^[a-f0-9]{64}$')))
         && (!('attendancePinSha256' in data) || (data.attendancePinSha256 is string && data.attendancePinSha256.size() == 64 && data.attendancePinSha256.matches('^[a-f0-9]{64}$')))
         && data.databasePinSha256 is string && (data.databasePinSha256.size() == 0 || (data.databasePinSha256.size() == 64 && data.databasePinSha256.matches('^[a-f0-9]{64}$')))
         && data.updatedAt is timestamp;
@@ -614,7 +620,7 @@ service cloud.firestore {
             isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'employeeName', 'date', 'status', 'checkIn', 'checkOut', 'overtimeHours',
-              'entryType', 'notes', 'lateReason', 'lateProofPhoto',
+              'entryType', 'notes', 'lateReason', 'lateProofPhoto', 'sickNotePhoto',
               'latePermitReason', 'latePermitEstimatedArrival',
               'latePermitApprovedBy', 'recordedBy', 'updatedAt'
             ])
@@ -625,7 +631,7 @@ service cloud.firestore {
             incoming().recordedBy == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'checkIn', 'checkOut', 'overtimeHours', 'status', 'notes',
-              'lateReason', 'lateProofPhoto',
+              'lateReason', 'lateProofPhoto', 'sickNotePhoto',
               'latePermitReason', 'latePermitEstimatedArrival', 'recordedBy', 'updatedAt'
             ])
           )
@@ -928,7 +934,7 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'adminPinSha256', 'attendancePinSha256', 'databasePinSha256', 'updatedAt'
+          'adminPinSha256', 'adminPin2Sha256', 'attendancePinSha256', 'databasePinSha256', 'updatedAt'
         ]);
       allow delete: if false;
     }

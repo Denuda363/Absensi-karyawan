@@ -9,8 +9,8 @@ import {
   SalaryRaiseMethod,
   SalaryRaiseRecord,
 } from '../types';
-import { AdminRoleScope } from '../types';
-import { executeApiWithFallback, getAttendanceAdminToken, HttpApiError } from './apiClient';
+import { AdminRoleScope, FinanceWorkspaceAccess } from '../types';
+import { executeApiWithFallback, getAttendanceAdminToken, getFinanceAdminToken, HttpApiError } from './apiClient';
 import {
   deletePayrollAdjustmentFromFirestore,
   deletePayrollRaiseFromFirestore,
@@ -35,6 +35,7 @@ import {
   clientGetPayrollBackupPayload,
   clientLockAdminModeSession,
   clientLockPayrollSession,
+  clientResetAdminModePinToDefault,
   clientRestorePayrollBackup,
   clientSaveEmployeeSalaryProfile,
   clientUnlockAdminModeWithPin,
@@ -45,9 +46,25 @@ import {
 } from './clientFallbackStore';
 
 export class PayrollUnauthorizedError extends Error {
-  constructor(message: string) {
+  retryAfterSeconds?: number;
+  lockedUntil?: number;
+  remainingAttempts?: number;
+  maxAttempts?: number;
+  constructor(
+    message: string,
+    meta?: {
+      retryAfterSeconds?: number;
+      lockedUntil?: number;
+      remainingAttempts?: number;
+      maxAttempts?: number;
+    }
+  ) {
     super(message);
     this.name = 'PayrollUnauthorizedError';
+    this.retryAfterSeconds = meta?.retryAfterSeconds;
+    this.lockedUntil = meta?.lockedUntil;
+    this.remainingAttempts = meta?.remainingAttempts;
+    this.maxAttempts = meta?.maxAttempts;
   }
 }
 
@@ -59,7 +76,12 @@ async function runPayrollApi<T>(
     return await executeApiWithFallback(requestFn, fallbackFn);
   } catch (err) {
     if (err instanceof HttpApiError && err.status === 401) {
-      throw new PayrollUnauthorizedError(err.message);
+      throw new PayrollUnauthorizedError(err.message, {
+        retryAfterSeconds: err.retryAfterSeconds,
+        lockedUntil: err.lockedUntil,
+        remainingAttempts: err.remainingAttempts,
+        maxAttempts: err.maxAttempts,
+      });
     }
     throw err;
   }
@@ -70,13 +92,14 @@ export interface AdminUnlockResult {
   role: AdminRoleScope;
   attendanceToken?: string;
   financeToken?: string;
+  financeWorkspaceId?: FinanceWorkspaceAccess;
   isSuperuser?: boolean;
   expiresAt: number;
 }
 
 export async function unlockAdminModeWithPin(
   pin: string,
-  scope: 'auto' | 'attendance' | 'finance' = 'auto'
+  scope: 'auto' | 'attendance' | 'finance' | 'finance_1' | 'finance_2' = 'auto'
 ): Promise<AdminUnlockResult> {
   const session = await runPayrollApi(
     () =>
@@ -92,13 +115,17 @@ export async function unlockAdminModeWithPin(
       ? 'Mode Admin Penuh (Absensi & Keuangan)'
       : session.role === 'attendance'
         ? 'Mode Admin Absensi & Pengaturan'
-        : 'Mode Admin Keuangan & Gaji';
+        : session.financeWorkspaceId === 'akun_2'
+          ? 'Mode Admin Keuangan Akun 2 & Gaji'
+          : 'Mode Admin Keuangan Akun 1 & Gaji';
   const roleMsg =
     session.role === 'both'
       ? 'Sesi otorisasi terbuka untuk Absensi, Pengaturan, Keuangan, dan Rekap Gaji.'
       : session.role === 'attendance'
         ? 'Sesi Admin Absensi aktif: input/ubah absensi, jadwal shift/libur, data karyawan, dan Pengaturan terbuka.'
-        : 'Sesi Admin Keuangan aktif: menu Keuangan Perusahaan dan Rekap Gaji terbuka.';
+        : session.financeWorkspaceId === 'akun_2'
+          ? 'Sesi Admin Keuangan Akun 2 aktif: workspace Akun Keuangan 2 dan Rekap Gaji terbuka.'
+          : 'Sesi Admin Keuangan Akun 1 aktif: workspace Akun Keuangan 1 dan Rekap Gaji terbuka.';
   emitAppNotification({
     title: `${roleLabel} Diaktifkan`,
     message: roleMsg,
@@ -143,11 +170,12 @@ export async function lockAdminModeSession(
 }
 
 export async function changeAdminModePin(payload: {
-  target: 'attendance' | 'finance';
+  target: 'attendance' | 'finance' | 'finance_2';
   currentPin: string;
   newPin: string;
 }): Promise<void> {
   const attToken = getAttendanceAdminToken() || '';
+  const finToken = getFinanceAdminToken() || '';
   await runPayrollApi<{ ok: boolean }>(
     () =>
       fetch('/api/admin-mode/pin', {
@@ -155,6 +183,7 @@ export async function changeAdminModePin(payload: {
         headers: {
           'Content-Type': 'application/json',
           'X-Attendance-Token': attToken,
+          'X-Finance-Token': finToken,
         },
         body: JSON.stringify(payload),
       }),
@@ -165,13 +194,57 @@ export async function changeAdminModePin(payload: {
   );
   notifyLocalScopeMutation('security', 'change_admin_pin');
   const pinLabel =
-    payload.target === 'attendance' ? 'PIN Absensi & Pengaturan' : 'PIN Keuangan & Rekap Gaji';
+    payload.target === 'attendance'
+      ? 'PIN Absensi & Pengaturan'
+      : payload.target === 'finance_2'
+        ? 'PIN Keuangan Akun 2'
+        : 'PIN Keuangan Akun 1 & Gaji';
   emitAppNotification({
     title: `${pinLabel} Diperbarui`,
     message: `${pinLabel} berhasil diganti dengan kombinasi baru yang unik.`,
     module: 'sistem',
     severity: 'warning',
     actionType: 'change_admin_pin',
+    targetNav: 'pengaturan',
+  });
+}
+
+export async function resetAdminModePinToDefault(
+  target: 'attendance' | 'finance' | 'finance_2' | 'all' = 'all'
+): Promise<void> {
+  const attToken = getAttendanceAdminToken() || '';
+  const finToken = getFinanceAdminToken() || '';
+  await runPayrollApi<{ ok: boolean; target: string }>(
+    () =>
+      fetch('/api/admin-mode/pin/reset-default', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Attendance-Token': attToken,
+          'X-Finance-Token': finToken,
+        },
+        body: JSON.stringify({ target }),
+      }),
+    async () => {
+      await clientResetAdminModePinToDefault({ target });
+      return { ok: true, target };
+    }
+  );
+  notifyLocalScopeMutation('security', 'reset_admin_pin_default');
+  const targetLabel =
+    target === 'all'
+      ? 'Seluruh PIN (Absensi, Keuangan 1, & Keuangan 2)'
+      : target === 'attendance'
+        ? 'PIN Absensi & Pengaturan'
+        : target === 'finance_2'
+          ? 'PIN Admin Keuangan Akun 2'
+          : 'PIN Admin Keuangan Akun 1';
+  emitAppNotification({
+    title: `${targetLabel} Direset ke Default`,
+    message: `${targetLabel} telah dikembalikan ke PIN bawaan sistem oleh Superuser.`,
+    module: 'sistem',
+    severity: 'warning',
+    actionType: 'reset_admin_pin_default',
     targetNav: 'pengaturan',
   });
 }

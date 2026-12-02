@@ -52,6 +52,7 @@ import {
 } from '../utils/shiftScheduleLayout';
 import { Tilt3DCard } from './Tilt3DCard';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
+import { recordExportPrintActivity } from '../services/activityLogService';
 
 interface ShiftScheduleViewProps {
   employees: Employee[];
@@ -398,7 +399,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   const openDailyMemberModal = (shift: ShiftConfig, dayIndex: number) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk mengubah anggota shift.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah anggota shift.'
       );
       return;
     }
@@ -422,7 +423,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   ) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk memindahkan hari/tanggal libur.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk memindahkan hari/tanggal libur.'
       );
       return;
     }
@@ -792,7 +793,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   ) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk mengubah.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah.'
       );
       return;
     }
@@ -832,7 +833,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   ) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk mengubah.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah.'
       );
       return;
     }
@@ -873,7 +874,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   const openCopyDayModal = (sourceDayIndex: number) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk menyalin jadwal.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk menyalin jadwal.'
       );
       return;
     }
@@ -937,7 +938,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   const openCreateShiftModal = () => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk membuat shift baru.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk membuat shift baru.'
       );
       return;
     }
@@ -956,7 +957,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   const openEditShiftModal = (shift: ShiftConfig) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk mengubah shift.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah shift.'
       );
       return;
     }
@@ -1073,7 +1074,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   const openDeleteShiftModal = (shift: ShiftConfig) => {
     if (!isAttendanceAdmin) {
       setErrorMessage(
-        'Mode Biasa hanya dapat melihat jadwal. Masuk Admin Absensi (PIN 1234) untuk menghapus shift.'
+        'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk menghapus shift.'
       );
       return;
     }
@@ -1172,6 +1173,21 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
         days: targetDays,
       });
 
+      recordExportPrintActivity({
+        action: 'print_schedule',
+        summary:
+          targetDays.length === 1
+            ? `Mengekspor Excel Jadwal Shift hari ${targetDays[0].label}.`
+            : `Mengekspor Excel Jadwal Shift (${targetDays.length} hari kerja).`,
+        entityType: 'shift_schedule',
+        entityLabel: targetDays.length === 1 ? targetDays[0].label : 'Jadwal Shift Mingguan',
+        metadata: {
+          format: 'xlsx',
+          days: targetDays.map((d) => d.label),
+          employeeCount: activeEmployees.length,
+        },
+      });
+
       if (targetDays.length === 1) {
         showToast(`File Excel jadwal hari ${targetDays[0].label} berhasil diunduh.`);
       } else {
@@ -1196,6 +1212,23 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
         setPrintOverrideDayIndex(null);
       });
     }
+    const dayLabel =
+      typeof dayIndex === 'number'
+        ? HARI_WEEKDAYS.find((d) => d.index === dayIndex)?.label || `Hari ${dayIndex}`
+        : selectedWeekdayFilter !== 'ALL'
+          ? HARI_WEEKDAYS.find((d) => d.index === selectedWeekdayFilter)?.label || 'Terpilih'
+          : 'Mingguan Lengkap';
+    recordExportPrintActivity({
+      action: 'print_schedule',
+      summary: `Mencetak Jadwal Shift (${dayLabel}).`,
+      entityType: 'shift_schedule',
+      entityLabel: `Jadwal Shift ${dayLabel}`,
+      metadata: {
+        format: 'print',
+        dayLabel,
+        dayIndex: typeof dayIndex === 'number' ? dayIndex : selectedWeekdayFilter,
+      },
+    });
     window.print();
   };
 

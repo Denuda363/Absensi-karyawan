@@ -119,7 +119,7 @@ export const FigureSystemWorkflow: React.FC = () => (
           num: 4,
           icon: Wallet,
           name: '4. Gaji & Kas',
-          detail: 'Slip Gaji & Arus Kas (PIN 123456)',
+          detail: 'Slip Gaji & Arus Kas (PIN Rahasia)',
           bg: 'bg-emerald-700 text-white',
         },
       ].map((step, index) => {
@@ -153,9 +153,9 @@ export const FigureDualPinAndSidebar: React.FC = () => (
     caption="Gambar 2.1 — Tampilan menu samping (Sidebar) dan jendela pengisian PIN untuk membuka Mode Admin Absensi atau Admin Keuangan."
     legends={[
       { num: 1, text: 'Klik tombol panah di tepi kanan Sidebar untuk mengecilkan atau melebarkan menu.' },
-      { num: 2, text: 'Menu Surat Peringatan (SP) & Pengaturan hanya muncul jika masuk Admin Absensi (PIN bawaan: 1234).', tone: 'amber' },
-      { num: 3, text: 'Menu Keuangan & Rekap Gaji hanya muncul jika memasukkan PIN Keuangan (bawaan: 123456).', tone: 'emerald' },
-      { num: 4, text: 'Pilih peran yang ingin dibuka, ketik angka PIN, lalu klik tombol Verifikasi & Aktifkan.' },
+      { num: 2, text: 'Menu Surat Peringatan (SP) & Pengaturan hanya muncul jika masuk Admin Absensi menggunakan PIN rahasia.', tone: 'amber' },
+      { num: 3, text: 'Menu Keuangan & Rekap Gaji hanya muncul jika memasukkan PIN Keuangan (Akun 1 atau Akun 2).', tone: 'emerald' },
+      { num: 4, text: 'Ketik PIN rahasia lalu Verifikasi. Salah PIN 3x memicu waktu tunggu keamanan 10 detik.' },
     ]}
   >
     <div className="grid grid-cols-12 gap-3 items-stretch text-[10px]">
@@ -218,24 +218,24 @@ export const FigureDualPinAndSidebar: React.FC = () => (
 
           <div className="grid grid-cols-2 gap-2 text-[9.5px]">
             <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-950">
-              <div className="font-bold">PIN Absensi: 1234</div>
+              <div className="font-bold">PIN Admin Absensi (Rahasia)</div>
               <div className="text-blue-800 mt-0.5 leading-snug">
                 Membuka input absensi, jadwal, Surat Peringatan (SP), warna, &amp; Pengaturan.
               </div>
             </div>
             <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950">
-              <div className="font-bold">PIN Keuangan: 123456</div>
+              <div className="font-bold">PIN Admin Keuangan (Rahasia)</div>
               <div className="text-emerald-800 mt-0.5 leading-snug">
-                Membuka Keuangan Perusahaan &amp; Rekap Gaji Karyawan.
+                Membuka buku Keuangan (Akun 1 / Akun 2 terpisah) &amp; Rekap Gaji Karyawan.
               </div>
             </div>
           </div>
 
           <div className="space-y-1">
-            <div className="text-[9.5px] font-semibold text-slate-700">Ketik Angka PIN:</div>
+            <div className="text-[9.5px] font-semibold text-slate-700">Ketik Angka PIN Rahasia:</div>
             <div className="flex items-center gap-2">
               <div className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 font-mono text-xs tracking-widest text-slate-800 bg-slate-50">
-                1 2 3 4
+                • • • • • •
               </div>
               <span className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-bold text-[10px]">
                 Verifikasi &amp; Aktifkan
@@ -763,7 +763,7 @@ export const FigureWarningLetter: React.FC = () => (
 /* 9.1 KEUANGAN PERUSAHAAN */
 export const FigureFinanceDashboard: React.FC = () => (
   <VisualBox
-    title="Pengelolaan Kas Tunai, Rekening Bank, dan Arus Kas (PIN Keuangan: 123456)"
+    title="Pengelolaan Kas Tunai, Rekening Bank, dan Arus Kas (PIN Keuangan Rahasia)"
     caption="Gambar 8.1 — Tampilan buku kas perusahaan untuk memantau saldo rekening, mencatat pemasukan/pengeluaran, dan memindahkan saldo."
     legends={[
       { num: 1, text: 'Pantau saldo terkini pada masing-masing dompet Kas Tunai (Cash) maupun Bank (Transfer).', tone: 'emerald' },
@@ -865,7 +865,7 @@ export const FigureSettingsDualPin: React.FC = () => (
     caption="Gambar 11.1 — Menu Pengaturan (PIN Absensi) memuat jam shift, tarif uang makan harian (Rp 10.000), PIN ganda wajib berbeda, dan backup JSON."
     legends={[
       { num: 1, text: 'Atur jam shift, tarif denda telat, serta Tarif Uang Makan Karyawan per Hari (bawaan Rp 10.000).' },
-      { num: 2, text: 'Ubah PIN Absensi (default 1234) dan PIN Keuangan (default 123456) secara terpisah dan wajib berbeda.', tone: 'emerald' },
+      { num: 2, text: 'Ubah PIN Absensi, PIN Keuangan Akun 1, dan PIN Keuangan Akun 2 secara terpisah dan wajib berbeda.', tone: 'emerald' },
       { num: 3, text: 'Selalu klik Unduh Backup JSON secara rutin sebelum melakukan Restore atau Reset Data.', tone: 'amber' },
     ]}
   >

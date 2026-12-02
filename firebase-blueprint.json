@@ -280,6 +280,11 @@
           "maxLength": 260000,
           "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$|^$"
         },
+        "sickNotePhoto": {
+          "type": "string",
+          "maxLength": 260000,
+          "pattern": "^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$|^$"
+        },
         "latePermitReason": {
           "type": "string",
           "maxLength": 200
@@ -703,6 +708,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "adminPinSha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "adminPin2Sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "attendancePinSha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
         "databasePinSha256": { "type": "string", "maxLength": 64, "pattern": "^[a-f0-9]{64}$|^$" },
         "updatedAt": { "type": "string", "format": "date-time" }

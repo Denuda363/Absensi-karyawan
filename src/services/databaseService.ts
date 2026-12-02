@@ -23,9 +23,25 @@ import {
 } from './clientFallbackStore';
 
 export class DatabaseUnauthorizedError extends Error {
-  constructor(message: string) {
+  retryAfterSeconds?: number;
+  lockedUntil?: number;
+  remainingAttempts?: number;
+  maxAttempts?: number;
+  constructor(
+    message: string,
+    meta?: {
+      retryAfterSeconds?: number;
+      lockedUntil?: number;
+      remainingAttempts?: number;
+      maxAttempts?: number;
+    }
+  ) {
     super(message);
     this.name = 'DatabaseUnauthorizedError';
+    this.retryAfterSeconds = meta?.retryAfterSeconds;
+    this.lockedUntil = meta?.lockedUntil;
+    this.remainingAttempts = meta?.remainingAttempts;
+    this.maxAttempts = meta?.maxAttempts;
   }
 }
 
@@ -37,7 +53,12 @@ async function runDatabaseApi<T>(
     return await executeApiWithFallback(requestFn, fallbackFn);
   } catch (err) {
     if (err instanceof HttpApiError && err.status === 401) {
-      throw new DatabaseUnauthorizedError(err.message);
+      throw new DatabaseUnauthorizedError(err.message, {
+        retryAfterSeconds: err.retryAfterSeconds,
+        lockedUntil: err.lockedUntil,
+        remainingAttempts: err.remainingAttempts,
+        maxAttempts: err.maxAttempts,
+      });
     }
     throw err;
   }

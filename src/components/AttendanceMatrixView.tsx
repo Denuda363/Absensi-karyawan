@@ -10,6 +10,7 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  FileText,
   LogIn,
   LogOut,
   Palette,
@@ -80,6 +81,7 @@ import {
 import { SearchableEmployeeSelect } from './SearchableEmployeeSelect';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
 import { MatrixCalendarModal } from './MatrixCalendarModal';
+import { recordExportPrintActivity } from '../services/activityLogService';
 
 interface AttendanceMatrixViewProps {
   employees: Employee[];
@@ -164,6 +166,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   const [inputLateProofPhoto, setInputLateProofPhoto] = useState<string>('');
   const [inputPhotoBusy, setInputPhotoBusy] = useState<boolean>(false);
   const [inputPhotoError, setInputPhotoError] = useState<string | null>(null);
+  const [inputSickNotePhoto, setInputSickNotePhoto] = useState<string>('');
+  const [inputSickPhotoBusy, setInputSickPhotoBusy] = useState<boolean>(false);
+  const [inputSickPhotoError, setInputSickPhotoError] = useState<string | null>(null);
   const [inputLatePermitReason, setInputLatePermitReason] = useState<string>('');
   const [inputLatePermitEstArrival, setInputLatePermitEstArrival] = useState<string>('09:00');
   const [inputLatePermitApprovedBy, setInputLatePermitApprovedBy] = useState<string>('Admin HR');
@@ -391,6 +396,19 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         matrixColors: settings?.matrixColors,
         mealAllowancePerDay: settings?.mealAllowancePerDay ?? 10000,
       });
+      recordExportPrintActivity({
+        action: 'export_attendance_excel',
+        summary: `Mengekspor Excel Matriks Absensi & Uang Makan periode ${selectedMonth} (${scopedEmployees.length} karyawan, divisi: ${deptFilter}).`,
+        entityType: 'attendance_matrix',
+        entityId: selectedMonth,
+        entityLabel: `Matriks ${selectedMonth}`,
+        metadata: {
+          format: 'xlsx',
+          yearMonth: selectedMonth,
+          departmentFilter: deptFilter,
+          employeeCount: scopedEmployees.length,
+        },
+      });
     } catch (err) {
       setActionBanner({
         type: 'error',
@@ -406,7 +424,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
-        text: 'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk input atau mengubah absensi.',
+        text: 'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk input atau mengubah absensi.',
       });
       return;
     }
@@ -453,6 +471,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         setInputLateProofPhoto('');
         setInputPhotoError(null);
         setInputPhotoBusy(false);
+        setInputSickNotePhoto('');
+        setInputSickPhotoError(null);
+        setInputSickPhotoBusy(false);
         setInputLatePermitReason('');
         setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
         setInputLatePermitApprovedBy('Admin HR');
@@ -469,6 +490,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         setInputLateProofPhoto(sanitizeProofPhotoDataUrl(existing.lateProofPhoto));
         setInputPhotoError(null);
         setInputPhotoBusy(false);
+        setInputSickNotePhoto(sanitizeProofPhotoDataUrl(existing.sickNotePhoto));
+        setInputSickPhotoError(null);
+        setInputSickPhotoBusy(false);
         setInputLatePermitReason(existing.latePermitReason || '');
         setInputLatePermitEstArrival(
           existing.latePermitEstimatedArrival ||
@@ -486,6 +510,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         setInputLateProofPhoto('');
         setInputPhotoError(null);
         setInputPhotoBusy(false);
+        setInputSickNotePhoto('');
+        setInputSickPhotoError(null);
+        setInputSickPhotoBusy(false);
         setInputLatePermitReason('');
         setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
         setInputLatePermitApprovedBy('Admin HR');
@@ -496,6 +523,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputLateProofPhoto('');
       setInputPhotoError(null);
       setInputPhotoBusy(false);
+      setInputSickNotePhoto('');
+      setInputSickPhotoError(null);
+      setInputSickPhotoBusy(false);
     }
     setInputError(null);
     setInputModalOpen(true);
@@ -505,7 +535,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
-        text: 'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk mengubah.',
+        text: 'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk mengubah.',
       });
       return;
     }
@@ -528,7 +558,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
-        text: 'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk mengubah.',
+        text: 'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk mengubah.',
       });
       return;
     }
@@ -551,7 +581,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
-        text: 'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk menghapus.',
+        text: 'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk menghapus.',
       });
       return;
     }
@@ -574,7 +604,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
-        text: 'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk mengubah.',
+        text: 'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk mengubah.',
       });
       return;
     }
@@ -619,6 +649,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       const emp = employees.find((e) => e.id === r.employeeId);
       const shiftLabel = r.shiftName || emp?.shiftName || '-';
       const noteParts = [
+        r.status === 'sakit'
+          ? r.sickNotePhoto
+            ? 'Sakit dengan surat sakit'
+            : 'Sakit tanpa surat sakit'
+          : '',
         r.lateReason ? `Alasan Telat: ${r.lateReason}` : '',
         r.lateProofPhoto ? 'Foto Bukti: Ada' : '',
         r.latePermitReason ? `Alasan Izin Telat: ${r.latePermitReason}` : '',
@@ -650,6 +685,19 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+    recordExportPrintActivity({
+      action: 'export_report_csv',
+      summary: `Mengekspor CSV Log Harian Absensi (${logShowAllDates ? selectedMonth : logSelectedDate}, ${filteredLogRecords.length} baris).`,
+      entityType: 'attendance_log',
+      entityId: logShowAllDates ? selectedMonth : logSelectedDate,
+      entityLabel: `Log Absensi ${logShowAllDates ? selectedMonth : logSelectedDate}`,
+      metadata: {
+        format: 'csv',
+        yearMonth: selectedMonth,
+        date: logShowAllDates ? 'all' : logSelectedDate,
+        rowCount: filteredLogRecords.length,
+      },
+    });
   };
 
   const syncInputFieldsForEmployeeAndDate = (emp: Employee, dateStr: string) => {
@@ -688,6 +736,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputLateProofPhoto(sanitizeProofPhotoDataUrl(existing.lateProofPhoto));
       setInputPhotoError(null);
       setInputPhotoBusy(false);
+      setInputSickNotePhoto(sanitizeProofPhotoDataUrl(existing.sickNotePhoto));
+      setInputSickPhotoError(null);
+      setInputSickPhotoBusy(false);
       setInputLatePermitReason(existing.latePermitReason || '');
       setInputLatePermitEstArrival(
         existing.latePermitEstimatedArrival ||
@@ -705,6 +756,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputLateProofPhoto('');
       setInputPhotoError(null);
       setInputPhotoBusy(false);
+      setInputSickNotePhoto('');
+      setInputSickPhotoError(null);
+      setInputSickPhotoBusy(false);
       setInputLatePermitReason('');
       setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
       setInputLatePermitApprovedBy('Admin HR');
@@ -889,6 +943,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     const cleanLateProofPhoto = canCarryLateProof
       ? sanitizeProofPhotoDataUrl(inputLateProofPhoto)
       : '';
+    const isSickStatus = inputStatus === 'sakit';
+    const cleanSickNotePhoto = isSickStatus
+      ? sanitizeProofPhotoDataUrl(inputSickNotePhoto)
+      : '';
     const rawShiftName = activeInputShiftInfo?.shiftName || inputShiftName || '';
     const resolvedShiftName = isEmployeeShiftAssigned(rawShiftName) ? rawShiftName : '';
     setInputSaving(true);
@@ -903,6 +961,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           notes: inputNotes,
           lateReason: cleanLateReason,
           lateProofPhoto: cleanLateProofPhoto,
+          sickNotePhoto: cleanSickNotePhoto,
           latePermitReason: isPermit ? inputLatePermitReason.trim() : '',
           latePermitEstimatedArrival: isPermit ? inputLatePermitEstArrival : '',
           latePermitApprovedBy: isPermit ? inputLatePermitApprovedBy.trim() : '',
@@ -919,6 +978,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           notes: inputNotes,
           lateReason: cleanLateReason,
           lateProofPhoto: cleanLateProofPhoto,
+          sickNotePhoto: cleanSickNotePhoto,
           latePermitReason: isPermit ? inputLatePermitReason.trim() : '',
           latePermitEstimatedArrival: isPermit ? inputLatePermitEstArrival : '',
           latePermitApprovedBy: isPermit ? inputLatePermitApprovedBy.trim() : '',
@@ -975,7 +1035,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
-        text: 'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk mengubah.',
+        text: 'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk mengubah.',
       });
       return;
     }
@@ -1006,6 +1066,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputLateProofPhoto(sanitizeProofPhotoDataUrl(record.lateProofPhoto));
       setInputPhotoError(null);
       setInputPhotoBusy(false);
+      setInputSickNotePhoto(sanitizeProofPhotoDataUrl(record.sickNotePhoto));
+      setInputSickPhotoError(null);
+      setInputSickPhotoBusy(false);
       setInputLatePermitReason(record.latePermitReason || '');
       setInputLatePermitEstArrival(
         record.latePermitEstimatedArrival ||
@@ -1023,6 +1086,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       setInputLateProofPhoto('');
       setInputPhotoError(null);
       setInputPhotoBusy(false);
+      setInputSickNotePhoto('');
+      setInputSickPhotoError(null);
+      setInputSickPhotoBusy(false);
       setInputLatePermitReason('');
       setInputLatePermitEstArrival(addMinutesToTime(activeShift.shiftStart, 60));
       setInputLatePermitApprovedBy('Admin HR');
@@ -1046,6 +1112,24 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       );
     } finally {
       setInputPhotoBusy(false);
+    }
+  };
+
+  const handleSickNoteFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setInputSickPhotoBusy(true);
+    setInputSickPhotoError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setInputSickNotePhoto(compressed);
+    } catch (err) {
+      setInputSickPhotoError(
+        err instanceof Error ? err.message : 'Gagal memproses foto surat sakit.'
+      );
+    } finally {
+      setInputSickPhotoBusy(false);
     }
   };
 
@@ -1117,6 +1201,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           shiftName: shiftNameForRecord,
           checkIn: needsTimes ? existingRecord.checkIn || defaultCheckIn : '',
           checkOut: resolvedCheckOut,
+          ...(action !== 'sakit' && existingRecord.sickNotePhoto
+            ? { sickNotePhoto: '' }
+            : {}),
         });
       } else {
         await createAttendanceRecord({
@@ -1235,7 +1322,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
-        text: 'Mode Biasa hanya dapat melihat data. Masuk Admin Absensi (PIN 1234) untuk mengubah warna matriks.',
+        text: 'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk mengubah warna matriks.',
       });
       return;
     }
@@ -1468,7 +1555,22 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => {
+                    recordExportPrintActivity({
+                      action: 'print_attendance_matrix',
+                      summary: `Mencetak Matriks Absensi & Rekapan Uang Makan periode ${selectedMonth} (${scopedEmployees.length} karyawan, divisi: ${deptFilter}).`,
+                      entityType: 'attendance_matrix',
+                      entityId: selectedMonth,
+                      entityLabel: `Matriks ${selectedMonth}`,
+                      metadata: {
+                        format: 'print',
+                        yearMonth: selectedMonth,
+                        departmentFilter: deptFilter,
+                        employeeCount: scopedEmployees.length,
+                      },
+                    });
+                    window.print();
+                  }}
                   className="btn-3d-secondary sm:order-5 min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5 shrink-0" />
@@ -2315,6 +2417,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                 }${
                                   cell.rec.lateProofPhoto ? ' [Ada Foto Bukti]' : ''
                                 }${
+                                  cell.rec.status === 'sakit'
+                                    ? cell.rec.sickNotePhoto
+                                      ? ' [Sakit dengan surat sakit]'
+                                      : ' [Sakit tanpa surat sakit]'
+                                    : ''
+                                }${
                                   cell.rec.status === 'izin_terlambat' &&
                                   cell.rec.latePermitReason
                                     ? ` · ${cell.rec.latePermitReason}`
@@ -2463,7 +2571,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     </>
                   ) : (
                     <>
-                      Mode Biasa (Hanya Lihat): Tabel matriks hanya dapat dilihat, dicetak, atau diekspor ke Excel (.xlsx). Aktifkan <strong>Admin Absensi</strong> (PIN 1234) untuk mencatat atau mengubah kehadiran.
+                      Mode Biasa (Hanya Lihat): Tabel matriks hanya dapat dilihat, dicetak, atau diekspor ke Excel (.xlsx). Aktifkan <strong>Admin Absensi</strong> untuk mencatat atau mengubah kehadiran.
                     </>
                   )}
                 </p>
@@ -2684,6 +2792,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       rec.status === 'pulang_cepat' ||
                       rec.status === 'izin_terlambat');
                   const combinedNote = [
+                    rec.status === 'sakit'
+                      ? rec.sickNotePhoto
+                        ? 'Sakit dengan surat sakit'
+                        : 'Sakit tanpa surat sakit'
+                      : '',
                     rec.lateReason ? `Alasan Telat: ${rec.lateReason}` : '',
                     rec.latePermitReason ? `Izin: ${rec.latePermitReason}` : '',
                     rec.latePermitApprovedBy ? `ACC: ${rec.latePermitApprovedBy}` : '',
@@ -2743,28 +2856,47 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         )}
                       </div>
 
-                      {(combinedNote || rec.lateProofPhoto) && (
+                      {(combinedNote || rec.lateProofPhoto || rec.sickNotePhoto) && (
                         <div className="flex items-center justify-between gap-2.5 text-xs text-slate-600 bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1.5">
                           <span className="min-w-0 flex-1 break-words">
-                            {combinedNote || 'Foto bukti keterlambatan terlampir'}
+                            {combinedNote || 'Lampiran absensi tersedia'}
                           </span>
-                          {rec.lateProofPhoto && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPhotoPreviewModal({
-                                  title: `Foto Bukti Terlambat · ${rec.employeeName}`,
-                                  subtitle: `${rec.date} · Masuk ${rec.checkIn || '—'}`,
-                                  reason: rec.lateReason || rec.notes,
-                                  photoUrl: rec.lateProofPhoto!,
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md hover:bg-amber-100 shrink-0 cursor-pointer"
-                            >
-                              <Camera className="w-3.5 h-3.5" />
-                              <span>Foto Bukti</span>
-                            </button>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {rec.lateProofPhoto && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPhotoPreviewModal({
+                                    title: `Foto Bukti Terlambat · ${rec.employeeName}`,
+                                    subtitle: `${rec.date} · Masuk ${rec.checkIn || '—'}`,
+                                    reason: rec.lateReason || rec.notes,
+                                    photoUrl: rec.lateProofPhoto!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md hover:bg-amber-100 shrink-0 cursor-pointer"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>Foto Bukti</span>
+                              </button>
+                            )}
+                            {rec.sickNotePhoto && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPhotoPreviewModal({
+                                    title: `Surat Sakit · ${rec.employeeName}`,
+                                    subtitle: `${rec.date} · Sakit dengan surat sakit`,
+                                    reason: rec.notes || 'Sakit dengan surat sakit',
+                                    photoUrl: rec.sickNotePhoto!,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 shrink-0 cursor-pointer"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Surat Sakit</span>
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
 
@@ -2881,6 +3013,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           rec.status === 'izin_terlambat');
 
                       const combinedNote = [
+                        rec.status === 'sakit'
+                          ? rec.sickNotePhoto
+                            ? 'Sakit dengan surat sakit'
+                            : 'Sakit tanpa surat sakit'
+                          : '',
                         rec.lateReason ? `Alasan Telat: ${rec.lateReason}` : '',
                         rec.latePermitReason ? `Izin: ${rec.latePermitReason}` : '',
                         rec.latePermitApprovedBy ? `ACC: ${rec.latePermitApprovedBy}` : '',
@@ -2991,7 +3128,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                 <div className="text-xs text-slate-700 truncate flex-1" title={combinedNote}>
                                   {combinedNote}
                                 </div>
-                              ) : !rec.lateProofPhoto ? (
+                              ) : !rec.lateProofPhoto && !rec.sickNotePhoto ? (
                                 <span className="text-xs text-slate-400">—</span>
                               ) : null}
                               {rec.lateProofPhoto && (
@@ -3010,6 +3147,24 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                 >
                                   <Camera className="w-3 h-3" />
                                   <span>Foto</span>
+                                </button>
+                              )}
+                              {rec.sickNotePhoto && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPhotoPreviewModal({
+                                      title: `Surat Sakit · ${rec.employeeName}`,
+                                      subtitle: `${rec.date} · Sakit dengan surat sakit`,
+                                      reason: rec.notes || 'Sakit dengan surat sakit',
+                                      photoUrl: rec.sickNotePhoto!,
+                                    })
+                                  }
+                                  title="Lihat foto surat sakit"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded hover:bg-sky-100 shrink-0 cursor-pointer"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Surat Sakit</span>
                                 </button>
                               )}
                             </div>
@@ -3641,6 +3796,110 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                 </div>
               )}
 
+              {inputStatus === 'sakit' && (
+                <div className="p-3.5 bg-sky-50/80 border border-sky-200 rounded-xl space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-sky-950">
+                    <span className="inline-flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-sky-700" />
+                      <span>Upload Foto Surat Sakit / Surat Dokter</span>
+                    </span>
+                    <span className="text-[11px] font-semibold bg-white border border-sky-200 px-2 py-0.5 rounded text-sky-800">
+                      Opsional
+                    </span>
+                  </div>
+
+                  <div
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold ${
+                      sanitizeProofPhotoDataUrl(inputSickNotePhoto)
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                    }`}
+                  >
+                    <span>Keterangan di Rekapan Kehadiran:</span>
+                    <span>
+                      {sanitizeProofPhotoDataUrl(inputSickNotePhoto)
+                        ? 'Sakit dengan surat sakit'
+                        : 'Sakit tanpa surat sakit'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-950 bg-white border border-sky-300 rounded-lg hover:bg-sky-100/70 cursor-pointer">
+                        <Upload className="w-3.5 h-3.5 text-sky-700" />
+                        <span>
+                          {inputSickPhotoBusy
+                            ? 'Mengompresi foto...'
+                            : inputSickNotePhoto
+                            ? 'Ganti Foto Surat Sakit'
+                            : 'Unggah Foto Surat Sakit'}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={inputSickPhotoBusy}
+                          onChange={handleSickNoteFileChange}
+                          className="hidden"
+                        />
+                      </label>
+                      {inputSickNotePhoto && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPhotoPreviewModal({
+                                title: `Surat Sakit · ${selectedInputEmployee?.name || 'Karyawan'}`,
+                                subtitle: `${inputDate} · Sakit dengan surat sakit`,
+                                reason: inputNotes.trim() || 'Sakit dengan surat sakit',
+                                photoUrl: inputSickNotePhoto,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-blue-700 bg-white border border-blue-200 rounded-lg hover:bg-blue-50 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>Perbesar</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInputSickNotePhoto('');
+                              setInputSickPhotoError(null);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus Foto</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {inputSickPhotoError && (
+                      <p className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                        {inputSickPhotoError}
+                      </p>
+                    )}
+                    {inputSickNotePhoto && (
+                      <div className="flex items-center gap-3 p-2 bg-white border border-sky-200 rounded-lg">
+                        <img
+                          src={inputSickNotePhoto}
+                          alt="Foto surat sakit"
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-16 object-cover rounded border border-slate-200 shrink-0"
+                        />
+                        <div className="min-w-0 text-[11px] text-slate-600">
+                          <div className="font-semibold text-slate-800">
+                            Foto surat sakit siap disimpan
+                          </div>
+                          <div>
+                            Otomatis dikompresi &amp; tercatat sebagai <strong>Sakit dengan surat sakit</strong> di Log dan Rekapan Kehadiran.
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1.5">
                   Catatan
@@ -3680,7 +3939,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled={inputSaving}
+                    disabled={inputSaving || inputPhotoBusy || inputSickPhotoBusy}
                     className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 text-sm font-semibold text-white bg-blue-700 rounded-xl sm:rounded-lg hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                   >
                     {inputSaving

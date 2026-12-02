@@ -22,6 +22,7 @@ import {
   ShiftConfig,
   statusToMatrixCode,
 } from '../types';
+import { sanitizeProofPhotoDataUrl } from './imageCompression';
 
 function hexToArgb(hex: string, fallback = 'FFFFFFFF'): string {
   const clean = typeof hex === 'string' ? hex.trim().toUpperCase() : '';
@@ -910,6 +911,9 @@ export async function exportAttendanceMatrixToExcel(params: {
     'Rasio Hadir',
     'Uang Makan / Hari',
     'Total Uang Makan (1 Bln)',
+    'Sakit Dgn Surat',
+    'Sakit Tanpa Surat',
+    'Keterangan Sakit',
   ];
 
   // Precompute all Sheet 2 row data so column widths and row heights auto-fit cleanly
@@ -924,6 +928,9 @@ export async function exportAttendanceMatrixToExcel(params: {
     attendedTotal: number;
     izinCount: number;
     sakitCount: number;
+    sakitWithNoteCount: number;
+    sakitWithoutNoteCount: number;
+    sakitNoteDesc: string;
     alphaCount: number;
     liburCount: number;
     workHours: number;
@@ -942,7 +949,25 @@ export async function exportAttendanceMatrixToExcel(params: {
     const terlambatCount = monthAtt.filter((rec) => rec.status === 'terlambat').length;
     const pulangCepatCount = monthAtt.filter((rec) => rec.status === 'pulang_cepat').length;
     const izinCount = monthAtt.filter((rec) => rec.status === 'izin').length;
-    const sakitCount = monthAtt.filter((rec) => rec.status === 'sakit').length;
+    const sakitAtt = monthAtt.filter((rec) => rec.status === 'sakit');
+    const sakitCount = sakitAtt.length;
+    const sakitWithNoteCount = sakitAtt.filter((rec) =>
+      Boolean(sanitizeProofPhotoDataUrl(rec.sickNotePhoto))
+    ).length;
+    const sakitWithoutNoteCount = sakitCount - sakitWithNoteCount;
+    const sakitNoteDesc =
+      sakitCount === 0
+        ? '-'
+        : [
+            sakitWithNoteCount > 0
+              ? `Sakit dengan surat sakit (${sakitWithNoteCount} hr)`
+              : '',
+            sakitWithoutNoteCount > 0
+              ? `Sakit tanpa surat sakit (${sakitWithoutNoteCount} hr)`
+              : '',
+          ]
+            .filter(Boolean)
+            .join('; ');
     const alphaCount = monthAtt.filter((rec) => rec.status === 'alpha').length;
     const liburCount = monthAtt.filter((rec) => rec.status === 'libur').length;
 
@@ -981,6 +1006,9 @@ export async function exportAttendanceMatrixToExcel(params: {
       attendedTotal,
       izinCount,
       sakitCount,
+      sakitWithNoteCount,
+      sakitWithoutNoteCount,
+      sakitNoteDesc,
       alphaCount,
       liburCount,
       workHours,
@@ -1010,13 +1038,16 @@ export async function exportAttendanceMatrixToExcel(params: {
     13,
     17,
     22,
+    15,
+    16,
+    36,
   ];
   sumWidths.forEach((w, idx) => {
     wsSummary.getColumn(idx + 1).width = w;
   });
 
   wsSummary.getRow(1).height = 30;
-  wsSummary.mergeCells('A1:T1');
+  wsSummary.mergeCells('A1:W1');
   const sumTitle = wsSummary.getCell('A1');
   sumTitle.value = `${companyName} — RINGKASAN ABSENSI & UANG MAKAN BULAN ${meta.monthName.toUpperCase()} ${meta.year}${deptSuffix}`;
   sumTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -1024,7 +1055,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   sumTitle.alignment = { horizontal: 'center', vertical: 'middle' };
 
   wsSummary.getRow(2).height = 22;
-  wsSummary.mergeCells('A2:T2');
+  wsSummary.mergeCells('A2:W2');
   const sumSubtitle = wsSummary.getCell('A2');
   const companyContactLine = [
     companyProfile?.legalName,
@@ -1049,7 +1080,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     c.value = label;
     c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
     c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
-    c.alignment = { horizontal: idx === 0 || idx >= 6 ? 'center' : 'left', vertical: 'middle', wrapText: true };
+    c.alignment = { horizontal: idx === 0 || (idx >= 6 && idx <= 21) ? 'center' : 'left', vertical: 'middle', wrapText: true };
     c.border = THIN_BORDER;
   });
 
@@ -1060,6 +1091,8 @@ export async function exportAttendanceMatrixToExcel(params: {
   let sumTotalPulangCepat = 0;
   let sumTotalIzin = 0;
   let sumTotalSakit = 0;
+  let sumTotalSakitWithNote = 0;
+  let sumTotalSakitWithoutNote = 0;
   let sumTotalAlpha = 0;
   let sumTotalLibur = 0;
   let sumTotalWorkHours = 0;
@@ -1067,11 +1100,11 @@ export async function exportAttendanceMatrixToExcel(params: {
 
   if (summaryRowData.length === 0) {
     wsSummary.getRow(5).height = 24;
-    wsSummary.mergeCells('A5:T5');
+    wsSummary.mergeCells('A5:W5');
     const emptyCell = wsSummary.getCell('A5');
     emptyCell.value = 'Belum ada data karyawan pada periode ini.';
     emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
-    applyBorderToRange(wsSummary, 5, 1, 5, 20, LIGHT_BORDER);
+    applyBorderToRange(wsSummary, 5, 1, 5, 23, LIGHT_BORDER);
   } else {
     summaryRowData.forEach((item, idx) => {
       const r = sumFirstRow + idx;
@@ -1082,6 +1115,7 @@ export async function exportAttendanceMatrixToExcel(params: {
           { text: item.emp.department, width: sumWidths[3] },
           { text: item.shiftLabel, width: sumWidths[4] },
           { text: item.offLabel, width: sumWidths[5] },
+          { text: item.sakitNoteDesc, width: sumWidths[22] },
         ],
         23,
         15,
@@ -1094,6 +1128,8 @@ export async function exportAttendanceMatrixToExcel(params: {
       sumTotalPulangCepat += item.pulangCepatCount;
       sumTotalIzin += item.izinCount;
       sumTotalSakit += item.sakitCount;
+      sumTotalSakitWithNote += item.sakitWithNoteCount;
+      sumTotalSakitWithoutNote += item.sakitWithoutNoteCount;
       sumTotalAlpha += item.alphaCount;
       sumTotalLibur += item.liburCount;
       sumTotalWorkHours += item.workHours;
@@ -1128,6 +1164,9 @@ export async function exportAttendanceMatrixToExcel(params: {
           formula: `K${r}*S${r}`,
           result: item.attendedTotal * mealAllowancePerDay,
         },
+        item.sakitWithNoteCount,
+        item.sakitWithoutNoteCount,
+        item.sakitNoteDesc,
       ];
 
       values.forEach((v, cIdx) => {
@@ -1142,9 +1181,10 @@ export async function exportAttendanceMatrixToExcel(params: {
           color: { argb: cIdx === 19 ? 'FF065F46' : 'FF0F172A' },
         };
         cell.alignment = {
-          horizontal: cIdx === 0 || cIdx === 1 || cIdx >= 6 ? 'center' : 'left',
+          horizontal:
+            cIdx === 0 || cIdx === 1 || (cIdx >= 6 && cIdx <= 21) ? 'center' : 'left',
           vertical: 'middle',
-          wrapText: cIdx >= 2 && cIdx <= 5,
+          wrapText: (cIdx >= 2 && cIdx <= 5) || cIdx === 22,
         };
         if (cIdx === 15 || cIdx === 16) {
           cell.numFmt = '0.0';
@@ -1238,7 +1278,36 @@ export async function exportAttendanceMatrixToExcel(params: {
     totalMealCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
     totalMealCell.alignment = { horizontal: 'right', vertical: 'middle' };
     totalMealCell.border = THIN_BORDER;
-    totalPctCell.border = THIN_BORDER;
+
+    const totalSickWithCell = totalRow.getCell(21);
+    totalSickWithCell.value = {
+      formula: `SUM(U${sumFirstRow}:U${sumLastRow})`,
+      result: sumTotalSakitWithNote,
+    };
+    totalSickWithCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF065F46' } };
+    totalSickWithCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD1FAE5' } };
+    totalSickWithCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    totalSickWithCell.border = THIN_BORDER;
+
+    const totalSickWithoutCell = totalRow.getCell(22);
+    totalSickWithoutCell.value = {
+      formula: `SUM(V${sumFirstRow}:V${sumLastRow})`,
+      result: sumTotalSakitWithoutNote,
+    };
+    totalSickWithoutCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF92400E' } };
+    totalSickWithoutCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+    totalSickWithoutCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    totalSickWithoutCell.border = THIN_BORDER;
+
+    const totalSickDescCell = totalRow.getCell(23);
+    totalSickDescCell.value =
+      sumTotalSakit === 0
+        ? '-'
+        : `Sakit dengan surat sakit: ${sumTotalSakitWithNote} hr | Sakit tanpa surat sakit: ${sumTotalSakitWithoutNote} hr`;
+    totalSickDescCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    totalSickDescCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+    totalSickDescCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+    totalSickDescCell.border = THIN_BORDER;
 
     if (companyProfile?.hrManagerName) {
       const signStart = totalRowIdx + 2;
