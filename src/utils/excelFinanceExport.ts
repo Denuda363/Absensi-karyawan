@@ -4,6 +4,7 @@ import {
   Employee,
   FinanceAccount,
   FinanceCategory,
+  FinanceObosEntry,
   FinanceTransaction,
   FinanceTransfer,
   getCurrentYearMonth,
@@ -108,7 +109,10 @@ function isSalaryExpense(tx: FinanceTransaction): boolean {
 }
 
 function isLoanOrKasbonKeyword(tx: FinanceTransaction): boolean {
-  const text = `${tx.categoryName} ${tx.title} ${tx.notes}`.toLowerCase();
+  const text = `${tx.categoryId} ${tx.categoryName} ${tx.title} ${tx.notes}`.toLowerCase();
+  if (text.includes('kasbon') && text.includes('karyawan') && !/obos|owner/.test(text)) {
+    return false;
+  }
   return /pinjam|obos|cicil|angsuran|kasbon|piutang|hutang/.test(text);
 }
 
@@ -129,6 +133,7 @@ export interface ExportFinanceExcelParams {
   categories: FinanceCategory[];
   accounts?: FinanceAccount[];
   transfers?: FinanceTransfer[];
+  obosEntries?: FinanceObosEntry[];
   employees?: Employee[];
   selectedMonth?: string;
   periodMode?: 'month' | 'all';
@@ -147,6 +152,7 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
     allTransactions = transactions,
     accounts = [],
     transfers = [],
+    obosEntries = [],
     employees = [],
     selectedMonth,
     periodMode = 'month',
@@ -996,14 +1002,46 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
   wsRekapan.getColumn(3).width = 16;
   wsRekapan.getColumn(4).width = 19;
 
-  const loanPrincipalTxs = allTransactions.filter(
-    (tx) => tx.type === 'pengeluaran' && isLoanOrKasbonKeyword(tx) && !isInstallmentExpense(tx)
+  const linkedObosTxIds = new Set(
+    obosEntries.map((o) => o.linkedTransactionId).filter(Boolean) as string[]
   );
-  const loanRepaymentTxs = allTransactions
-    .filter((tx) => tx.type === 'pendapatan' && isLoanOrKasbonKeyword(tx))
-    .sort((a, b) => a.date.localeCompare(b.date));
 
-  const totalPinjamanPrincipal = loanPrincipalTxs.reduce((s, t) => s + t.amount, 0);
+  const directPinjamanTotal = obosEntries
+    .filter((o) => o.entryType === 'pinjaman')
+    .reduce((s, o) => s + o.amount, 0);
+  const legacyLoanPrincipalTxs = allTransactions.filter(
+    (tx) =>
+      !linkedObosTxIds.has(tx.id) &&
+      tx.type === 'pengeluaran' &&
+      isLoanOrKasbonKeyword(tx) &&
+      !isInstallmentExpense(tx)
+  );
+  const totalPinjamanPrincipal =
+    directPinjamanTotal + legacyLoanPrincipalTxs.reduce((s, t) => s + t.amount, 0);
+
+  const masukCombined: Array<{ date: string; title: string; amount: number; sortKey: string }> = [
+    ...obosEntries
+      .filter((o) => o.entryType === 'masuk')
+      .map((o) => ({
+        date: o.date,
+        title: o.title,
+        amount: o.amount,
+        sortKey: `${o.date}_${o.createdAt || o.id}`,
+      })),
+    ...allTransactions
+      .filter(
+        (tx) =>
+          !linkedObosTxIds.has(tx.id) &&
+          tx.type === 'pendapatan' &&
+          isLoanOrKasbonKeyword(tx)
+      )
+      .map((tx) => ({
+        date: tx.date,
+        title: tx.title,
+        amount: tx.amount,
+        sortKey: `${tx.date}_${tx.createdAt || tx.id}`,
+      })),
+  ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
   wsRekapan.getRow(1).height = 22;
   wsRekapan.mergeCells('A1:B1');
@@ -1032,7 +1070,7 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
     alignment: { horizontal: 'center', vertical: 'middle' },
   });
 
-  const rekapanRowsCount = Math.max(10, loanRepaymentTxs.length);
+  const rekapanRowsCount = Math.max(10, masukCombined.length);
   let remainingLoan = totalPinjamanPrincipal;
 
   for (let i = 0; i < rekapanRowsCount; i++) {
@@ -1047,7 +1085,7 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
     noCell.value = i + 1;
     noCell.alignment = { horizontal: 'right', vertical: 'middle' };
 
-    const rep = loanRepaymentTxs[i];
+    const rep = masukCombined[i];
     if (rep) {
       remainingLoan -= rep.amount;
       const ketCell = wsRekapan.getCell(rr, 2);
@@ -1069,7 +1107,7 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
     remCell.alignment = { horizontal: 'right', vertical: 'middle' };
   }
 
-  // Installment block below (matches screenshot "cicilan bjb / 13/11 / 22,800,000")
+  // Installment block below (matches screenshot "cicilan / angsuran")
   const cicilanHeaderRow = 3 + rekapanRowsCount + 3;
   wsRekapan.getRow(cicilanHeaderRow).height = 20;
   wsRekapan.getCell(cicilanHeaderRow, 1).value = 'cicilan / angsuran';
@@ -1080,11 +1118,35 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
     color: { argb: 'FF000000' },
   };
 
-  const installmentTxs = monthTransactions
-    .filter((tx) => tx.type === 'pengeluaran' && isInstallmentExpense(tx))
-    .sort((a, b) => a.date.localeCompare(b.date));
+  const cicilanCombined: Array<{ date: string; title: string; amount: number; sortKey: string }> = [
+    ...obosEntries
+      .filter(
+        (o) =>
+          o.entryType === 'cicilan' &&
+          (periodMode === 'all' ? true : o.date.startsWith(targetMonth))
+      )
+      .map((o) => ({
+        date: o.date,
+        title: o.title,
+        amount: o.amount,
+        sortKey: `${o.date}_${o.createdAt || o.id}`,
+      })),
+    ...monthTransactions
+      .filter(
+        (tx) =>
+          !linkedObosTxIds.has(tx.id) &&
+          tx.type === 'pengeluaran' &&
+          isInstallmentExpense(tx)
+      )
+      .map((tx) => ({
+        date: tx.date,
+        title: tx.title,
+        amount: tx.amount,
+        sortKey: `${tx.date}_${tx.createdAt || tx.id}`,
+      })),
+  ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
-  if (installmentTxs.length === 0) {
+  if (cicilanCombined.length === 0) {
     const cr = cicilanHeaderRow + 1;
     wsRekapan.getRow(cr).height = 20;
     wsRekapan.getCell(cr, 1).value = '-';
@@ -1099,21 +1161,21 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
       font: { color: { argb: 'FF000000' } },
     });
   } else {
-    installmentTxs.forEach((tx, idx) => {
+    cicilanCombined.forEach((item, idx) => {
       const cr = cicilanHeaderRow + 1 + idx;
       wsRekapan.getRow(cr).height = 20;
       const dCell = wsRekapan.getCell(cr, 1);
-      dCell.value = formatShortDdMm(tx.date);
+      dCell.value = formatShortDdMm(item.date);
       dCell.alignment = { horizontal: 'center', vertical: 'middle' };
 
       const amtCell = wsRekapan.getCell(cr, 2);
-      amtCell.value = tx.amount;
+      amtCell.value = item.amount;
       amtCell.numFmt = NUM_FMT_PLAIN;
       amtCell.fill = YELLOW_FILL;
       amtCell.alignment = { horizontal: 'right', vertical: 'middle' };
 
       const noteCell = wsRekapan.getCell(cr, 3);
-      noteCell.value = tx.title;
+      noteCell.value = item.title;
       noteCell.alignment = { horizontal: 'left', vertical: 'middle' };
 
       applyRangeStyle(wsRekapan, cr, 1, cr, 3, {

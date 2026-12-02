@@ -547,6 +547,22 @@ export interface FinanceTransfer {
   createdAt?: string;
 }
 
+export type FinanceObosEntryType = 'pinjaman' | 'masuk' | 'cicilan';
+
+export interface FinanceObosEntry {
+  id: string;
+  workspaceId?: FinanceWorkspaceId;
+  entryType: FinanceObosEntryType;
+  date: string; // YYYY-MM-DD
+  title: string;
+  amount: number;
+  notes: string;
+  linkedTransactionId?: string;
+  recordedBy: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface FinanceWorkspaceSummary {
   workspaceId: FinanceWorkspaceId;
   label: string;
@@ -564,6 +580,7 @@ export interface FinanceDatabaseState {
   categories: FinanceCategory[];
   transactions: FinanceTransaction[];
   transfers: FinanceTransfer[];
+  obosEntries?: FinanceObosEntry[];
 }
 
 export const HARI_WEEKDAYS: { index: number; label: string; short: string }[] = [

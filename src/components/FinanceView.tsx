@@ -9,14 +9,17 @@ import {
   BarChart3,
   Building2,
   CheckCircle2,
+  ClipboardList,
   Download,
   FileSpreadsheet,
   FolderCog,
+  GitCompareArrows,
   Landmark,
   Layers,
   Pencil,
   Plus,
   Printer,
+  Scale,
   Search,
   Tags,
   Trash2,
@@ -35,6 +38,8 @@ import {
   FinanceAccountKind,
   FinanceCategory,
   FinanceDatabaseState,
+  FinanceObosEntry,
+  FinanceObosEntryType,
   FinancePaymentMethod,
   FinanceTransaction,
   FinanceTransactionType,
@@ -55,19 +60,23 @@ import {
   AdminModeUnauthorizedError,
   createFinanceAccount,
   createFinanceCategory,
+  createFinanceObosEntry,
   createFinanceTransaction,
   createFinanceTransfer,
   deleteFinanceAccount,
   deleteFinanceCategory,
+  deleteFinanceObosEntry,
   deleteFinanceTransaction,
   deleteFinanceTransfer,
   downloadFinanceBackupJson,
   fetchFinancePayrollOverview,
   fetchFinanceState,
+  payEmployeeKasbonFromFinance,
   payEmployeeSalaryFromFinance,
   restoreFinanceBackup,
   updateFinanceAccount,
   updateFinanceCategory,
+  updateFinanceObosEntry,
   updateFinanceTransaction,
 } from '../services/financeService';
 import { subscribeRealtimeScopes } from '../services/realtimeService';
@@ -90,10 +99,24 @@ interface FinanceViewProps {
   onExitAdminMode: () => void;
 }
 
-type MainLedgerTab = 'dashboard' | 'per-kategori' | 'kronologis' | 'perpindahan';
+type MainLedgerTab =
+  | 'dashboard'
+  | 'per-kategori'
+  | 'kronologis'
+  | 'perpindahan'
+  | 'rekapan-obos'
+  | 'selisih';
 type ManageModalTab = 'rekening' | 'kategori-pengeluaran' | 'kategori-pendapatan';
 type TransferPreset = 'cash-to-bank' | 'bank-to-cash' | 'bank-to-bank';
 type ChartGranularity = 'harian' | 'bulanan';
+type TxDiffFilter = 'all_diff' | 'only_1' | 'only_2' | 'value_diff' | 'all';
+
+function normalizeCompareKey(value?: string): string {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
 
 function formatSignedRupiah(amount: number): string {
   if (amount < 0) return `-${formatRupiah(Math.abs(amount))}`;
@@ -137,6 +160,25 @@ function formatShortMonthLabel(yearMonth: string): string {
   return dt.toLocaleDateString('id-ID', { month: 'short', year: '2-digit' });
 }
 
+function formatShortDdMm(dateStr: string): string {
+  const parts = dateStr.split('-');
+  if (parts.length !== 3) return dateStr;
+  return `${Number(parts[2])}/${Number(parts[1])}`;
+}
+
+function isLoanOrKasbonTx(tx: FinanceTransaction): boolean {
+  const text = `${tx.categoryId} ${tx.categoryName} ${tx.title} ${tx.notes}`.toLowerCase();
+  if (text.includes('kasbon') && text.includes('karyawan') && !/obos|owner/.test(text)) {
+    return false;
+  }
+  return /pinjam|obos|cicil|angsuran|kasbon|piutang|hutang/.test(text);
+}
+
+function isInstallmentTx(tx: FinanceTransaction): boolean {
+  const text = `${tx.categoryName} ${tx.title} ${tx.notes}`.toLowerCase();
+  return /cicil|angsuran|kredit|leasing/.test(text);
+}
+
 export const FinanceView: React.FC<FinanceViewProps> = ({
   adminToken,
   settings,
@@ -170,13 +212,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       setTargetMutationWorkspace(lockedWorkspace);
       return;
     }
-    if (!fin2Enabled && (selectedWorkspace === 'akun_2' || selectedWorkspace === 'all')) {
-      setSelectedWorkspace('akun_1');
-    }
     if (selectedWorkspace !== 'all') {
       setTargetMutationWorkspace(selectedWorkspace);
     }
-  }, [isSuperuser, lockedWorkspace, fin2Enabled, selectedWorkspace]);
+  }, [isSuperuser, lockedWorkspace, selectedWorkspace]);
 
   const effectiveWorkspace: FinanceWorkspaceAccess = isSuperuser
     ? selectedWorkspace
@@ -197,6 +236,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [loading, setLoading] = useState<boolean>(true);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const fetchSeqRef = useRef<number>(0);
 
   // Filter states
   const [periodMode, setPeriodMode] = useState<'month' | 'all'>('month');
@@ -207,24 +247,39 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [accountFilter, setAccountFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [ledgerTab, setLedgerTab] = useState<MainLedgerTab>('dashboard');
+  const [diffOnlyMode, setDiffOnlyMode] = useState<boolean>(true);
+  const [txDiffFilter, setTxDiffFilter] = useState<TxDiffFilter>('all_diff');
   const [chartGranularity, setChartGranularity] = useState<ChartGranularity>('harian');
   const [chartMonthRange, setChartMonthRange] = useState<6 | 12>(6);
   const [focusedMovementKey, setFocusedMovementKey] = useState<string | null>(null);
   const [exportingExcel, setExportingExcel] = useState<boolean>(false);
 
+  useEffect(() => {
+    if (ledgerTab === 'selisih' && (!isSuperuser || effectiveWorkspace !== 'all')) {
+      setLedgerTab('dashboard');
+    }
+  }, [ledgerTab, isSuperuser, effectiveWorkspace]);
+
   // Transaction Form Modal
   const [txModalOpen, setTxModalOpen] = useState<boolean>(false);
   const [editingTx, setEditingTx] = useState<FinanceTransaction | null>(null);
+  const [txModalMode, setTxModalMode] = useState<'pendapatan' | 'pengeluaran' | 'kasbon'>('pengeluaran');
   const [txType, setTxType] = useState<FinanceTransactionType>('pengeluaran');
   const [txMethod, setTxMethod] = useState<FinancePaymentMethod>('cash');
   const [txDate, setTxDate] = useState<string>(getTodayDateStr());
   const [txCategoryId, setTxCategoryId] = useState<string>('');
   const [txAccountId, setTxAccountId] = useState<string>('');
   const [txTitle, setTxTitle] = useState<string>('');
+  const [txTitleDirty, setTxTitleDirty] = useState<boolean>(false);
   const [txCounterparty, setTxCounterparty] = useState<string>('');
   const [txReferenceNo, setTxReferenceNo] = useState<string>('');
   const [txAmount, setTxAmount] = useState<number>(0);
   const [txNotes, setTxNotes] = useState<string>('');
+  const [kasbonDirection, setKasbonDirection] = useState<'cairkan' | 'pelunasan'>('cairkan');
+  const [kasbonEmpId, setKasbonEmpId] = useState<string>('');
+  const [kasbonPayrollMonth, setKasbonPayrollMonth] = useState<string>(getCurrentYearMonth());
+  const [kasbonSyncPayroll, setKasbonSyncPayroll] = useState<boolean>(true);
+  const [txModalError, setTxModalError] = useState<string | null>(null);
   const [savingTx, setSavingTx] = useState<boolean>(false);
 
   // Internal Transfer Modal (Cash <-> Rekening / Antar Rekening)
@@ -239,12 +294,31 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [savingTransfer, setSavingTransfer] = useState<boolean>(false);
   const [transferModalError, setTransferModalError] = useState<string | null>(null);
 
-  // Delete Confirmation Modal (Transaction or Transfer)
+  // Delete Confirmation Modal (Transaction, Transfer, or Obos Entry)
   const [deletingTxTarget, setDeletingTxTarget] = useState<FinanceTransaction | null>(null);
   const [deletingTransferTarget, setDeletingTransferTarget] = useState<FinanceTransfer | null>(
     null
   );
+  const [deletingObosTarget, setDeletingObosTarget] = useState<FinanceObosEntry | null>(null);
   const [deletingItem, setDeletingItem] = useState<boolean>(false);
+
+  // Rekapan Obos / Owner Form Modal & Filter
+  const [obosFilterType, setObosFilterType] = useState<'all' | FinanceObosEntryType>('all');
+  const [obosModalOpen, setObosModalOpen] = useState<boolean>(false);
+  const [editingObos, setEditingObos] = useState<FinanceObosEntry | null>(null);
+  const [obosEntryType, setObosEntryType] = useState<FinanceObosEntryType>('masuk');
+  const [obosDate, setObosDate] = useState<string>(getTodayDateStr());
+  const [obosTitle, setObosTitle] = useState<string>('');
+  const [obosAmount, setObosAmount] = useState<number>(0);
+  const [obosNotes, setObosNotes] = useState<string>('');
+  const [obosRecordInLedger, setObosRecordInLedger] = useState<boolean>(false);
+  const [obosLedgerTxType, setObosLedgerTxType] = useState<FinanceTransactionType>('pendapatan');
+  const [obosMethod, setObosMethod] = useState<FinancePaymentMethod>('transfer');
+  const [obosAccountId, setObosAccountId] = useState<string>('');
+  const [obosCategoryId, setObosCategoryId] = useState<string>('');
+  const [obosReferenceNo, setObosReferenceNo] = useState<string>('');
+  const [savingObos, setSavingObos] = useState<boolean>(false);
+  const [obosModalError, setObosModalError] = useState<string | null>(null);
 
   // Manage Accounts & Categories Modal
   const [manageModalOpen, setManageModalOpen] = useState<boolean>(false);
@@ -323,6 +397,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const loadFinanceData = useCallback(
     async (options?: { silent?: boolean }) => {
+      const seq = ++fetchSeqRef.current;
       if (!options?.silent) {
         setLoading(true);
         setErrorMessage(null);
@@ -335,17 +410,19 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             return null;
           }),
         ]);
+        if (fetchSeqRef.current !== seq) return;
         setFinanceData(data);
         if (pData) setPayrollOverview(pData);
         if (options?.silent) {
           setErrorMessage(null);
         }
       } catch (err) {
+        if (fetchSeqRef.current !== seq) return;
         if (err instanceof AdminModeUnauthorizedError || !options?.silent) {
           handleApiError(err, 'Gagal memuat data keuangan perusahaan.');
         }
       } finally {
-        if (!options?.silent) {
+        if (fetchSeqRef.current === seq && !options?.silent) {
           setLoading(false);
         }
       }
@@ -372,11 +449,19 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     return () => unsub();
   }, [loadFinanceData, loadPayrollOverview]);
 
-  const handleSelectWorkspace = (nextWs: FinanceWorkspaceAccess) => {
+  const handleSelectWorkspace = (
+    nextWs: FinanceWorkspaceAccess,
+    options?: { openSelisih?: boolean }
+  ) => {
     if (!isSuperuser) return;
     setSelectedWorkspace(nextWs);
     if (nextWs !== 'all') {
       setTargetMutationWorkspace(nextWs);
+      if (ledgerTab === 'selisih') {
+        setLedgerTab('dashboard');
+      }
+    } else if (options?.openSelisih) {
+      setLedgerTab('selisih');
     }
     setAccountFilter('all');
     setCategoryFilter('all');
@@ -388,6 +473,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const categories = useMemo(() => financeData?.categories ?? [], [financeData]);
   const allTransactions = useMemo(() => financeData?.transactions ?? [], [financeData]);
   const allTransfers = useMemo(() => financeData?.transfers ?? [], [financeData]);
+  const allObosEntries = useMemo(() => financeData?.obosEntries ?? [], [financeData]);
 
   const cashAccounts = useMemo(
     () => accounts.filter((a) => a.kind === 'cash'),
@@ -1122,6 +1208,854 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     methodFilter,
   ]);
 
+  // Superuser Variance / Comparison Engine (Akun 1 vs Akun 2)
+  const workspaceComparison = useMemo(() => {
+    if (!isSuperuser || effectiveWorkspace !== 'all' || !financeData) {
+      return null;
+    }
+
+    const buildWsStats = (wsId: FinanceWorkspaceId) => {
+      const wsBalItems = accountBalances.filter(
+        (b) => (b.account.workspaceId || 'akun_1') === wsId
+      );
+      const cashBalance = wsBalItems
+        .filter((b) => b.account.kind === 'cash')
+        .reduce((sum, b) => sum + b.balance, 0);
+      const bankBalance = wsBalItems
+        .filter((b) => b.account.kind === 'rekening')
+        .reduce((sum, b) => sum + b.balance, 0);
+      const openingBalance = wsBalItems.reduce(
+        (sum, b) => sum + (b.account.openingBalance || 0),
+        0
+      );
+      const wsCats = categories.filter((c) => (c.workspaceId || 'akun_1') === wsId);
+      const wsPeriodTxs = periodTransactions.filter(
+        (tx) => (tx.workspaceId || 'akun_1') === wsId
+      );
+      const wsPeriodTransfers = periodTransfers.filter(
+        (tr) => (tr.workspaceId || 'akun_1') === wsId
+      );
+
+      let incomeCash = 0;
+      let incomeTransfer = 0;
+      let expenseCash = 0;
+      let expenseTransfer = 0;
+      for (const tx of wsPeriodTxs) {
+        if (tx.type === 'pendapatan') {
+          if (tx.method === 'cash') incomeCash += tx.amount;
+          else incomeTransfer += tx.amount;
+        } else {
+          if (tx.method === 'cash') expenseCash += tx.amount;
+          else expenseTransfer += tx.amount;
+        }
+      }
+      const totalIncome = incomeCash + incomeTransfer;
+      const totalExpense = expenseCash + expenseTransfer;
+      const netOperational = totalIncome - totalExpense;
+      const transferVolume = wsPeriodTransfers.reduce((sum, tr) => sum + tr.amount, 0);
+
+      const wsObos = allObosEntries.filter(
+        (o) => (o.workspaceId || 'akun_1') === wsId
+      );
+      const linkedTxIds = new Set(
+        wsObos.map((o) => o.linkedTransactionId).filter(Boolean) as string[]
+      );
+      const wsAllTxs = allTransactions.filter(
+        (tx) => (tx.workspaceId || 'akun_1') === wsId
+      );
+      const obosPinjamanTotal =
+        wsObos
+          .filter((o) => o.entryType === 'pinjaman')
+          .reduce((sum, o) => sum + o.amount, 0) +
+        wsAllTxs
+          .filter(
+            (tx) =>
+              !linkedTxIds.has(tx.id) &&
+              tx.type === 'pengeluaran' &&
+              isLoanOrKasbonTx(tx) &&
+              !isInstallmentTx(tx)
+          )
+          .reduce((sum, tx) => sum + tx.amount, 0);
+      const obosMasukTotal =
+        wsObos
+          .filter((o) => o.entryType === 'masuk')
+          .reduce((sum, o) => sum + o.amount, 0) +
+        wsAllTxs
+          .filter(
+            (tx) =>
+              !linkedTxIds.has(tx.id) &&
+              tx.type === 'pendapatan' &&
+              isLoanOrKasbonTx(tx)
+          )
+          .reduce((sum, tx) => sum + tx.amount, 0);
+      const obosSisaPinjaman = obosPinjamanTotal - obosMasukTotal;
+      const obosCicilanTotal =
+        wsObos
+          .filter(
+            (o) =>
+              o.entryType === 'cicilan' &&
+              (periodMode === 'all' ? true : o.date.startsWith(selectedMonth))
+          )
+          .reduce((sum, o) => sum + o.amount, 0) +
+        wsPeriodTxs
+          .filter(
+            (tx) =>
+              !linkedTxIds.has(tx.id) &&
+              tx.type === 'pengeluaran' &&
+              isInstallmentTx(tx)
+          )
+          .reduce((sum, tx) => sum + tx.amount, 0);
+
+      return {
+        workspaceId: wsId,
+        cashBalance,
+        bankBalance,
+        totalBalance: cashBalance + bankBalance,
+        openingBalance,
+        accountCount: wsBalItems.length,
+        categoryCount: wsCats.length,
+        incomeCash,
+        incomeTransfer,
+        totalIncome,
+        expenseCash,
+        expenseTransfer,
+        totalExpense,
+        netOperational,
+        txCount: wsPeriodTxs.length,
+        transferVolume,
+        transferCount: wsPeriodTransfers.length,
+        obosPinjamanTotal,
+        obosMasukTotal,
+        obosSisaPinjaman,
+        obosCicilanTotal,
+      };
+    };
+
+    const ws1Stats = buildWsStats('akun_1');
+    const ws2Stats = buildWsStats('akun_2');
+
+    const metricRows = [
+      {
+        key: 'totalBalance',
+        label: 'Total Saldo Saat Ini (Kas + Rekening)',
+        val1: ws1Stats.totalBalance,
+        val2: ws2Stats.totalBalance,
+        diff: ws1Stats.totalBalance - ws2Stats.totalBalance,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'cashBalance',
+        label: 'Saldo Kas Tunai (Live)',
+        val1: ws1Stats.cashBalance,
+        val2: ws2Stats.cashBalance,
+        diff: ws1Stats.cashBalance - ws2Stats.cashBalance,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'bankBalance',
+        label: 'Saldo Rekening Bank (Live)',
+        val1: ws1Stats.bankBalance,
+        val2: ws2Stats.bankBalance,
+        diff: ws1Stats.bankBalance - ws2Stats.bankBalance,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'openingBalance',
+        label: 'Total Saldo Awal Rekening & Kas',
+        val1: ws1Stats.openingBalance,
+        val2: ws2Stats.openingBalance,
+        diff: ws1Stats.openingBalance - ws2Stats.openingBalance,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'totalIncome',
+        label: `Pendapatan (${periodLabel})`,
+        val1: ws1Stats.totalIncome,
+        val2: ws2Stats.totalIncome,
+        diff: ws1Stats.totalIncome - ws2Stats.totalIncome,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'incomeCash',
+        label: `Pendapatan Cash (${periodLabel})`,
+        val1: ws1Stats.incomeCash,
+        val2: ws2Stats.incomeCash,
+        diff: ws1Stats.incomeCash - ws2Stats.incomeCash,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'incomeTransfer',
+        label: `Pendapatan Transfer (${periodLabel})`,
+        val1: ws1Stats.incomeTransfer,
+        val2: ws2Stats.incomeTransfer,
+        diff: ws1Stats.incomeTransfer - ws2Stats.incomeTransfer,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'totalExpense',
+        label: `Pengeluaran (${periodLabel})`,
+        val1: ws1Stats.totalExpense,
+        val2: ws2Stats.totalExpense,
+        diff: ws1Stats.totalExpense - ws2Stats.totalExpense,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'expenseCash',
+        label: `Pengeluaran Cash (${periodLabel})`,
+        val1: ws1Stats.expenseCash,
+        val2: ws2Stats.expenseCash,
+        diff: ws1Stats.expenseCash - ws2Stats.expenseCash,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'expenseTransfer',
+        label: `Pengeluaran Transfer (${periodLabel})`,
+        val1: ws1Stats.expenseTransfer,
+        val2: ws2Stats.expenseTransfer,
+        diff: ws1Stats.expenseTransfer - ws2Stats.expenseTransfer,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'netOperational',
+        label: `Surplus / Defisit Operasional (${periodLabel})`,
+        val1: ws1Stats.netOperational,
+        val2: ws2Stats.netOperational,
+        diff: ws1Stats.netOperational - ws2Stats.netOperational,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'transferVolume',
+        label: `Volume Mutasi Internal (${periodLabel})`,
+        val1: ws1Stats.transferVolume,
+        val2: ws2Stats.transferVolume,
+        diff: ws1Stats.transferVolume - ws2Stats.transferVolume,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'txCount',
+        label: `Jumlah Transaksi (${periodLabel})`,
+        val1: ws1Stats.txCount,
+        val2: ws2Stats.txCount,
+        diff: ws1Stats.txCount - ws2Stats.txCount,
+        kind: 'count' as const,
+      },
+      {
+        key: 'accountCount',
+        label: 'Jumlah Kas & Rekening Terdaftar',
+        val1: ws1Stats.accountCount,
+        val2: ws2Stats.accountCount,
+        diff: ws1Stats.accountCount - ws2Stats.accountCount,
+        kind: 'count' as const,
+      },
+      {
+        key: 'categoryCount',
+        label: 'Jumlah Kategori Keuangan',
+        val1: ws1Stats.categoryCount,
+        val2: ws2Stats.categoryCount,
+        diff: ws1Stats.categoryCount - ws2Stats.categoryCount,
+        kind: 'count' as const,
+      },
+      {
+        key: 'obosPinjamanTotal',
+        label: 'Rekapan Obos — Total Pinjaman Pokok',
+        val1: ws1Stats.obosPinjamanTotal,
+        val2: ws2Stats.obosPinjamanTotal,
+        diff: ws1Stats.obosPinjamanTotal - ws2Stats.obosPinjamanTotal,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'obosMasukTotal',
+        label: 'Rekapan Obos — Total Pembayaran Masuk',
+        val1: ws1Stats.obosMasukTotal,
+        val2: ws2Stats.obosMasukTotal,
+        diff: ws1Stats.obosMasukTotal - ws2Stats.obosMasukTotal,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'obosSisaPinjaman',
+        label: 'Rekapan Obos — Sisa Pinjaman Obos',
+        val1: ws1Stats.obosSisaPinjaman,
+        val2: ws2Stats.obosSisaPinjaman,
+        diff: ws1Stats.obosSisaPinjaman - ws2Stats.obosSisaPinjaman,
+        kind: 'currency' as const,
+      },
+      {
+        key: 'obosCicilanTotal',
+        label: `Rekapan Obos — Cicilan / Angsuran (${periodLabel})`,
+        val1: ws1Stats.obosCicilanTotal,
+        val2: ws2Stats.obosCicilanTotal,
+        diff: ws1Stats.obosCicilanTotal - ws2Stats.obosCicilanTotal,
+        kind: 'currency' as const,
+      },
+    ];
+
+    const q = searchQuery.trim().toLowerCase();
+
+    // 1. Account / Bank Differences (matched by kind + normalized name)
+    type AccBucketItem = (typeof accountBalances)[number];
+    const accMap = new Map<
+      string,
+      {
+        key: string;
+        kind: FinanceAccountKind;
+        name: string;
+        ws1?: AccBucketItem;
+        ws2?: AccBucketItem;
+      }
+    >();
+    for (const item of accountBalances) {
+      const wsId = (item.account.workspaceId || 'akun_1') as FinanceWorkspaceId;
+      const key = `${item.account.kind}::${normalizeCompareKey(item.account.name)}`;
+      const existing = accMap.get(key) || {
+        key,
+        kind: item.account.kind,
+        name: item.account.name,
+      };
+      if (wsId === 'akun_1' && !existing.ws1) existing.ws1 = item;
+      else if (wsId === 'akun_2' && !existing.ws2) existing.ws2 = item;
+      accMap.set(key, existing);
+    }
+
+    const accountDiffs = Array.from(accMap.values())
+      .map((entry) => {
+        const b1 = entry.ws1?.balance ?? 0;
+        const b2 = entry.ws2?.balance ?? 0;
+        const open1 = entry.ws1?.account.openingBalance ?? 0;
+        const open2 = entry.ws2?.account.openingBalance ?? 0;
+        const in1 = entry.ws1?.totalIn ?? 0;
+        const in2 = entry.ws2?.totalIn ?? 0;
+        const out1 = entry.ws1?.totalOut ?? 0;
+        const out2 = entry.ws2?.totalOut ?? 0;
+
+        let status: 'only_1' | 'only_2' | 'balance_diff' | 'same' = 'same';
+        const diffReasons: string[] = [];
+
+        if (entry.ws1 && !entry.ws2) {
+          status = 'only_1';
+          diffReasons.push('Hanya terdaftar di Akun 1');
+        } else if (!entry.ws1 && entry.ws2) {
+          status = 'only_2';
+          diffReasons.push('Hanya terdaftar di Akun 2');
+        } else if (entry.ws1 && entry.ws2) {
+          if (b1 !== b2) {
+            status = 'balance_diff';
+            diffReasons.push(`Selisih saldo akhir ${formatSignedRupiah(b1 - b2)}`);
+          }
+          if (open1 !== open2) {
+            status = 'balance_diff';
+            diffReasons.push(`Saldo awal berbeda (${formatRupiah(open1)} vs ${formatRupiah(open2)})`);
+          }
+          if (in1 !== in2 || out1 !== out2) {
+            status = 'balance_diff';
+            diffReasons.push('Mutasi masuk/keluar berbeda');
+          }
+          if (
+            normalizeCompareKey(entry.ws1.account.bankName) !==
+            normalizeCompareKey(entry.ws2.account.bankName)
+          ) {
+            status = 'balance_diff';
+            diffReasons.push(
+              `Nama bank berbeda (${entry.ws1.account.bankName} vs ${entry.ws2.account.bankName})`
+            );
+          }
+          if (
+            normalizeCompareKey(entry.ws1.account.accountNumber) !==
+            normalizeCompareKey(entry.ws2.account.accountNumber)
+          ) {
+            status = 'balance_diff';
+            diffReasons.push(
+              `No. rekening berbeda (${entry.ws1.account.accountNumber || '—'} vs ${
+                entry.ws2.account.accountNumber || '—'
+              })`
+            );
+          }
+        }
+
+        return {
+          ...entry,
+          balance1: b1,
+          balance2: b2,
+          balanceDiff: b1 - b2,
+          opening1: open1,
+          opening2: open2,
+          status,
+          diffReasons,
+        };
+      })
+      .filter((row) => {
+        if (!q) return true;
+        return (
+          row.name.toLowerCase().includes(q) ||
+          (row.ws1?.account.bankName || '').toLowerCase().includes(q) ||
+          (row.ws2?.account.bankName || '').toLowerCase().includes(q) ||
+          (row.ws1?.account.accountNumber || '').toLowerCase().includes(q) ||
+          (row.ws2?.account.accountNumber || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => Math.abs(b.balanceDiff) - Math.abs(a.balanceDiff) || a.name.localeCompare(b.name));
+
+    // 2. Category Differences (matched by type + normalized name)
+    type CatSlot = {
+      id: string;
+      name: string;
+      cash: number;
+      transfer: number;
+      total: number;
+      count: number;
+    };
+    const catMap = new Map<
+      string,
+      {
+        key: string;
+        type: FinanceTransactionType;
+        name: string;
+        ws1?: CatSlot;
+        ws2?: CatSlot;
+      }
+    >();
+
+    for (const c of categories) {
+      const wsId = (c.workspaceId || 'akun_1') as FinanceWorkspaceId;
+      const key = `${c.type}::${normalizeCompareKey(c.name)}`;
+      const entry = catMap.get(key) || { key, type: c.type, name: c.name };
+      const slot: CatSlot = { id: c.id, name: c.name, cash: 0, transfer: 0, total: 0, count: 0 };
+      if (wsId === 'akun_1' && !entry.ws1) entry.ws1 = slot;
+      else if (wsId === 'akun_2' && !entry.ws2) entry.ws2 = slot;
+      catMap.set(key, entry);
+    }
+
+    for (const tx of periodTransactions) {
+      const wsId = (tx.workspaceId || 'akun_1') as FinanceWorkspaceId;
+      const key = `${tx.type}::${normalizeCompareKey(tx.categoryName)}`;
+      const entry = catMap.get(key) || { key, type: tx.type, name: tx.categoryName };
+      const slot =
+        (wsId === 'akun_1' ? entry.ws1 : entry.ws2) || {
+          id: tx.categoryId,
+          name: tx.categoryName,
+          cash: 0,
+          transfer: 0,
+          total: 0,
+          count: 0,
+        };
+      if (tx.method === 'cash') slot.cash += tx.amount;
+      else slot.transfer += tx.amount;
+      slot.total += tx.amount;
+      slot.count += 1;
+      if (wsId === 'akun_1') entry.ws1 = slot;
+      else entry.ws2 = slot;
+      catMap.set(key, entry);
+    }
+
+    const categoryDiffs = Array.from(catMap.values())
+      .filter((item) => (typeFilter === 'all' ? true : item.type === typeFilter))
+      .map((item) => {
+        const total1 = item.ws1?.total ?? 0;
+        const total2 = item.ws2?.total ?? 0;
+        const count1 = item.ws1?.count ?? 0;
+        const count2 = item.ws2?.count ?? 0;
+        const diff = total1 - total2;
+        let status: 'only_1' | 'only_2' | 'amount_diff' | 'same' = 'same';
+        if (item.ws1 && !item.ws2) status = 'only_1';
+        else if (!item.ws1 && item.ws2) status = 'only_2';
+        else if (diff !== 0 || count1 !== count2) status = 'amount_diff';
+        return {
+          ...item,
+          total1,
+          total2,
+          count1,
+          count2,
+          diff,
+          status,
+        };
+      })
+      .filter((row) => (!q ? true : row.name.toLowerCase().includes(q)))
+      .sort(
+        (a, b) =>
+          Math.abs(b.diff) - Math.abs(a.diff) ||
+          a.type.localeCompare(b.type) ||
+          a.name.localeCompare(b.name)
+      );
+
+    // 3. Transaction Pairing & Differences (Period-scoped, respecting type/method/search filters)
+    const scopedComparisonTxs = periodTransactions
+      .filter((tx) => (typeFilter === 'all' ? true : tx.type === typeFilter))
+      .filter((tx) => (methodFilter === 'all' ? true : tx.method === methodFilter))
+      .filter((tx) => {
+        if (!q) return true;
+        return (
+          tx.title.toLowerCase().includes(q) ||
+          tx.categoryName.toLowerCase().includes(q) ||
+          tx.counterparty.toLowerCase().includes(q) ||
+          tx.bankAccount.toLowerCase().includes(q) ||
+          tx.referenceNo.toLowerCase().includes(q) ||
+          tx.notes.toLowerCase().includes(q)
+        );
+      });
+
+    const txList1 = scopedComparisonTxs.filter(
+      (tx) => (tx.workspaceId || 'akun_1') === 'akun_1'
+    );
+    const txList2 = scopedComparisonTxs.filter((tx) => tx.workspaceId === 'akun_2');
+
+    const used1 = new Set<string>();
+    const used2 = new Set<string>();
+
+    interface TxDiffRow {
+      key: string;
+      status: 'only_1' | 'only_2' | 'value_diff' | 'same';
+      date: string;
+      type: FinanceTransactionType;
+      title: string;
+      tx1?: FinanceTransaction;
+      tx2?: FinanceTransaction;
+      amount1: number;
+      amount2: number;
+      diff: number;
+      diffReasons: string[];
+    }
+
+    const txDiffRows: TxDiffRow[] = [];
+
+    // Index list2 for Pass 1 (Exact match: date + type + normalized title + amount + method)
+    const exactBuckets2 = new Map<string, FinanceTransaction[]>();
+    for (const tx2 of txList2) {
+      const exactKey = `${tx2.date}::${tx2.type}::${normalizeCompareKey(tx2.title)}::${tx2.amount}::${tx2.method}`;
+      const list = exactBuckets2.get(exactKey) || [];
+      list.push(tx2);
+      exactBuckets2.set(exactKey, list);
+    }
+
+    for (const tx1 of txList1) {
+      const exactKey = `${tx1.date}::${tx1.type}::${normalizeCompareKey(tx1.title)}::${tx1.amount}::${tx1.method}`;
+      const candidates = exactBuckets2.get(exactKey);
+      if (candidates) {
+        const matchIdx = candidates.findIndex((c) => !used2.has(c.id));
+        if (matchIdx >= 0) {
+          const tx2 = candidates[matchIdx];
+          used1.add(tx1.id);
+          used2.add(tx2.id);
+
+          const detailNotes: string[] = [];
+          if (
+            normalizeCompareKey(tx1.categoryName) !== normalizeCompareKey(tx2.categoryName)
+          ) {
+            detailNotes.push(`Kategori beda (${tx1.categoryName} vs ${tx2.categoryName})`);
+          }
+          if (
+            normalizeCompareKey(tx1.bankAccount) !== normalizeCompareKey(tx2.bankAccount)
+          ) {
+            detailNotes.push(
+              `Kas/Rekening beda (${tx1.bankAccount || '—'} vs ${tx2.bankAccount || '—'})`
+            );
+          }
+
+          txDiffRows.push({
+            key: `pair-${tx1.id}-${tx2.id}`,
+            status: detailNotes.length > 0 ? 'value_diff' : 'same',
+            date: tx1.date,
+            type: tx1.type,
+            title: tx1.title,
+            tx1,
+            tx2,
+            amount1: tx1.amount,
+            amount2: tx2.amount,
+            diff: 0,
+            diffReasons:
+              detailNotes.length > 0 ? detailNotes : ['Nominal, tanggal & metode identik'],
+          });
+        }
+      }
+    }
+
+    // Pass 2: Same date + type + normalized title, differing amount or method/details
+    const softBuckets2 = new Map<string, FinanceTransaction[]>();
+    for (const tx2 of txList2) {
+      if (used2.has(tx2.id)) continue;
+      const softKey = `${tx2.date}::${tx2.type}::${normalizeCompareKey(tx2.title)}`;
+      const list = softBuckets2.get(softKey) || [];
+      list.push(tx2);
+      softBuckets2.set(softKey, list);
+    }
+
+    for (const tx1 of txList1) {
+      if (used1.has(tx1.id)) continue;
+      const softKey = `${tx1.date}::${tx1.type}::${normalizeCompareKey(tx1.title)}`;
+      const candidates = (softBuckets2.get(softKey) || []).filter((c) => !used2.has(c.id));
+      if (candidates.length > 0) {
+        candidates.sort(
+          (a, b) => Math.abs(a.amount - tx1.amount) - Math.abs(b.amount - tx1.amount)
+        );
+        const tx2 = candidates[0];
+        used1.add(tx1.id);
+        used2.add(tx2.id);
+
+        const diffReasons: string[] = [];
+        if (tx1.amount !== tx2.amount) {
+          diffReasons.push(`Nominal selisih ${formatSignedRupiah(tx1.amount - tx2.amount)}`);
+        }
+        if (tx1.method !== tx2.method) {
+          diffReasons.push(
+            `Metode beda (${tx1.method === 'cash' ? 'Cash' : 'Transfer'} vs ${
+              tx2.method === 'cash' ? 'Cash' : 'Transfer'
+            })`
+          );
+        }
+        if (
+          normalizeCompareKey(tx1.categoryName) !== normalizeCompareKey(tx2.categoryName)
+        ) {
+          diffReasons.push(`Kategori beda (${tx1.categoryName} vs ${tx2.categoryName})`);
+        }
+        if (
+          normalizeCompareKey(tx1.bankAccount) !== normalizeCompareKey(tx2.bankAccount)
+        ) {
+          diffReasons.push(
+            `Rekening beda (${tx1.bankAccount || '—'} vs ${tx2.bankAccount || '—'})`
+          );
+        }
+        if (
+          normalizeCompareKey(tx1.counterparty) !== normalizeCompareKey(tx2.counterparty)
+        ) {
+          diffReasons.push('Pihak terkait berbeda');
+        }
+
+        txDiffRows.push({
+          key: `soft-${tx1.id}-${tx2.id}`,
+          status: 'value_diff',
+          date: tx1.date,
+          type: tx1.type,
+          title: tx1.title,
+          tx1,
+          tx2,
+          amount1: tx1.amount,
+          amount2: tx2.amount,
+          diff: tx1.amount - tx2.amount,
+          diffReasons:
+            diffReasons.length > 0 ? diffReasons : ['Detail transaksi berbeda'],
+        });
+      }
+    }
+
+    // Pass 3: Unpaired remainder
+    for (const tx1 of txList1) {
+      if (used1.has(tx1.id)) continue;
+      txDiffRows.push({
+        key: `only1-${tx1.id}`,
+        status: 'only_1',
+        date: tx1.date,
+        type: tx1.type,
+        title: tx1.title,
+        tx1,
+        amount1: tx1.amount,
+        amount2: 0,
+        diff: tx1.amount,
+        diffReasons: ['Hanya tercatat di Akun 1 (tidak ada pasangan di Akun 2)'],
+      });
+    }
+
+    for (const tx2 of txList2) {
+      if (used2.has(tx2.id)) continue;
+      txDiffRows.push({
+        key: `only2-${tx2.id}`,
+        status: 'only_2',
+        date: tx2.date,
+        type: tx2.type,
+        title: tx2.title,
+        tx2,
+        amount1: 0,
+        amount2: tx2.amount,
+        diff: -tx2.amount,
+        diffReasons: ['Hanya tercatat di Akun 2 (tidak ada pasangan di Akun 1)'],
+      });
+    }
+
+    txDiffRows.sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        Math.abs(b.diff) - Math.abs(a.diff) ||
+        a.title.localeCompare(b.title)
+    );
+
+    // 4. Internal Transfer Pairing & Differences
+    const trList1 = periodTransfers.filter(
+      (tr) => (tr.workspaceId || 'akun_1') === 'akun_1'
+    );
+    const trList2 = periodTransfers.filter((tr) => tr.workspaceId === 'akun_2');
+    const trUsed1 = new Set<string>();
+    const trUsed2 = new Set<string>();
+
+    interface TransferDiffRow {
+      key: string;
+      status: 'only_1' | 'only_2' | 'value_diff' | 'same';
+      date: string;
+      routeLabel: string;
+      tr1?: FinanceTransfer;
+      tr2?: FinanceTransfer;
+      amount1: number;
+      amount2: number;
+      diff: number;
+      reason: string;
+    }
+
+    const transferDiffs: TransferDiffRow[] = [];
+    for (const tr1 of trList1) {
+      const exactMatch = trList2.find(
+        (tr2) =>
+          !trUsed2.has(tr2.id) &&
+          tr2.date === tr1.date &&
+          normalizeCompareKey(tr2.fromAccountName) === normalizeCompareKey(tr1.fromAccountName) &&
+          normalizeCompareKey(tr2.toAccountName) === normalizeCompareKey(tr1.toAccountName) &&
+          tr2.amount === tr1.amount
+      );
+      if (exactMatch) {
+        trUsed1.add(tr1.id);
+        trUsed2.add(exactMatch.id);
+        transferDiffs.push({
+          key: `tr-exact-${tr1.id}-${exactMatch.id}`,
+          status: 'same',
+          date: tr1.date,
+          routeLabel: `${tr1.fromAccountName} → ${tr1.toAccountName}`,
+          tr1,
+          tr2: exactMatch,
+          amount1: tr1.amount,
+          amount2: exactMatch.amount,
+          diff: 0,
+          reason: 'Mutasi tanggal, jalur & nominal sama',
+        });
+      }
+    }
+
+    for (const tr1 of trList1) {
+      if (trUsed1.has(tr1.id)) continue;
+      const routeMatch = trList2.find(
+        (tr2) =>
+          !trUsed2.has(tr2.id) &&
+          tr2.date === tr1.date &&
+          normalizeCompareKey(tr2.fromAccountName) === normalizeCompareKey(tr1.fromAccountName) &&
+          normalizeCompareKey(tr2.toAccountName) === normalizeCompareKey(tr1.toAccountName)
+      );
+      if (routeMatch) {
+        trUsed1.add(tr1.id);
+        trUsed2.add(routeMatch.id);
+        transferDiffs.push({
+          key: `tr-diff-${tr1.id}-${routeMatch.id}`,
+          status: 'value_diff',
+          date: tr1.date,
+          routeLabel: `${tr1.fromAccountName} → ${tr1.toAccountName}`,
+          tr1,
+          tr2: routeMatch,
+          amount1: tr1.amount,
+          amount2: routeMatch.amount,
+          diff: tr1.amount - routeMatch.amount,
+          reason: `Nominal mutasi berbeda (${formatSignedRupiah(tr1.amount - routeMatch.amount)})`,
+        });
+      }
+    }
+
+    for (const tr1 of trList1) {
+      if (trUsed1.has(tr1.id)) continue;
+      transferDiffs.push({
+        key: `tr-only1-${tr1.id}`,
+        status: 'only_1',
+        date: tr1.date,
+        routeLabel: `${tr1.fromAccountName} → ${tr1.toAccountName}`,
+        tr1,
+        amount1: tr1.amount,
+        amount2: 0,
+        diff: tr1.amount,
+        reason: 'Hanya tercatat di Akun 1',
+      });
+    }
+
+    for (const tr2 of trList2) {
+      if (trUsed2.has(tr2.id)) continue;
+      transferDiffs.push({
+        key: `tr-only2-${tr2.id}`,
+        status: 'only_2',
+        date: tr2.date,
+        routeLabel: `${tr2.fromAccountName} → ${tr2.toAccountName}`,
+        tr2,
+        amount1: 0,
+        amount2: tr2.amount,
+        diff: -tr2.amount,
+        reason: 'Hanya tercatat di Akun 2',
+      });
+    }
+
+    transferDiffs.sort((a, b) => b.date.localeCompare(a.date) || Math.abs(b.diff) - Math.abs(a.diff));
+
+    const only1TxCount = txDiffRows.filter((r) => r.status === 'only_1').length;
+    const only2TxCount = txDiffRows.filter((r) => r.status === 'only_2').length;
+    const valueDiffTxCount = txDiffRows.filter((r) => r.status === 'value_diff').length;
+    const sameTxCount = txDiffRows.filter((r) => r.status === 'same').length;
+    const txDiffCount = only1TxCount + only2TxCount + valueDiffTxCount;
+    const accountDiffCount = accountDiffs.filter((r) => r.status !== 'same').length;
+    const categoryDiffCount = categoryDiffs.filter((r) => r.status !== 'same').length;
+    const transferDiffCount = transferDiffs.filter((r) => r.status !== 'same').length;
+    const metricDiffCount = metricRows.filter((r) => r.diff !== 0).length;
+
+    return {
+      ws1Stats,
+      ws2Stats,
+      metricRows,
+      accountDiffs,
+      categoryDiffs,
+      txDiffRows,
+      transferDiffs,
+      summaryCounts: {
+        only1TxCount,
+        only2TxCount,
+        valueDiffTxCount,
+        sameTxCount,
+        txDiffCount,
+        accountDiffCount,
+        categoryDiffCount,
+        transferDiffCount,
+        metricDiffCount,
+        totalDifferencesCount:
+          txDiffCount + accountDiffCount + categoryDiffCount + transferDiffCount,
+      },
+    };
+  }, [
+    isSuperuser,
+    effectiveWorkspace,
+    financeData,
+    accountBalances,
+    categories,
+    allTransactions,
+    allObosEntries,
+    periodTransactions,
+    periodTransfers,
+    periodMode,
+    selectedMonth,
+    periodLabel,
+    searchQuery,
+    typeFilter,
+    methodFilter,
+  ]);
+
+  const resolveKasbonCategoryId = useCallback(
+    (dir: 'cairkan' | 'pelunasan', wsCats: FinanceCategory[]) => {
+      const targetType: FinanceTransactionType =
+        dir === 'pelunasan' ? 'pendapatan' : 'pengeluaran';
+      const defaultIds =
+        dir === 'pelunasan'
+          ? ['fcat_inc_kasbon', 'ak2_fcat_inc_kasbon']
+          : ['fcat_exp_kasbon', 'ak2_fcat_exp_kasbon'];
+      const matched = wsCats.find(
+        (c) =>
+          c.type === targetType &&
+          (defaultIds.includes(c.id) || c.name.toLowerCase().includes('kasbon'))
+      );
+      return matched?.id || '__auto_kasbon__';
+    },
+    []
+  );
+
+  const buildKasbonDefaultTitle = (dir: 'cairkan' | 'pelunasan', empName: string) =>
+    dir === 'pelunasan'
+      ? `Pelunasan Kasbon — ${empName}`
+      : `Kasbon Karyawan — ${empName}`;
+
   // Transaction Modal Helpers
   const openCreateTxModal = (
     defaultType: FinanceTransactionType,
@@ -1144,7 +2078,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       chosenMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
     );
 
+    if (!payrollOverview) {
+      void loadPayrollOverview();
+    }
+
     setEditingTx(null);
+    setTxModalMode(defaultType);
     setTxType(defaultType);
     setTxMethod(chosenMethod);
     setTxDate(getTodayDateStr());
@@ -1155,10 +2094,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     );
     setTxAccountId(matchingAccounts[0]?.id || '');
     setTxTitle('');
+    setTxTitleDirty(false);
     setTxCounterparty('');
     setTxReferenceNo('');
     setTxAmount(0);
     setTxNotes('');
+    setKasbonDirection('cairkan');
+    setKasbonEmpId(activeEmployees[0]?.id || '');
+    setKasbonPayrollMonth(periodMode === 'month' ? selectedMonth : getCurrentYearMonth());
+    setKasbonSyncPayroll(true);
+    setTxModalError(null);
     setTxModalOpen(true);
   };
 
@@ -1175,29 +2120,79 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       tx.method === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
     );
     setEditingTx(tx);
+    setTxModalMode(tx.type);
     setTxType(tx.type);
     setTxMethod(tx.method);
     setTxDate(tx.date);
     setTxCategoryId(tx.categoryId);
     setTxAccountId(tx.accountId || matchingAccounts[0]?.id || '');
     setTxTitle(tx.title);
+    setTxTitleDirty(true);
     setTxCounterparty(tx.counterparty);
     setTxReferenceNo(tx.referenceNo);
     setTxAmount(tx.amount);
     setTxNotes(tx.notes);
+    setTxModalError(null);
     setTxModalOpen(true);
   };
 
-  const handleTxTypeSwitch = (nextType: FinanceTransactionType) => {
-    setTxType(nextType);
-    const matching = mutationCategories.filter((c) => c.type === nextType);
-    if (!matching.some((c) => c.id === txCategoryId)) {
+  const handleTxModeSwitch = (nextMode: 'pendapatan' | 'pengeluaran' | 'kasbon') => {
+    setTxModalError(null);
+    if (nextMode === 'kasbon') {
+      if (!payrollOverview) {
+        void loadPayrollOverview();
+      }
+      const nextType: FinanceTransactionType =
+        kasbonDirection === 'pelunasan' ? 'pendapatan' : 'pengeluaran';
+      const chosenEmpId = kasbonEmpId || activeEmployees[0]?.id || '';
+      const emp = activeEmployees.find((e) => e.id === chosenEmpId);
+      setTxModalMode('kasbon');
+      setTxType(nextType);
+      setKasbonEmpId(chosenEmpId);
+      setTxCategoryId(resolveKasbonCategoryId(kasbonDirection, mutationCategories));
+      if (!txTitleDirty || !txTitle.trim()) {
+        setTxTitle(emp ? buildKasbonDefaultTitle(kasbonDirection, emp.name) : '');
+        setTxTitleDirty(false);
+      }
+      return;
+    }
+
+    setTxModalMode(nextMode);
+    setTxType(nextMode);
+    const matching = mutationCategories.filter((c) => c.type === nextMode);
+    if (txCategoryId === '__auto_kasbon__' || !matching.some((c) => c.id === txCategoryId)) {
       setTxCategoryId(matching[0]?.id || '');
+    }
+    if (!txTitleDirty) {
+      setTxTitle('');
+    }
+  };
+
+  const handleKasbonDirectionSwitch = (nextDir: 'cairkan' | 'pelunasan') => {
+    setKasbonDirection(nextDir);
+    setTxModalError(null);
+    const nextType: FinanceTransactionType =
+      nextDir === 'pelunasan' ? 'pendapatan' : 'pengeluaran';
+    setTxType(nextType);
+    setTxCategoryId(resolveKasbonCategoryId(nextDir, mutationCategories));
+    if (!txTitleDirty) {
+      const emp = activeEmployees.find((e) => e.id === kasbonEmpId);
+      setTxTitle(emp ? buildKasbonDefaultTitle(nextDir, emp.name) : '');
+    }
+  };
+
+  const handleKasbonEmployeeChange = (nextEmpId: string) => {
+    setKasbonEmpId(nextEmpId);
+    setTxModalError(null);
+    if (!txTitleDirty) {
+      const emp = activeEmployees.find((e) => e.id === nextEmpId);
+      setTxTitle(emp ? buildKasbonDefaultTitle(kasbonDirection, emp.name) : '');
     }
   };
 
   const handleTxMethodSwitch = (nextMethod: FinancePaymentMethod) => {
     setTxMethod(nextMethod);
+    setTxModalError(null);
     const list = nextMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts;
     if (!list.some((a) => a.id === txAccountId)) {
       setTxAccountId(list[0]?.id || '');
@@ -1215,8 +2210,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         ? accounts.filter((a) => (a.workspaceId || 'akun_1') === nextWs)
         : accounts;
     if (txModalOpen) {
-      const cats = wsCats.filter((c) => c.type === txType);
-      setTxCategoryId(cats[0]?.id || '');
+      if (!editingTx && txModalMode === 'kasbon') {
+        setTxCategoryId(resolveKasbonCategoryId(kasbonDirection, wsCats));
+      } else {
+        const cats = wsCats.filter((c) => c.type === txType);
+        setTxCategoryId(cats[0]?.id || '');
+      }
       const accs = wsAccs.filter((a) =>
         txMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
       );
@@ -1247,14 +2246,475 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         setTrToAccountId(bankList[1]?.id || bankList[0]?.id || '');
       }
     }
+    if (obosModalOpen) {
+      const accs = wsAccs.filter((a) =>
+        obosMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
+      );
+      setObosAccountId(accs[0]?.id || wsAccs[0]?.id || '');
+      const cats = wsCats.filter((c) => c.type === obosLedgerTxType);
+      setObosCategoryId(cats[0]?.id || '');
+    }
+  };
+
+  // Rekapan Obos computed summary (matches Excel sheet "rekapan obos" 1:1 without double-counting)
+  const obosSummary = useMemo(() => {
+    const linkedTxIds = new Set(
+      allObosEntries.map((o) => o.linkedTransactionId).filter(Boolean) as string[]
+    );
+    const q = searchQuery.trim().toLowerCase();
+
+    type ObosCombinedItem = {
+      id: string;
+      source: 'obos' | 'jurnal';
+      entryType: FinanceObosEntryType;
+      date: string;
+      title: string;
+      amount: number;
+      notes: string;
+      workspaceId: FinanceWorkspaceId;
+      linkedTransactionId?: string;
+      sortKey: string;
+      rawObos?: FinanceObosEntry;
+      rawTx?: FinanceTransaction;
+    };
+
+    const directItems: ObosCombinedItem[] = allObosEntries.map((o) => ({
+      id: o.id,
+      source: 'obos',
+      entryType: o.entryType,
+      date: o.date,
+      title: o.title,
+      amount: o.amount,
+      notes: o.notes,
+      workspaceId: o.workspaceId || 'akun_1',
+      linkedTransactionId: o.linkedTransactionId,
+      sortKey: `${o.date}_${o.createdAt || o.id}`,
+      rawObos: o,
+    }));
+
+    const legacyPinjamanItems: ObosCombinedItem[] = allTransactions
+      .filter(
+        (tx) =>
+          !linkedTxIds.has(tx.id) &&
+          tx.type === 'pengeluaran' &&
+          isLoanOrKasbonTx(tx) &&
+          !isInstallmentTx(tx)
+      )
+      .map((tx) => ({
+        id: `tx_${tx.id}`,
+        source: 'jurnal',
+        entryType: 'pinjaman',
+        date: tx.date,
+        title: tx.title,
+        amount: tx.amount,
+        notes: tx.notes,
+        workspaceId: tx.workspaceId || 'akun_1',
+        sortKey: `${tx.date}_${tx.createdAt || tx.id}`,
+        rawTx: tx,
+      }));
+
+    const legacyMasukItems: ObosCombinedItem[] = allTransactions
+      .filter(
+        (tx) =>
+          !linkedTxIds.has(tx.id) &&
+          tx.type === 'pendapatan' &&
+          isLoanOrKasbonTx(tx)
+      )
+      .map((tx) => ({
+        id: `tx_${tx.id}`,
+        source: 'jurnal',
+        entryType: 'masuk',
+        date: tx.date,
+        title: tx.title,
+        amount: tx.amount,
+        notes: tx.notes,
+        workspaceId: tx.workspaceId || 'akun_1',
+        sortKey: `${tx.date}_${tx.createdAt || tx.id}`,
+        rawTx: tx,
+      }));
+
+    const legacyCicilanPeriodItems: ObosCombinedItem[] = periodTransactions
+      .filter(
+        (tx) =>
+          !linkedTxIds.has(tx.id) &&
+          tx.type === 'pengeluaran' &&
+          isInstallmentTx(tx)
+      )
+      .map((tx) => ({
+        id: `tx_${tx.id}`,
+        source: 'jurnal',
+        entryType: 'cicilan',
+        date: tx.date,
+        title: tx.title,
+        amount: tx.amount,
+        notes: tx.notes,
+        workspaceId: tx.workspaceId || 'akun_1',
+        sortKey: `${tx.date}_${tx.createdAt || tx.id}`,
+        rawTx: tx,
+      }));
+
+    const pinjamanItems = [
+      ...directItems.filter((i) => i.entryType === 'pinjaman'),
+      ...legacyPinjamanItems,
+    ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+    const masukItems = [
+      ...directItems.filter((i) => i.entryType === 'masuk'),
+      ...legacyMasukItems,
+    ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+    const cicilanPeriodItems = [
+      ...directItems.filter(
+        (i) =>
+          i.entryType === 'cicilan' &&
+          (periodMode === 'all' ? true : i.date.startsWith(selectedMonth))
+      ),
+      ...legacyCicilanPeriodItems,
+    ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
+
+    const totalPinjaman = pinjamanItems.reduce((sum, item) => sum + item.amount, 0);
+    const totalMasuk = masukItems.reduce((sum, item) => sum + item.amount, 0);
+    const sisaPinjaman = totalPinjaman - totalMasuk;
+    const totalCicilan = cicilanPeriodItems.reduce((sum, item) => sum + item.amount, 0);
+
+    const rowCount = Math.max(10, masukItems.length);
+    let runningRemaining = totalPinjaman;
+    const sheetMasukRows: Array<{
+      no: number;
+      item: ObosCombinedItem | null;
+      remainingAfter: number;
+    }> = [];
+    for (let i = 0; i < rowCount; i++) {
+      const rep = masukItems[i] ?? null;
+      if (rep) {
+        runningRemaining -= rep.amount;
+      }
+      sheetMasukRows.push({
+        no: i + 1,
+        item: rep,
+        remainingAfter: runningRemaining,
+      });
+    }
+
+    const legacyAllCicilanItems: ObosCombinedItem[] = allTransactions
+      .filter(
+        (tx) =>
+          !linkedTxIds.has(tx.id) &&
+          tx.type === 'pengeluaran' &&
+          isInstallmentTx(tx)
+      )
+      .map((tx) => ({
+        id: `tx_${tx.id}`,
+        source: 'jurnal',
+        entryType: 'cicilan',
+        date: tx.date,
+        title: tx.title,
+        amount: tx.amount,
+        notes: tx.notes,
+        workspaceId: tx.workspaceId || 'akun_1',
+        sortKey: `${tx.date}_${tx.createdAt || tx.id}`,
+        rawTx: tx,
+      }));
+
+    const manageableItems = [
+      ...pinjamanItems,
+      ...masukItems,
+      ...directItems.filter((i) => i.entryType === 'cicilan'),
+      ...legacyAllCicilanItems,
+    ]
+      .filter((item) => (obosFilterType === 'all' ? true : item.entryType === obosFilterType))
+      .filter((item) => {
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.notes.toLowerCase().includes(q) ||
+          item.date.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+
+    return {
+      pinjamanItems,
+      masukItems,
+      cicilanPeriodItems,
+      totalPinjaman,
+      totalMasuk,
+      sisaPinjaman,
+      totalCicilan,
+      sheetMasukRows,
+      manageableItems,
+      totalEntryCount:
+        pinjamanItems.length +
+        masukItems.length +
+        directItems.filter((i) => i.entryType === 'cicilan').length +
+        legacyAllCicilanItems.length,
+    };
+  }, [
+    allObosEntries,
+    allTransactions,
+    periodTransactions,
+    periodMode,
+    selectedMonth,
+    searchQuery,
+    obosFilterType,
+  ]);
+
+  const applyObosTypeDefaults = useCallback(
+    (nextType: FinanceObosEntryType, wsTarget: FinanceWorkspaceId) => {
+      const defaultTxType: FinanceTransactionType =
+        nextType === 'masuk' ? 'pendapatan' : 'pengeluaran';
+      setObosLedgerTxType(defaultTxType);
+      const wsCats =
+        effectiveWorkspace === 'all'
+          ? categories.filter((c) => (c.workspaceId || 'akun_1') === wsTarget)
+          : categories;
+      const wsAccs =
+        effectiveWorkspace === 'all'
+          ? accounts.filter((a) => (a.workspaceId || 'akun_1') === wsTarget)
+          : accounts;
+      const matchingCats = wsCats.filter((c) => c.type === defaultTxType);
+      const preferredCat = matchingCats.find((c) => {
+        const lower = c.name.toLowerCase();
+        if (nextType === 'cicilan') return /cicil|angsuran|kredit|operasional/.test(lower);
+        return /pinjam|obos|kasbon|piutang|hutang|lainnya/.test(lower);
+      });
+      setObosCategoryId(preferredCat?.id || matchingCats[0]?.id || '');
+      const bankList = wsAccs.filter((a) => a.kind === 'rekening');
+      const cashList = wsAccs.filter((a) => a.kind === 'cash');
+      const chosenMethod: FinancePaymentMethod = bankList.length > 0 ? 'transfer' : 'cash';
+      setObosMethod(chosenMethod);
+      setObosAccountId((chosenMethod === 'cash' ? cashList[0]?.id : bankList[0]?.id) || wsAccs[0]?.id || '');
+    },
+    [accounts, categories, effectiveWorkspace]
+  );
+
+  const openCreateObosModal = (presetType: FinanceObosEntryType = 'masuk') => {
+    const wsTarget: FinanceWorkspaceId = effectiveMutationWorkspace;
+    setEditingObos(null);
+    setObosEntryType(presetType);
+    setObosDate(getTodayDateStr());
+    setObosTitle('');
+    setObosAmount(0);
+    setObosNotes('');
+    setObosRecordInLedger(false);
+    setObosReferenceNo('');
+    setObosModalError(null);
+    applyObosTypeDefaults(presetType, wsTarget);
+    setObosModalOpen(true);
+  };
+
+  const openEditObosModal = (entry: FinanceObosEntry) => {
+    const wsTarget: FinanceWorkspaceId = entry.workspaceId || effectiveMutationWorkspace;
+    if (effectiveWorkspace === 'all') {
+      setTargetMutationWorkspace(wsTarget);
+    }
+    setEditingObos(entry);
+    setObosEntryType(entry.entryType);
+    setObosDate(entry.date);
+    setObosTitle(entry.title);
+    setObosAmount(entry.amount);
+    setObosNotes(entry.notes);
+    setObosRecordInLedger(false);
+    setObosReferenceNo('');
+    setObosModalError(null);
+    applyObosTypeDefaults(entry.entryType, wsTarget);
+    setObosModalOpen(true);
+  };
+
+  const handleSaveObosEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!obosTitle.trim() || obosAmount <= 0) {
+      setObosModalError('Keterangan dan nominal lebih dari Rp 0 wajib diisi.');
+      return;
+    }
+    if (!editingObos && obosRecordInLedger && !obosAccountId) {
+      setObosModalError('Pilih Kas Tunai atau Rekening Bank jika ikut dicatat ke Buku Kas.');
+      return;
+    }
+    setSavingObos(true);
+    setObosModalError(null);
+    setErrorMessage(null);
+    setBannerMessage(null);
+    const targetWs: FinanceWorkspaceId = editingObos
+      ? editingObos.workspaceId || effectiveMutationWorkspace
+      : effectiveMutationWorkspace;
+
+    try {
+      if (editingObos) {
+        const updated = await updateFinanceObosEntry(adminToken, editingObos.id, {
+          entryType: obosEntryType,
+          date: obosDate,
+          title: obosTitle.trim(),
+          amount: Math.round(obosAmount),
+          notes: obosNotes.trim(),
+          workspaceId: targetWs,
+        });
+        setFinanceData((prev) =>
+          prev
+            ? {
+                ...prev,
+                obosEntries: (prev.obosEntries ?? []).map((item) =>
+                  item.id === updated.id ? updated : item
+                ),
+              }
+            : prev
+        );
+        setBannerMessage(`Entri rekapan obos "${updated.title}" berhasil diperbarui.`);
+      } else {
+        const result = await createFinanceObosEntry(adminToken, {
+          entryType: obosEntryType,
+          date: obosDate,
+          title: obosTitle.trim(),
+          amount: Math.round(obosAmount),
+          notes: obosNotes.trim(),
+          recordInLedger: obosRecordInLedger,
+          ledgerTxType: obosRecordInLedger ? obosLedgerTxType : undefined,
+          method: obosRecordInLedger ? obosMethod : undefined,
+          accountId: obosRecordInLedger ? obosAccountId : undefined,
+          categoryId: obosRecordInLedger && obosCategoryId ? obosCategoryId : undefined,
+          referenceNo: obosRecordInLedger ? obosReferenceNo.trim() : undefined,
+          workspaceId: targetWs,
+        });
+        setFinanceData((prev) =>
+          prev
+            ? {
+                ...prev,
+                categories: result.categoryCreated
+                  ? [...prev.categories, result.categoryCreated]
+                  : prev.categories,
+                transactions: result.transaction
+                  ? [...prev.transactions, result.transaction]
+                  : prev.transactions,
+                obosEntries: [...(prev.obosEntries ?? []), result.entry],
+              }
+            : prev
+        );
+        setBannerMessage(
+          `Rekapan Obos "${result.entry.title}" (${formatRupiah(result.entry.amount)}) berhasil disimpan${
+            result.transaction ? ` & tercatat di ${result.transaction.bankAccount}` : ''
+          }.`
+        );
+      }
+      if (effectiveWorkspace === 'all') {
+        void loadFinanceData({ silent: true });
+      }
+      setLedgerTab('rekapan-obos');
+      setObosModalOpen(false);
+    } catch (err) {
+      if (err instanceof AdminModeUnauthorizedError) {
+        onExitAdminMode();
+        return;
+      }
+      setObosModalError(
+        err instanceof Error ? err.message : 'Gagal menyimpan entri rekapan obos.'
+      );
+    } finally {
+      setSavingObos(false);
+    }
   };
 
   const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
+    const isKasbonMode = !editingTx && txModalMode === 'kasbon';
+    setTxModalError(null);
+
+    if (isKasbonMode) {
+      if (!kasbonEmpId) {
+        const msg = 'Pilih karyawan untuk mencatat transaksi kasbon.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+        return;
+      }
+      if (!txAccountId || txAmount <= 0) {
+        const msg = 'Sumber/tujuan Kas atau Rekening dan nominal lebih dari Rp 0 wajib diisi.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+        return;
+      }
+      setSavingTx(true);
+      setErrorMessage(null);
+      setBannerMessage(null);
+      const targetWs: FinanceWorkspaceId = effectiveMutationWorkspace;
+      try {
+        const result = await payEmployeeKasbonFromFinance(adminToken, {
+          employeeId: kasbonEmpId,
+          direction: kasbonDirection,
+          yearMonth: kasbonPayrollMonth || txDate.slice(0, 7),
+          date: txDate,
+          method: txMethod,
+          accountId: txAccountId,
+          categoryId:
+            txCategoryId && txCategoryId !== '__auto_kasbon__' ? txCategoryId : undefined,
+          title: txTitle.trim() || undefined,
+          referenceNo: txReferenceNo.trim() || undefined,
+          amount: Math.round(txAmount),
+          notes: txNotes.trim() || undefined,
+          syncToPayrollDeduction:
+            kasbonDirection === 'cairkan' ? kasbonSyncPayroll : false,
+          workspaceId: targetWs,
+        });
+
+        setFinanceData((prev) =>
+          prev
+            ? {
+                ...prev,
+                categories: result.categoryCreated
+                  ? [...prev.categories, result.categoryCreated]
+                  : prev.categories,
+                transactions: [...prev.transactions, result.transaction],
+              }
+            : prev
+        );
+        if (result.payrollAdjustment) {
+          const addedAdj = result.payrollAdjustment;
+          setPayrollOverview((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  adjustments: [...prev.adjustments, addedAdj],
+                }
+              : prev
+          );
+        }
+        const empName =
+          activeEmployees.find((emp) => emp.id === kasbonEmpId)?.name || 'Karyawan';
+        const effectiveYm = kasbonPayrollMonth || txDate.slice(0, 7);
+        setBannerMessage(
+          kasbonDirection === 'pelunasan'
+            ? `Pelunasan kasbon ${empName} sebesar ${formatRupiah(
+                result.transaction.amount
+              )} tercatat masuk ke ${result.transaction.bankAccount}.`
+            : `Kasbon karyawan ${empName} sebesar ${formatRupiah(
+                result.transaction.amount
+              )} tercatat dari ${result.transaction.bankAccount}${
+                result.payrollAdjustment
+                  ? ` & masuk potongan Rekap Gaji ${formatIndonesianMonth(effectiveYm)}`
+                  : ''
+              }.`
+        );
+        if (effectiveWorkspace === 'all') {
+          void loadFinanceData({ silent: true });
+        }
+        setTxModalOpen(false);
+      } catch (err) {
+        if (err instanceof AdminModeUnauthorizedError) {
+          onExitAdminMode();
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Gagal menyimpan transaksi kasbon karyawan.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+      } finally {
+        setSavingTx(false);
+      }
+      return;
+    }
+
     if (!txTitle.trim() || !txCategoryId || !txAccountId || txAmount <= 0) {
-      setErrorMessage(
-        'Keterangan transaksi, kategori, kas/rekening tujuan, dan nominal lebih dari Rp 0 wajib diisi.'
-      );
+      const msg =
+        'Keterangan transaksi, kategori, kas/rekening tujuan, dan nominal lebih dari Rp 0 wajib diisi.';
+      setTxModalError(msg);
+      setErrorMessage(msg);
       return;
     }
     setSavingTx(true);
@@ -1322,7 +2782,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       }
       setTxModalOpen(false);
     } catch (err) {
-      handleApiError(err, 'Gagal menyimpan transaksi keuangan.');
+      if (err instanceof AdminModeUnauthorizedError) {
+        onExitAdminMode();
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan transaksi keuangan.';
+      setTxModalError(msg);
+      setErrorMessage(msg);
     } finally {
       setSavingTx(false);
     }
@@ -1625,6 +3091,29 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           `Catatan perpindahan dana ${formatRupiah(deletingTransferTarget.amount)} telah dihapus.`
         );
         setDeletingTransferTarget(null);
+      } else if (deletingObosTarget) {
+        await deleteFinanceObosEntry(
+          adminToken,
+          deletingObosTarget.id,
+          deletingObosTarget.workspaceId || effectiveMutationWorkspace
+        );
+        setFinanceData((prev) =>
+          prev
+            ? {
+                ...prev,
+                obosEntries: (prev.obosEntries ?? []).filter(
+                  (o) => o.id !== deletingObosTarget.id
+                ),
+              }
+            : prev
+        );
+        if (effectiveWorkspace === 'all') {
+          void loadFinanceData({ silent: true });
+        }
+        setBannerMessage(
+          `Entri rekapan obos "${deletingObosTarget.title}" telah dihapus.`
+        );
+        setDeletingObosTarget(null);
       }
     } catch (err) {
       handleApiError(err, 'Gagal menghapus data.');
@@ -1874,6 +3363,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         categories,
         accounts,
         transfers: allTransfers,
+        obosEntries: allObosEntries,
         employees,
         selectedMonth,
         periodMode,
@@ -1910,8 +3400,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const handleExportCsv = () => {
+    const includeWorkspaceCol = effectiveWorkspace === 'all';
     const header = [
       'No',
+      ...(includeWorkspaceCol ? ['Buku Akun'] : []),
       'Tanggal',
       'Jenis',
       'Metode',
@@ -1931,6 +3423,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     });
     const rows = sortedByCat.map((tx, idx) => [
       idx + 1,
+      ...(includeWorkspaceCol
+        ? [getWorkspaceLabel(tx.workspaceId || 'akun_1')]
+        : []),
       tx.date,
       tx.type === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran',
       tx.method === 'cash' ? 'Cash' : 'Transfer',
@@ -1978,6 +3473,91 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     });
   };
 
+  const handleExportComparisonCsv = () => {
+    if (!workspaceComparison) return;
+    const ws1Name = getWorkspaceLabel('akun_1');
+    const ws2Name = getWorkspaceLabel('akun_2');
+    const rows: (string | number)[][] = [
+      ['Bagian', 'Item / Keterangan', ws1Name, ws2Name, 'Selisih (Akun 1 - Akun 2)', 'Status / Dimana Berbeda'],
+      ...workspaceComparison.metricRows.map((m) => [
+        'Ringkasan Metrik',
+        m.label,
+        m.val1,
+        m.val2,
+        m.diff,
+        m.diff === 0 ? 'Sama' : 'Berbeda',
+      ]),
+      ...workspaceComparison.accountDiffs.map((a) => [
+        'Kas & Rekening Bank',
+        `${a.kind === 'cash' ? 'Kas' : 'Rekening'}: ${a.name}`,
+        a.balance1,
+        a.balance2,
+        a.balanceDiff,
+        a.diffReasons.length > 0 ? a.diffReasons.join('; ') : 'Sama',
+      ]),
+      ...workspaceComparison.categoryDiffs.map((c) => [
+        'Kategori Keuangan',
+        `[${c.type === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}] ${c.name}`,
+        c.total1,
+        c.total2,
+        c.diff,
+        c.status === 'only_1'
+          ? 'Hanya di Akun 1'
+          : c.status === 'only_2'
+          ? 'Hanya di Akun 2'
+          : c.status === 'amount_diff'
+          ? `Selisih nominal (${c.count1} vs ${c.count2} tx)`
+          : 'Sama',
+      ]),
+      ...workspaceComparison.txDiffRows.map((t) => [
+        'Transaksi Periode',
+        `${t.date} · ${t.type === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'} · ${t.title}`,
+        t.amount1,
+        t.amount2,
+        t.diff,
+        t.diffReasons.join('; '),
+      ]),
+      ...workspaceComparison.transferDiffs.map((tr) => [
+        'Mutasi Internal',
+        `${tr.date} · ${tr.routeLabel}`,
+        tr.amount1,
+        tr.amount2,
+        tr.diff,
+        tr.reason,
+      ]),
+    ];
+
+    const csvLines = rows
+      .map((r) =>
+        r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')
+      )
+      .join('\n');
+    const blob = new Blob([`\uFEFF${csvLines}`], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Selisih-Keuangan-Akun1-vs-Akun2-${
+      periodMode === 'all' ? 'Semua-Periode' : selectedMonth
+    }.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    recordExportPrintActivity({
+      action: 'export_finance_csv',
+      summary: `Mengekspor laporan selisih keuangan Akun 1 vs Akun 2 periode ${periodLabel}.`,
+      entityType: 'finance_comparison_export',
+      entityLabel: periodLabel,
+      metadata: {
+        mode: 'comparison',
+        periodLabel,
+        differencesCount: workspaceComparison.summaryCounts.totalDifferencesCount,
+      },
+    });
+  };
+
   const handleRestoreFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -2010,13 +3590,31 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   };
 
+  const effectiveTxModalType: FinanceTransactionType =
+    !editingTx && txModalMode === 'kasbon'
+      ? kasbonDirection === 'pelunasan'
+        ? 'pendapatan'
+        : 'pengeluaran'
+      : txType;
   const modalCategories = useMemo(
-    () => mutationCategories.filter((c) => c.type === txType),
-    [mutationCategories, txType]
+    () => mutationCategories.filter((c) => c.type === effectiveTxModalType),
+    [mutationCategories, effectiveTxModalType]
   );
   const modalAccounts = useMemo(
     () => (txMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts),
     [txMethod, mutationCashAccounts, mutationBankAccounts]
+  );
+  const kasbonMonthCalcMap = useMemo(
+    () => computeSalaryMapForMonth(kasbonPayrollMonth || txDate.slice(0, 7) || getCurrentYearMonth()),
+    [computeSalaryMapForMonth, kasbonPayrollMonth, txDate]
+  );
+  const selectedKasbonEmployee = useMemo(
+    () => activeEmployees.find((e) => e.id === kasbonEmpId) ?? null,
+    [activeEmployees, kasbonEmpId]
+  );
+  const selectedKasbonCalc = useMemo(
+    () => (kasbonEmpId ? kasbonMonthCalcMap.get(kasbonEmpId) ?? null : null),
+    [kasbonMonthCalcMap, kasbonEmpId]
   );
   const manageTabCategories = useMemo(
     () => mutationCategories.filter((c) => c.type === activeCategoryType),
@@ -2152,6 +3750,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
               <button
                 type="button"
+                onClick={() => openCreateObosModal('masuk')}
+                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-slate-950 bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 shadow-[0_2px_0_#b45309,0_6px_12px_-4px_rgba(245,158,11,0.35)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+              >
+                <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Rekapan Obos</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => openManageModal('rekening')}
                 className="col-span-2 sm:col-span-1 px-3 sm:px-3.5 py-2 text-xs font-semibold text-slate-100 bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
@@ -2175,36 +3782,51 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 >
                   {ws1Config.name}
                 </button>
-                {fin2Enabled && (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectWorkspace('akun_2')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                      effectiveWorkspace === 'akun_2'
-                        ? 'bg-indigo-600 text-white shadow-xs'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                    }`}
-                  >
-                    {ws2Config.name}
-                  </button>
-                )}
-                {fin2Enabled && (
-                  <button
-                    type="button"
-                    onClick={() => handleSelectWorkspace('all')}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                      effectiveWorkspace === 'all'
-                        ? 'bg-amber-500 text-slate-950 shadow-xs'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800'
-                    }`}
-                  >
-                    Gabungan (Akun 1 + Akun 2)
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => handleSelectWorkspace('akun_2')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                    effectiveWorkspace === 'akun_2'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <span>{ws2Config.name}</span>
+                  {!fin2Enabled && (
+                    <span className="px-1.5 py-0.5 text-[10px] rounded bg-slate-800 text-amber-300 border border-amber-500/30">
+                      Nonaktif
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectWorkspace('all')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    effectiveWorkspace === 'all' && ledgerTab !== 'selisih'
+                      ? 'bg-amber-500 text-slate-950 shadow-xs'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  Gabungan (Akun 1 + Akun 2)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectWorkspace('all', { openSelisih: true })}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                    effectiveWorkspace === 'all' && ledgerTab === 'selisih'
+                      ? 'bg-sky-500 text-slate-950 shadow-xs'
+                      : 'text-sky-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <Scale className="w-3.5 h-3.5 shrink-0" />
+                  <span>Selisih Akun 1 vs 2</span>
+                </button>
               </div>
               <span className="text-[11px] text-slate-400">
                 {effectiveWorkspace === 'all'
-                  ? 'Menampilkan konsolidasi saldo & transaksi dari kedua buku keuangan'
+                  ? ledgerTab === 'selisih'
+                    ? 'Membandingkan seluruh saldo, kategori, kas/rekening & transaksi yang berbeda antara Akun 1 dan Akun 2'
+                    : 'Menampilkan konsolidasi saldo & transaksi dari kedua buku keuangan'
                   : `Buku keuangan aktif: ${getWorkspaceLabel(effectiveWorkspace)}`}
               </span>
             </div>
@@ -2217,7 +3839,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         <h1 className="text-xl font-bold text-slate-900">
           {(settings.companyProfile?.legalName || settings.companyName).toUpperCase()} — LAPORAN KEUANGAN (
           {effectiveWorkspace === 'all'
-            ? 'GABUNGAN AKUN 1 + AKUN 2'
+            ? ledgerTab === 'selisih'
+              ? 'PERBANDINGAN & SELISIH AKUN 1 VS AKUN 2'
+              : 'GABUNGAN AKUN 1 + AKUN 2'
             : getWorkspaceLabel(effectiveWorkspace).toUpperCase()}
           )
         </h1>
@@ -2226,77 +3850,161 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </p>
       </div>
 
-      {/* Superuser Consolidated Comparison Strip */}
-      {isSuperuser &&
-        effectiveWorkspace === 'all' &&
-        financeData?.workspaceSummaries &&
-        financeData.workspaceSummaries.length > 0 && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 no-print">
-            {financeData.workspaceSummaries.map((wsSum) => {
-              const isAkun2 = wsSum.workspaceId === 'akun_2';
-              const wsLabel = getWorkspaceLabel(wsSum.workspaceId);
-              const wsAccountCount = financeData.accounts.filter(
-                (a) => (a.workspaceId || 'akun_1') === wsSum.workspaceId
-              ).length;
-              return (
-                <div
-                  key={wsSum.workspaceId}
-                  className="surface-3d rounded-2xl p-4 border border-slate-200 flex flex-col justify-between gap-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`px-2 py-0.5 text-[11px] font-bold rounded border ${
-                          isAkun2
-                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        }`}
-                      >
-                        {isAkun2 ? 'AKUN 2' : 'AKUN 1'}
-                      </span>
-                      <span className="text-sm font-bold text-slate-900 truncate">
-                        {wsLabel}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectWorkspace(wsSum.workspaceId)}
-                      className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap cursor-pointer"
+      {/* Superuser Consolidated 3-Column Comparison Strip (Akun 1 | Akun 2 | Selisih) */}
+      {isSuperuser && effectiveWorkspace === 'all' && workspaceComparison && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 no-print">
+          {[workspaceComparison.ws1Stats, workspaceComparison.ws2Stats].map((wsStat) => {
+            const isAkun2 = wsStat.workspaceId === 'akun_2';
+            const wsLabel = getWorkspaceLabel(wsStat.workspaceId);
+            return (
+              <div
+                key={wsStat.workspaceId}
+                className="surface-3d rounded-2xl p-4 border border-slate-200 flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`px-2 py-0.5 text-[11px] font-bold rounded border shrink-0 ${
+                        isAkun2
+                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      }`}
                     >
-                      Fokus Akun →
-                    </button>
+                      {isAkun2 ? 'AKUN 2' : 'AKUN 1'}
+                    </span>
+                    <span className="text-sm font-bold text-slate-900 truncate">
+                      {wsLabel}
+                    </span>
+                    {isAkun2 && !fin2Enabled && (
+                      <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                        Nonaktif
+                      </span>
+                    )}
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div>
-                      <div className="text-[11px] text-slate-500">Total Saldo</div>
-                      <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
-                        {formatSignedRupiah(wsSum.totalAccountBalance)}
-                      </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWorkspace(wsStat.workspaceId)}
+                    className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    Fokus Akun →
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Total Saldo Live</div>
+                    <div className="font-mono font-bold text-slate-900 tabular-nums mt-0.5">
+                      {formatSignedRupiah(wsStat.totalBalance)}
                     </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">Pendapatan</div>
-                      <div className="font-mono font-semibold text-emerald-700 tabular-nums mt-0.5">
-                        {formatRupiah(wsSum.totalIncome)}
-                      </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Aktivitas ({periodLabel})</div>
+                    <div className="font-mono font-semibold text-slate-700 tabular-nums mt-0.5">
+                      {wsStat.txCount} tx · {wsStat.accountCount} rek
                     </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">Pengeluaran</div>
-                      <div className="font-mono font-semibold text-red-700 tabular-nums mt-0.5">
-                        {formatRupiah(wsSum.totalExpense)}
-                      </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Pendapatan ({periodLabel})</div>
+                    <div className="font-mono font-semibold text-emerald-700 tabular-nums mt-0.5">
+                      {formatRupiah(wsStat.totalIncome)}
                     </div>
-                    <div>
-                      <div className="text-[11px] text-slate-500">Aktivitas</div>
-                      <div className="font-mono font-semibold text-slate-700 tabular-nums mt-0.5">
-                        {wsSum.transactionCount} tx · {wsAccountCount} rek
-                      </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Pengeluaran ({periodLabel})</div>
+                    <div className="font-mono font-semibold text-red-700 tabular-nums mt-0.5">
+                      {formatRupiah(wsStat.totalExpense)}
                     </div>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              </div>
+            );
+          })}
+
+          {/* Column 3: Selisih (Akun 1 - Akun 2) */}
+          {(() => {
+            const balDiff =
+              workspaceComparison.ws1Stats.totalBalance -
+              workspaceComparison.ws2Stats.totalBalance;
+            const incDiff =
+              workspaceComparison.ws1Stats.totalIncome -
+              workspaceComparison.ws2Stats.totalIncome;
+            const expDiff =
+              workspaceComparison.ws1Stats.totalExpense -
+              workspaceComparison.ws2Stats.totalExpense;
+            const diffCount = workspaceComparison.summaryCounts.totalDifferencesCount;
+            return (
+              <div className="surface-3d rounded-2xl p-4 border border-sky-200 bg-gradient-to-br from-sky-50/70 via-white to-amber-50/40 flex flex-col justify-between gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="px-2 py-0.5 text-[11px] font-bold rounded border bg-sky-100 text-sky-900 border-sky-300 shrink-0">
+                      SELISIH
+                    </span>
+                    <span className="text-sm font-bold text-slate-900 truncate">
+                      Akun 1 − Akun 2
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setLedgerTab('selisih')}
+                    className="text-xs font-semibold text-sky-800 hover:underline whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    Lihat Dimana Berbeda →
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Selisih Saldo Live</div>
+                    <div
+                      className={`font-mono font-bold tabular-nums mt-0.5 ${
+                        balDiff === 0
+                          ? 'text-slate-600'
+                          : balDiff > 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {balDiff > 0 ? `+${formatRupiah(balDiff)}` : formatSignedRupiah(balDiff)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Item Berbeda</div>
+                    <div className="font-mono font-bold text-amber-800 tabular-nums mt-0.5">
+                      {diffCount === 0 ? 'Identik (0)' : `${diffCount} perbedaan`}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Selisih Pendapatan</div>
+                    <div
+                      className={`font-mono font-semibold tabular-nums mt-0.5 ${
+                        incDiff === 0
+                          ? 'text-slate-600'
+                          : incDiff > 0
+                          ? 'text-emerald-700'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {incDiff > 0 ? `+${formatRupiah(incDiff)}` : formatSignedRupiah(incDiff)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-slate-500">Selisih Pengeluaran</div>
+                    <div
+                      className={`font-mono font-semibold tabular-nums mt-0.5 ${
+                        expDiff === 0
+                          ? 'text-slate-600'
+                          : expDiff > 0
+                          ? 'text-amber-700'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      {expDiff > 0 ? `+${formatRupiah(expDiff)}` : formatSignedRupiah(expDiff)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      )}
 
       {/* Status Banners */}
       {bannerMessage && (
@@ -2633,6 +4341,34 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Kas &amp; Mutasi ({periodTransfers.length})</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setLedgerTab('rekapan-obos')}
+                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    ledgerTab === 'rekapan-obos'
+                      ? 'bg-amber-400 text-slate-950 shadow-xs'
+                      : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
+                  }`}
+                >
+                  <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Rekapan Obos ({obosSummary.totalEntryCount})</span>
+                </button>
+                {isSuperuser && effectiveWorkspace === 'all' && workspaceComparison && (
+                  <button
+                    type="button"
+                    onClick={() => setLedgerTab('selisih')}
+                    className={`col-span-2 sm:col-span-1 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      ledgerTab === 'selisih'
+                        ? 'bg-sky-700 text-white shadow-xs'
+                        : 'text-sky-800 bg-sky-50 hover:bg-sky-100'
+                    }`}
+                  >
+                    <Scale className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      Selisih Akun 1 vs 2 ({workspaceComparison.summaryCounts.totalDifferencesCount})
+                    </span>
+                  </button>
+                )}
               </div>
 
               <div className="text-xs text-slate-500 flex flex-wrap items-center gap-3 font-mono tabular-nums">
@@ -5076,6 +6812,1243 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               </div>
             )}
+
+            {/* TAB 3B: REKAPAN OBOS / OWNER (PINJAMAN OBOS, MASUK, SISA, CICILAN / ANGSURAN) */}
+            {ledgerTab === 'rekapan-obos' && (
+              <div className="p-4 sm:p-5 space-y-6">
+                {/* Header & Quick Input Actions */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ClipboardList className="w-4 h-4 text-amber-600 shrink-0" />
+                      <h3 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                        Rekapan Obos / Owner — {effectiveWorkspace === 'all' ? 'Gabungan Akun 1 + 2' : getWorkspaceLabel(effectiveWorkspace)}
+                      </h3>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Input pinjaman pokok Obos, pembayaran masuk, serta cicilan/angsuran ({periodLabel}). Pratinjau &amp; file Excel tab <strong className="text-slate-700">rekapan obos</strong> terhitung otomatis tanpa duplikasi jurnal.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 no-print shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openCreateObosModal('pinjaman')}
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Pinjaman Obos</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openCreateObosModal('masuk')}
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Pembayaran Masuk</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openCreateObosModal('cicilan')}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-950 bg-amber-300 hover:bg-amber-400 border border-amber-400 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Cicilan / Angsuran</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingExcel}
+                      onClick={handleExportExcel}
+                      className="px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>{exportingExcel ? 'Menyiapkan...' : 'Excel (.xlsx)'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 4 KPI Summary Cards */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/80">
+                    <div className="text-[11px] font-medium text-slate-500">
+                      Total Pinjaman Obos (Pokok)
+                    </div>
+                    <div className="font-mono text-base sm:text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                      {formatRupiah(obosSummary.totalPinjaman)}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {obosSummary.pinjamanItems.length} catatan pokok
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50/50">
+                    <div className="text-[11px] font-medium text-emerald-700">
+                      Total Pembayaran Masuk
+                    </div>
+                    <div className="font-mono text-base sm:text-lg font-bold text-emerald-800 tabular-nums mt-0.5">
+                      {formatRupiah(obosSummary.totalMasuk)}
+                    </div>
+                    <div className="text-[10px] text-emerald-700/80 mt-0.5">
+                      {obosSummary.masukItems.length} setoran masuk
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-blue-200 bg-blue-50/50">
+                    <div className="text-[11px] font-medium text-blue-700">
+                      Sisa Pinjaman Obos
+                    </div>
+                    <div
+                      className={`font-mono text-base sm:text-lg font-bold tabular-nums mt-0.5 ${
+                        obosSummary.sisaPinjaman < 0 ? 'text-emerald-700' : 'text-blue-900'
+                      }`}
+                    >
+                      {formatSignedRupiah(obosSummary.sisaPinjaman)}
+                    </div>
+                    <div className="text-[10px] text-blue-700/80 mt-0.5">
+                      Saldo berjalan akhir tabel
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl border border-amber-300 bg-amber-50/70">
+                    <div className="text-[11px] font-medium text-amber-900">
+                      Cicilan / Angsuran ({periodLabel})
+                    </div>
+                    <div className="font-mono text-base sm:text-lg font-bold text-amber-950 tabular-nums mt-0.5">
+                      {formatRupiah(obosSummary.totalCicilan)}
+                    </div>
+                    <div className="text-[10px] text-amber-800 mt-0.5">
+                      {obosSummary.cicilanPeriodItems.length} entri pada periode ini
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Spreadsheet Preview matching Excel tab "rekapan obos" */}
+                <div className="border border-slate-200 rounded-xl overflow-hidden bg-slate-50/60">
+                  <div className="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span className="text-xs font-bold text-slate-900">
+                        Pratinjau Sheet Excel: <span className="font-mono text-emerald-700">rekapan obos</span>
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-slate-500">
+                      Tata letak identik dengan sheet Excel yang diekspor
+                    </span>
+                  </div>
+
+                  <div className="p-4 overflow-x-auto bg-white">
+                    <div className="inline-block min-w-[560px] text-[12px] text-black font-sans">
+                      {/* Top PINJAMAN OBOS table */}
+                      <table className="border-collapse border border-black w-full">
+                        <colgroup>
+                          <col className="w-[72px]" />
+                          <col className="w-[230px]" />
+                          <col className="w-[130px]" />
+                          <col className="w-[160px]" />
+                        </colgroup>
+                        <tbody>
+                          <tr className="h-7 font-bold text-black">
+                            <td
+                              colSpan={2}
+                              className="border border-black px-2 py-1 text-left align-middle"
+                            >
+                              PINJAMAN OBOS
+                            </td>
+                            <td className="border border-black px-2 py-1 text-center align-middle">
+                              TOTAL
+                            </td>
+                            <td className="border border-black px-2 py-1 text-right align-middle tabular-nums">
+                              {obosSummary.totalPinjaman.toLocaleString('en-US')}
+                            </td>
+                          </tr>
+                          <tr className="h-6 font-bold text-black">
+                            <td className="border border-black px-2 py-0.5 text-center align-middle">
+                              NO
+                            </td>
+                            <td className="border border-black px-2 py-0.5 text-center align-middle">
+                              KETERANGAN
+                            </td>
+                            <td className="border border-black px-2 py-0.5 text-center align-middle">
+                              MASUK
+                            </td>
+                            <td className="border border-black px-2 py-0.5 text-center align-middle">
+                              SISA PINJAMAN
+                            </td>
+                          </tr>
+                          {obosSummary.sheetMasukRows.map((row) => (
+                            <tr key={row.no} className="h-6 text-black">
+                              <td className="border border-black px-2 py-0.5 text-right align-middle tabular-nums">
+                                {row.no}
+                              </td>
+                              <td className="border border-black px-2 py-0.5 text-left align-middle">
+                                {row.item
+                                  ? `${row.item.title} (${formatShortDdMm(row.item.date)})`
+                                  : ''}
+                              </td>
+                              <td className="border border-black px-2 py-0.5 text-right align-middle tabular-nums">
+                                {row.item ? row.item.amount.toLocaleString('en-US') : ''}
+                              </td>
+                              <td className="border border-black px-2 py-0.5 text-right align-middle tabular-nums">
+                                {row.remainingAfter.toLocaleString('en-US')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+
+                      {/* 3 blank spacer rows matching Excel layout */}
+                      <div className="h-14" aria-hidden="true" />
+
+                      {/* Bottom cicilan / angsuran block */}
+                      <div className="font-bold text-black px-1 py-0.5">
+                        cicilan / angsuran
+                      </div>
+                      <table className="border-collapse border border-black">
+                        <colgroup>
+                          <col className="w-[72px]" />
+                          <col className="w-[230px]" />
+                          {obosSummary.cicilanPeriodItems.length > 0 && (
+                            <col className="w-[180px]" />
+                          )}
+                        </colgroup>
+                        <tbody>
+                          {obosSummary.cicilanPeriodItems.length === 0 ? (
+                            <tr className="h-6 text-black">
+                              <td className="border border-black px-2 py-0.5 text-center align-middle">
+                                -
+                              </td>
+                              <td className="border border-black bg-[#ffff00] px-2 py-0.5 text-right align-middle tabular-nums">
+                                0
+                              </td>
+                            </tr>
+                          ) : (
+                            obosSummary.cicilanPeriodItems.map((item) => (
+                              <tr key={item.id} className="h-6 text-black">
+                                <td className="border border-black px-2 py-0.5 text-center align-middle tabular-nums">
+                                  {formatShortDdMm(item.date)}
+                                </td>
+                                <td className="border border-black bg-[#ffff00] px-2 py-0.5 text-right align-middle tabular-nums">
+                                  {item.amount.toLocaleString('en-US')}
+                                </td>
+                                <td className="border border-black px-2 py-0.5 text-left align-middle">
+                                  {item.title}
+                                </td>
+                              </tr>
+                            ))
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                {/* CRUD Table: Daftar & Kelola Entri Rekapan Obos */}
+                <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-display text-sm font-bold text-slate-900">
+                        Daftar Input &amp; Entri Rekapan Obos ({obosSummary.manageableItems.length})
+                      </h4>
+                      <p className="text-[11px] text-slate-500">
+                        Entri dapat ditambahkan langsung di sini (dengan atau tanpa posting ke Jurnal Kas/Bank).
+                      </p>
+                    </div>
+                    <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-lg no-print">
+                      {(
+                        [
+                          { id: 'all', label: 'Semua' },
+                          { id: 'pinjaman', label: 'Pinjaman Pokok' },
+                          { id: 'masuk', label: 'Masuk' },
+                          { id: 'cicilan', label: 'Cicilan / Angsuran' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setObosFilterType(opt.id)}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
+                            obosFilterType === opt.id
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {obosSummary.manageableItems.length === 0 ? (
+                    <div className="p-8 text-center space-y-2">
+                      <p className="text-xs font-medium text-slate-600">
+                        Belum ada data pinjaman Obos, pembayaran masuk, atau cicilan / angsuran yang tercatat.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => openCreateObosModal('pinjaman')}
+                        className="px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Input Pinjaman Obos Pertama</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                            <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
+                            <th className="py-2.5 px-4 whitespace-nowrap">Jenis</th>
+                            {effectiveWorkspace === 'all' && (
+                              <th className="py-2.5 px-4 whitespace-nowrap">Akun</th>
+                            )}
+                            <th className="py-2.5 px-4">Keterangan</th>
+                            <th className="py-2.5 px-4">Sumber / Catatan</th>
+                            <th className="py-2.5 px-4 text-right whitespace-nowrap">Nominal</th>
+                            <th className="py-2.5 px-4 text-right whitespace-nowrap no-print">Aksi</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {obosSummary.manageableItems.map((item) => {
+                            const badgeClass =
+                              item.entryType === 'pinjaman'
+                                ? 'bg-slate-100 text-slate-800 border-slate-300'
+                                : item.entryType === 'masuk'
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                : 'bg-amber-100 text-amber-900 border-amber-300';
+                            const badgeLabel =
+                              item.entryType === 'pinjaman'
+                                ? 'Pinjaman Pokok'
+                                : item.entryType === 'masuk'
+                                ? 'Masuk'
+                                : 'Cicilan / Angsuran';
+                            return (
+                              <tr key={item.id} className="hover:bg-slate-50/80">
+                                <td className="py-2.5 px-4 whitespace-nowrap font-mono tabular-nums text-slate-700">
+                                  {item.date}
+                                </td>
+                                <td className="py-2.5 px-4 whitespace-nowrap">
+                                  <span
+                                    className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${badgeClass}`}
+                                  >
+                                    {badgeLabel}
+                                  </span>
+                                </td>
+                                {effectiveWorkspace === 'all' && (
+                                  <td className="py-2.5 px-4 whitespace-nowrap">
+                                    <span
+                                      className={`px-2 py-0.5 text-[10px] font-semibold rounded ${
+                                        item.workspaceId === 'akun_2'
+                                          ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                                          : 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                      }`}
+                                    >
+                                      {getWorkspaceLabel(item.workspaceId)}
+                                    </span>
+                                  </td>
+                                )}
+                                <td className="py-2.5 px-4 font-medium text-slate-900">
+                                  {item.title}
+                                </td>
+                                <td className="py-2.5 px-4 text-slate-600">
+                                  <div className="flex flex-col gap-0.5">
+                                    <span className="text-[11px]">
+                                      {item.source === 'jurnal'
+                                        ? 'Otomatis dari Jurnal Transaksi'
+                                        : item.linkedTransactionId
+                                        ? 'Rekapan Obos + Terhubung Jurnal'
+                                        : 'Input Khusus Rekapan Obos'}
+                                    </span>
+                                    {item.notes && (
+                                      <span className="text-[11px] text-slate-500">
+                                        {item.notes}
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-4 text-right whitespace-nowrap font-mono font-bold tabular-nums text-slate-900">
+                                  {formatRupiah(item.amount)}
+                                </td>
+                                <td className="py-2.5 px-4 text-right whitespace-nowrap no-print">
+                                  {item.rawObos ? (
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditObosModal(item.rawObos!)}
+                                        title="Edit entri rekapan obos"
+                                        className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-md cursor-pointer"
+                                      >
+                                        <Pencil className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setDeletingObosTarget(item.rawObos!)}
+                                        title="Hapus entri rekapan obos"
+                                        className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer"
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : item.rawTx ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditTxModal(item.rawTx!)}
+                                      className="px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50 rounded-md cursor-pointer"
+                                    >
+                                      Edit Jurnal
+                                    </button>
+                                  ) : null}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: PERBANDINGAN & SELISIH AKUN 1 VS AKUN 2 (KHUSUS SUPERUSER) */}
+            {ledgerTab === 'selisih' &&
+              isSuperuser &&
+              effectiveWorkspace === 'all' &&
+              workspaceComparison && (
+                <div className="p-5 space-y-6">
+                  {/* Header & Global Controls */}
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-slate-200">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <GitCompareArrows className="w-4 h-4 text-sky-700 shrink-0" />
+                        <h3 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                          Audit Selisih: {getWorkspaceLabel('akun_1')} vs{' '}
+                          {getWorkspaceLabel('akun_2')}
+                        </h3>
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono tabular-nums">
+                          {workspaceComparison.summaryCounts.totalDifferencesCount} item berbeda
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Menunjukkan secara rinci angka selisih (Akun 1 − Akun 2) serta letak perbedaan pada saldo, rekening bank, kategori, transaksi, dan mutasi internal periode {periodLabel}.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 no-print shrink-0">
+                      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => setDiffOnlyMode(true)}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                            diffOnlyMode
+                              ? 'bg-white text-sky-800 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Hanya yang Berbeda
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDiffOnlyMode(false)}
+                          className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                            !diffOnlyMode
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Semua (Termasuk Sama)
+                        </button>
+                      </div>
+
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="text"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Cari rekening, kategori, transaksi..."
+                          className="pl-8 pr-7 py-1.5 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-sky-600/20 focus:border-sky-600 w-52"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            aria-label="Hapus pencarian"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleExportComparisonCsv}
+                        className="px-3 py-1.5 text-xs font-semibold text-sky-800 bg-sky-50 border border-sky-200 hover:bg-sky-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Ekspor CSV Selisih</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Variance Counter Strip */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Kas &amp; Rekening Berbeda
+                      </div>
+                      <div className="font-mono text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                        {workspaceComparison.summaryCounts.accountDiffCount}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">
+                          dari {workspaceComparison.accountDiffs.length} item
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Kategori Berbeda ({periodLabel})
+                      </div>
+                      <div className="font-mono text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                        {workspaceComparison.summaryCounts.categoryDiffCount}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">
+                          dari {workspaceComparison.categoryDiffs.length} kategori
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/50">
+                      <div className="text-[11px] font-medium text-amber-800">
+                        Transaksi Berbeda ({periodLabel})
+                      </div>
+                      <div className="font-mono text-lg font-bold text-amber-900 tabular-nums mt-0.5">
+                        {workspaceComparison.summaryCounts.txDiffCount}{' '}
+                        <span className="text-xs font-sans font-normal text-amber-700">
+                          ({workspaceComparison.summaryCounts.only1TxCount} di Akun 1 ·{' '}
+                          {workspaceComparison.summaryCounts.only2TxCount} di Akun 2 ·{' '}
+                          {workspaceComparison.summaryCounts.valueDiffTxCount} nominal/detail beda)
+                        </span>
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Mutasi Internal Berbeda
+                      </div>
+                      <div className="font-mono text-lg font-bold text-slate-900 tabular-nums mt-0.5">
+                        {workspaceComparison.summaryCounts.transferDiffCount}{' '}
+                        <span className="text-xs font-sans font-normal text-slate-500">
+                          dari {workspaceComparison.transferDiffs.length} mutasi
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Section 1: Ringkasan Selisih Saldo & Arus Kas */}
+                  <div className="border border-slate-200 rounded-xl overflow-hidden">
+                    <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-sm font-bold text-slate-900">
+                          1. Ringkasan Selisih Saldo &amp; Arus Kas ({periodLabel})
+                        </h4>
+                        <p className="text-[11px] text-slate-500">
+                          Nilai positif (+) berarti {getWorkspaceLabel('akun_1')} lebih besar; nilai negatif (-) berarti {getWorkspaceLabel('akun_2')} lebih besar.
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-600">
+                        {workspaceComparison.summaryCounts.metricDiffCount} metrik berbeda
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                            <th className="py-2.5 px-4">Komponen Keuangan</th>
+                            <th className="py-2.5 px-4 text-right whitespace-nowrap text-emerald-800">
+                              {getWorkspaceLabel('akun_1')}
+                            </th>
+                            <th className="py-2.5 px-4 text-right whitespace-nowrap text-indigo-800">
+                              {getWorkspaceLabel('akun_2')}
+                            </th>
+                            <th className="py-2.5 px-4 text-right whitespace-nowrap text-sky-800">
+                              Selisih (Akun 1 − 2)
+                            </th>
+                            <th className="py-2.5 px-4 whitespace-nowrap">Keterangan</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {workspaceComparison.metricRows
+                            .filter((m) => (diffOnlyMode ? m.diff !== 0 : true))
+                            .map((m) => {
+                              const fmt = (v: number) =>
+                                m.kind === 'count' ? `${v}` : formatSignedRupiah(v);
+                              const fmtDiff = (d: number) => {
+                                if (d === 0) return m.kind === 'count' ? '0' : 'Rp 0';
+                                if (m.kind === 'count') return d > 0 ? `+${d}` : `${d}`;
+                                return d > 0
+                                  ? `+${formatRupiah(d)}`
+                                  : formatSignedRupiah(d);
+                              };
+                              return (
+                                <tr key={m.key} className="hover:bg-slate-50/80">
+                                  <td className="py-2.5 px-4 font-semibold text-slate-800">
+                                    {m.label}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                                    {fmt(m.val1)}
+                                  </td>
+                                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                                    {fmt(m.val2)}
+                                  </td>
+                                  <td
+                                    className={`py-2.5 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                                      m.diff === 0
+                                        ? 'text-slate-400'
+                                        : m.diff > 0
+                                        ? 'text-emerald-700'
+                                        : 'text-rose-700'
+                                    }`}
+                                  >
+                                    {fmtDiff(m.diff)}
+                                  </td>
+                                  <td className="py-2.5 px-4 whitespace-nowrap">
+                                    {m.diff === 0 ? (
+                                      <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-slate-100 text-slate-600">
+                                        Sama persis
+                                      </span>
+                                    ) : m.diff > 0 ? (
+                                      <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                        Akun 1 lebih tinggi
+                                      </span>
+                                    ) : (
+                                      <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                                        Akun 2 lebih tinggi
+                                      </span>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Section 2: Dimana Kas & Rekening Bank Berbeda */}
+                  {(() => {
+                    const visibleAccounts = workspaceComparison.accountDiffs.filter((row) =>
+                      diffOnlyMode ? row.status !== 'same' : true
+                    );
+                    return (
+                      <div className="border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="font-display text-sm font-bold text-slate-900">
+                              2. Dimana Kas Tunai &amp; Rekening Bank Berbeda
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Pencocokan berdasarkan jenis &amp; nama akun kas/rekening beserta perbedaan saldo awal, nomor rekening, dan saldo akhir.
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-600">
+                            {visibleAccounts.length} baris ditampilkan
+                          </span>
+                        </div>
+                        {visibleAccounts.length === 0 ? (
+                          <div className="py-8 px-4 text-center text-xs text-slate-500">
+                            Seluruh kas &amp; rekening bank antara Akun 1 dan Akun 2 memiliki nama, nomor, dan saldo yang identik.
+                          </div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                                  <th className="py-2.5 px-4">Kas / Rekening</th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Saldo Akun 1
+                                  </th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Saldo Akun 2
+                                  </th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Selisih Saldo
+                                  </th>
+                                  <th className="py-2.5 px-4">Dimana Berbeda</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {visibleAccounts.map((row) => (
+                                  <tr key={row.key} className="hover:bg-slate-50/80 align-top">
+                                    <td className="py-2.5 px-4">
+                                      <div className="font-semibold text-slate-900">
+                                        {row.name}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500">
+                                        {row.kind === 'cash' ? 'Kas Tunai' : 'Rekening Bank'}
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                      {row.ws1 ? (
+                                        <div>
+                                          <div className="font-semibold text-slate-900">
+                                            {formatSignedRupiah(row.balance1)}
+                                          </div>
+                                          <div className="text-[10px] text-slate-500">
+                                            Awal: {formatRupiah(row.opening1)}
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <span className="text-slate-400">— (Tidak ada)</span>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                      {row.ws2 ? (
+                                        <div>
+                                          <div className="font-semibold text-slate-900">
+                                            {formatSignedRupiah(row.balance2)}
+                                          </div>
+                                          <div className="text-[10px] text-slate-500">
+                                            Awal: {formatRupiah(row.opening2)}
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <span className="text-slate-400">— (Tidak ada)</span>
+                                      )}
+                                    </td>
+                                    <td
+                                      className={`py-2.5 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                                        row.balanceDiff === 0
+                                          ? 'text-slate-400'
+                                          : row.balanceDiff > 0
+                                          ? 'text-emerald-700'
+                                          : 'text-rose-700'
+                                      }`}
+                                    >
+                                      {row.balanceDiff > 0
+                                        ? `+${formatRupiah(row.balanceDiff)}`
+                                        : formatSignedRupiah(row.balanceDiff)}
+                                    </td>
+                                    <td className="py-2.5 px-4">
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span
+                                          className={`px-2 py-0.5 text-[10px] font-bold rounded border ${
+                                            row.status === 'only_1'
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                              : row.status === 'only_2'
+                                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                              : row.status === 'balance_diff'
+                                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                                          }`}
+                                        >
+                                          {row.status === 'only_1'
+                                            ? 'Hanya di Akun 1'
+                                            : row.status === 'only_2'
+                                            ? 'Hanya di Akun 2'
+                                            : row.status === 'balance_diff'
+                                            ? 'Berbeda'
+                                            : 'Sama'}
+                                        </span>
+                                      </div>
+                                      {row.diffReasons.length > 0 && (
+                                        <div className="text-[11px] text-slate-600 mt-1">
+                                          {row.diffReasons.join(' · ')}
+                                        </div>
+                                      )}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Section 3: Dimana Kategori Berbeda */}
+                  {(() => {
+                    const visibleCats = workspaceComparison.categoryDiffs.filter((row) =>
+                      diffOnlyMode ? row.status !== 'same' : true
+                    );
+                    return (
+                      <div className="border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="font-display text-sm font-bold text-slate-900">
+                              3. Dimana Kategori Keuangan Berbeda ({periodLabel})
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Membandingkan total nominal &amp; jumlah entri per kategori antara kedua buku keuangan.
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-600">
+                            {visibleCats.length} kategori ditampilkan
+                          </span>
+                        </div>
+                        {visibleCats.length === 0 ? (
+                          <div className="py-8 px-4 text-center text-xs text-slate-500">
+                            Tidak ada perbedaan kategori pada filter dan periode ini.
+                          </div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                                  <th className="py-2.5 px-4">Kategori &amp; Jenis</th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Akun 1
+                                  </th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Akun 2
+                                  </th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Selisih (Akun 1 − 2)
+                                  </th>
+                                  <th className="py-2.5 px-4">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {visibleCats.map((row) => (
+                                  <tr key={row.key} className="hover:bg-slate-50/80">
+                                    <td className="py-2.5 px-4">
+                                      <div className="flex items-center gap-2">
+                                        <span
+                                          className={`px-1.5 py-0.5 text-[10px] font-semibold rounded ${
+                                            row.type === 'pendapatan'
+                                              ? 'bg-emerald-50 text-emerald-700'
+                                              : 'bg-red-50 text-red-700'
+                                          }`}
+                                        >
+                                          {row.type === 'pendapatan' ? 'Masuk' : 'Keluar'}
+                                        </span>
+                                        <span className="font-semibold text-slate-900">
+                                          {row.name}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                      {row.ws1 ? (
+                                        <div>
+                                          <div className="font-semibold text-slate-900">
+                                            {formatRupiah(row.total1)}
+                                          </div>
+                                          <div className="text-[10px] text-slate-500">
+                                            {row.count1} transaksi
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <span className="text-slate-400">— (Tidak ada)</span>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                      {row.ws2 ? (
+                                        <div>
+                                          <div className="font-semibold text-slate-900">
+                                            {formatRupiah(row.total2)}
+                                          </div>
+                                          <div className="text-[10px] text-slate-500">
+                                            {row.count2} transaksi
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <span className="text-slate-400">— (Tidak ada)</span>
+                                      )}
+                                    </td>
+                                    <td
+                                      className={`py-2.5 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                                        row.diff === 0
+                                          ? 'text-slate-400'
+                                          : row.diff > 0
+                                          ? 'text-emerald-700'
+                                          : 'text-rose-700'
+                                      }`}
+                                    >
+                                      {row.diff > 0
+                                        ? `+${formatRupiah(row.diff)}`
+                                        : formatSignedRupiah(row.diff)}
+                                    </td>
+                                    <td className="py-2.5 px-4 whitespace-nowrap">
+                                      <span
+                                        className={`px-2 py-0.5 text-[10px] font-bold rounded border ${
+                                          row.status === 'only_1'
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : row.status === 'only_2'
+                                            ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                            : row.status === 'amount_diff'
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : 'bg-slate-100 text-slate-600 border-slate-200'
+                                        }`}
+                                      >
+                                        {row.status === 'only_1'
+                                          ? 'Hanya di Akun 1'
+                                          : row.status === 'only_2'
+                                          ? 'Hanya di Akun 2'
+                                          : row.status === 'amount_diff'
+                                          ? 'Nominal / Jml Tx Berbeda'
+                                          : 'Sama'}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Section 4: Dimana Transaksi Berbeda (Perbandingan Item per Item) */}
+                  {(() => {
+                    const filteredDiffTxs = workspaceComparison.txDiffRows.filter((row) => {
+                      if (txDiffFilter === 'all_diff') return row.status !== 'same';
+                      if (txDiffFilter === 'only_1') return row.status === 'only_1';
+                      if (txDiffFilter === 'only_2') return row.status === 'only_2';
+                      if (txDiffFilter === 'value_diff') return row.status === 'value_diff';
+                      return true;
+                    });
+
+                    return (
+                      <div className="border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                          <div>
+                            <h4 className="font-display text-sm font-bold text-slate-900">
+                              4. Dimana Transaksi Berbeda ({periodLabel})
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Transaksi Akun 1 dan Akun 2 dipasangkan berdasarkan tanggal, jenis, &amp; judul untuk menemukan transaksi unik atau yang nominal/metodenya berbeda.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/60 rounded-lg no-print">
+                            {(
+                              [
+                                {
+                                  id: 'all_diff' as const,
+                                  label: `Semua Perbedaan (${workspaceComparison.summaryCounts.txDiffCount})`,
+                                },
+                                {
+                                  id: 'only_1' as const,
+                                  label: `Hanya Akun 1 (${workspaceComparison.summaryCounts.only1TxCount})`,
+                                },
+                                {
+                                  id: 'only_2' as const,
+                                  label: `Hanya Akun 2 (${workspaceComparison.summaryCounts.only2TxCount})`,
+                                },
+                                {
+                                  id: 'value_diff' as const,
+                                  label: `Nominal/Detail Beda (${workspaceComparison.summaryCounts.valueDiffTxCount})`,
+                                },
+                                {
+                                  id: 'all' as const,
+                                  label: `Semua (${workspaceComparison.txDiffRows.length})`,
+                                },
+                              ] as const
+                            ).map((pill) => (
+                              <button
+                                key={pill.id}
+                                type="button"
+                                onClick={() => setTxDiffFilter(pill.id)}
+                                className={`px-2 py-1 text-[11px] font-semibold rounded-md cursor-pointer transition-colors ${
+                                  txDiffFilter === pill.id
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {pill.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {filteredDiffTxs.length === 0 ? (
+                          <div className="py-10 px-4 text-center space-y-1">
+                            <p className="text-sm font-semibold text-slate-800">
+                              {txDiffFilter === 'all_diff'
+                                ? 'Tidak ada perbedaan transaksi pada periode/filter ini'
+                                : 'Tidak ada item pada kategori perbandingan ini'}
+                            </p>
+                            <p className="text-xs text-slate-500">
+                              Pilih filter lain di kanan atas bagian ini untuk melihat transaksi yang cocok/sama.
+                            </p>
+                          </div>
+                        ) : (
+                          <>
+                            {/* Mobile Cards */}
+                            <div className="md:hidden divide-y divide-slate-100">
+                              {filteredDiffTxs.map((row) => (
+                                <div key={row.key} className="p-4 space-y-2 text-xs">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-mono text-[11px] text-slate-500">
+                                          {row.date}
+                                        </span>
+                                        <span
+                                          className={`px-1.5 py-0.5 text-[10px] font-bold rounded ${
+                                            row.status === 'only_1'
+                                              ? 'bg-emerald-50 text-emerald-800'
+                                              : row.status === 'only_2'
+                                              ? 'bg-indigo-50 text-indigo-800'
+                                              : row.status === 'value_diff'
+                                              ? 'bg-amber-50 text-amber-800'
+                                              : 'bg-slate-100 text-slate-600'
+                                          }`}
+                                        >
+                                          {row.status === 'only_1'
+                                            ? 'Hanya Akun 1'
+                                            : row.status === 'only_2'
+                                            ? 'Hanya Akun 2'
+                                            : row.status === 'value_diff'
+                                            ? 'Berbeda'
+                                            : 'Sama'}
+                                        </span>
+                                      </div>
+                                      <div className="font-semibold text-slate-900 mt-1">
+                                        {row.title}
+                                      </div>
+                                    </div>
+                                    <div
+                                      className={`font-mono font-bold tabular-nums whitespace-nowrap shrink-0 ${
+                                        row.diff === 0
+                                          ? 'text-slate-500'
+                                          : row.diff > 0
+                                          ? 'text-emerald-700'
+                                          : 'text-rose-700'
+                                      }`}
+                                    >
+                                      {row.diff > 0
+                                        ? `+${formatRupiah(row.diff)}`
+                                        : formatSignedRupiah(row.diff)}
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-2 text-[11px] bg-slate-50 p-2 rounded-lg">
+                                    <div>
+                                      <div className="text-slate-400">Akun 1</div>
+                                      <div className="font-mono font-semibold text-slate-800">
+                                        {row.tx1 ? formatRupiah(row.amount1) : '—'}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      <div className="text-slate-400">Akun 2</div>
+                                      <div className="font-mono font-semibold text-slate-800">
+                                        {row.tx2 ? formatRupiah(row.amount2) : '—'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="text-[11px] text-slate-600">
+                                    {row.diffReasons.join(' · ')}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {/* Desktop Table */}
+                            <div className="hidden md:block overflow-x-auto">
+                              <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                  <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                                    <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
+                                    <th className="py-2.5 px-4">Transaksi &amp; Jenis</th>
+                                    <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                      Akun 1
+                                    </th>
+                                    <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                      Akun 2
+                                    </th>
+                                    <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                      Selisih (1 − 2)
+                                    </th>
+                                    <th className="py-2.5 px-4">Dimana Berbeda</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {filteredDiffTxs.map((row) => (
+                                    <tr key={row.key} className="hover:bg-slate-50/80 align-top">
+                                      <td className="py-2.5 px-4 whitespace-nowrap font-mono tabular-nums text-slate-700">
+                                        {row.date}
+                                      </td>
+                                      <td className="py-2.5 px-4 min-w-[200px]">
+                                        <div className="font-semibold text-slate-900">
+                                          {row.title}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 mt-0.5">
+                                          <span
+                                            className={
+                                              row.type === 'pendapatan'
+                                                ? 'text-emerald-700 font-semibold'
+                                                : 'text-red-700 font-semibold'
+                                            }
+                                          >
+                                            {row.type === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}
+                                          </span>
+                                          {' · '}
+                                          <span>
+                                            {row.tx1?.categoryName || row.tx2?.categoryName}
+                                          </span>
+                                        </div>
+                                      </td>
+                                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                        {row.tx1 ? (
+                                          <div>
+                                            <div className="font-semibold text-slate-900">
+                                              {formatRupiah(row.amount1)}
+                                            </div>
+                                            <div className="text-[10px] font-sans text-slate-500">
+                                              {row.tx1.method === 'cash' ? 'Cash' : 'Transfer'} ·{' '}
+                                              {row.tx1.bankAccount}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <span className="font-sans text-slate-400">
+                                            — (Tidak ada)
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                        {row.tx2 ? (
+                                          <div>
+                                            <div className="font-semibold text-slate-900">
+                                              {formatRupiah(row.amount2)}
+                                            </div>
+                                            <div className="text-[10px] font-sans text-slate-500">
+                                              {row.tx2.method === 'cash' ? 'Cash' : 'Transfer'} ·{' '}
+                                              {row.tx2.bankAccount}
+                                            </div>
+                                          </div>
+                                        ) : (
+                                          <span className="font-sans text-slate-400">
+                                            — (Tidak ada)
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td
+                                        className={`py-2.5 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                                          row.diff === 0
+                                            ? 'text-slate-400'
+                                            : row.diff > 0
+                                            ? 'text-emerald-700'
+                                            : 'text-rose-700'
+                                        }`}
+                                      >
+                                        {row.diff > 0
+                                          ? `+${formatRupiah(row.diff)}`
+                                          : formatSignedRupiah(row.diff)}
+                                      </td>
+                                      <td className="py-2.5 px-4 min-w-[200px]">
+                                        <span
+                                          className={`inline-block px-2 py-0.5 text-[10px] font-bold rounded border ${
+                                            row.status === 'only_1'
+                                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                              : row.status === 'only_2'
+                                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                              : row.status === 'value_diff'
+                                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                                          }`}
+                                        >
+                                          {row.status === 'only_1'
+                                            ? 'Hanya di Akun 1'
+                                            : row.status === 'only_2'
+                                            ? 'Hanya di Akun 2'
+                                            : row.status === 'value_diff'
+                                            ? 'Nominal / Detail Beda'
+                                            : 'Identik'}
+                                        </span>
+                                        <div className="text-[11px] text-slate-600 mt-1">
+                                          {row.diffReasons.join(' · ')}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Section 5: Dimana Mutasi Internal Berbeda */}
+                  {(() => {
+                    const visibleTransfers = workspaceComparison.transferDiffs.filter((row) =>
+                      diffOnlyMode ? row.status !== 'same' : true
+                    );
+                    if (workspaceComparison.transferDiffs.length === 0) return null;
+                    return (
+                      <div className="border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h4 className="font-display text-sm font-bold text-slate-900">
+                              5. Dimana Mutasi Dana Internal Berbeda ({periodLabel})
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              Perbandingan perpindahan dana (Cash ↔ Bank) antara Akun 1 dan Akun 2.
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-mono text-slate-600">
+                            {visibleTransfers.length} mutasi ditampilkan
+                          </span>
+                        </div>
+                        {visibleTransfers.length === 0 ? (
+                          <div className="py-6 px-4 text-center text-xs text-slate-500">
+                            Semua mutasi internal pada periode ini identik.
+                          </div>
+                        ) : (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                                  <th className="py-2.5 px-4 whitespace-nowrap">Tanggal</th>
+                                  <th className="py-2.5 px-4">Jalur Mutasi</th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Akun 1
+                                  </th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Akun 2
+                                  </th>
+                                  <th className="py-2.5 px-4 text-right whitespace-nowrap">
+                                    Selisih
+                                  </th>
+                                  <th className="py-2.5 px-4">Keterangan</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {visibleTransfers.map((tr) => (
+                                  <tr key={tr.key} className="hover:bg-slate-50/80">
+                                    <td className="py-2.5 px-4 whitespace-nowrap font-mono tabular-nums text-slate-700">
+                                      {tr.date}
+                                    </td>
+                                    <td className="py-2.5 px-4 font-medium text-slate-900">
+                                      {tr.routeLabel}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                      {tr.tr1 ? formatRupiah(tr.amount1) : '—'}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-right font-mono tabular-nums whitespace-nowrap">
+                                      {tr.tr2 ? formatRupiah(tr.amount2) : '—'}
+                                    </td>
+                                    <td
+                                      className={`py-2.5 px-4 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                                        tr.diff === 0
+                                          ? 'text-slate-400'
+                                          : tr.diff > 0
+                                          ? 'text-emerald-700'
+                                          : 'text-rose-700'
+                                      }`}
+                                    >
+                                      {tr.diff > 0
+                                        ? `+${formatRupiah(tr.diff)}`
+                                        : formatSignedRupiah(tr.diff)}
+                                    </td>
+                                    <td className="py-2.5 px-4 text-slate-600">{tr.reason}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
           </section>
         </>
       )}
@@ -5085,14 +8058,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       {/* =================================================================== */}
       {txModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
-          <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[92dvh] flex flex-col">
+          <div
+            className={`bg-white w-full ${
+              !editingTx && txModalMode === 'kasbon' ? 'sm:max-w-xl' : 'sm:max-w-lg'
+            } rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[92dvh] flex flex-col`}
+          >
             <div className="bg-slate-950 px-4 sm:px-5 py-4 text-white flex items-center justify-between shrink-0">
               <div className="min-w-0 pr-2">
                 <h3 className="font-display text-sm font-bold text-white">
-                  {editingTx ? 'Edit Transaksi Keuangan' : 'Catat Transaksi Keuangan'}
+                  {editingTx
+                    ? 'Edit Transaksi Keuangan'
+                    : txModalMode === 'kasbon'
+                    ? 'Catat Transaksi & Kasbon Karyawan'
+                    : 'Catat Transaksi Keuangan'}
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  Pilih metode Cash atau Transfer dan tentukan rekening tujuan (BRI, BCA, Mandiri, dll)
+                  {!editingTx && txModalMode === 'kasbon'
+                    ? 'Catat pencairan kasbon (otomatis potong Rekap Gaji) atau penerimaan cicilan karyawan'
+                    : 'Pilih metode Cash atau Transfer dan tentukan rekening tujuan (BRI, BCA, Mandiri, dll)'}
                 </p>
               </div>
               <button
@@ -5105,7 +8088,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveTransaction} className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe">
-              {isSuperuser && effectiveWorkspace === 'all' && !editingTx && fin2Enabled && (
+              {isSuperuser && effectiveWorkspace === 'all' && !editingTx && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <span className="block text-[11px] font-semibold text-slate-700">
                     Akun Buku Keuangan Tujuan
@@ -5131,69 +8114,151 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Jenis Transaksi
-                  </span>
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                    <button
-                      type="button"
-                      onClick={() => handleTxTypeSwitch('pendapatan')}
-                      className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                        txType === 'pendapatan'
-                          ? 'bg-emerald-700 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Pendapatan
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTxTypeSwitch('pengeluaran')}
-                      className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                        txType === 'pengeluaran'
-                          ? 'bg-red-700 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Pengeluaran
-                    </button>
+              {txModalError && (
+                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{txModalError}</span>
+                </div>
+              )}
+
+              {editingTx ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Jenis Transaksi
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => handleTxModeSwitch('pendapatan')}
+                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txType === 'pendapatan'
+                            ? 'bg-emerald-700 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Pendapatan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTxModeSwitch('pengeluaran')}
+                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txType === 'pengeluaran'
+                            ? 'bg-red-700 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Pengeluaran
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Metode Pembayaran
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => handleTxMethodSwitch('cash')}
+                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txMethod === 'cash'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Cash (Tunai)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTxMethodSwitch('transfer')}
+                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txMethod === 'transfer'
+                            ? 'bg-blue-700 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Transfer Rekening
+                      </button>
+                    </div>
                   </div>
                 </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Jenis Transaksi
+                    </span>
+                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => handleTxModeSwitch('pendapatan')}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txModalMode === 'pendapatan'
+                            ? 'bg-emerald-700 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Pendapatan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTxModeSwitch('pengeluaran')}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txModalMode === 'pengeluaran'
+                            ? 'bg-red-700 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Pengeluaran
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTxModeSwitch('kasbon')}
+                        className={`py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txModalMode === 'kasbon'
+                            ? 'bg-amber-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Kasbon Karyawan
+                      </button>
+                    </div>
+                  </div>
 
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Metode Pembayaran
-                  </span>
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                    <button
-                      type="button"
-                      onClick={() => handleTxMethodSwitch('cash')}
-                      className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                        txMethod === 'cash'
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Cash (Tunai)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleTxMethodSwitch('transfer')}
-                      className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                        txMethod === 'transfer'
-                          ? 'bg-blue-700 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Transfer Rekening
-                    </button>
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Metode Pembayaran
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => handleTxMethodSwitch('cash')}
+                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txMethod === 'cash'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Cash (Tunai)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTxMethodSwitch('transfer')}
+                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txMethod === 'transfer'
+                            ? 'bg-blue-700 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Transfer Rekening
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
-              {!editingTx && txType === 'pengeluaran' && (
+              {!editingTx && txModalMode === 'pengeluaran' && (
                 <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-indigo-900">
                     Ingin membayar gaji karyawan dengan nominal THP otomatis &amp; sinkron status <strong>Dibayar</strong>?
@@ -5208,6 +8273,140 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   >
                     Bayar Gaji Karyawan →
                   </button>
+                </div>
+              )}
+
+              {!editingTx && txModalMode === 'kasbon' && (
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+                  <div>
+                    <span className="block text-[11px] font-semibold text-amber-950 mb-1.5">
+                      Jenis Transaksi Kasbon
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-1 bg-white/90 rounded-lg border border-amber-200/80">
+                      <button
+                        type="button"
+                        onClick={() => handleKasbonDirectionSwitch('cairkan')}
+                        className={`py-1.5 px-2.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          kasbonDirection === 'cairkan'
+                            ? 'bg-amber-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Bayar / Cairkan Kasbon (Keluar)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleKasbonDirectionSwitch('pelunasan')}
+                        className={`py-1.5 px-2.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          kasbonDirection === 'pelunasan'
+                            ? 'bg-emerald-700 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Terima Cicilan / Pelunasan (Masuk)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                    <div className="sm:col-span-8">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Pilih Karyawan
+                      </label>
+                      <select
+                        required
+                        value={kasbonEmpId}
+                        onChange={(e) => handleKasbonEmployeeChange(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
+                      >
+                        {activeEmployees.length === 0 ? (
+                          <option value="">Tidak ada karyawan aktif</option>
+                        ) : (
+                          activeEmployees.map((emp) => {
+                            const calc = kasbonMonthCalcMap.get(emp.id);
+                            return (
+                              <option key={emp.id} value={emp.id}>
+                                {emp.name} ({emp.employeeCode})
+                                {calc ? ` — THP ${formatRupiah(calc.netSalary)}` : ''}
+                              </option>
+                            );
+                          })
+                        )}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-4">
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {kasbonDirection === 'cairkan' ? 'Potong Gaji Bulan' : 'Periode Terkait'}
+                      </label>
+                      <input
+                        type="month"
+                        required
+                        value={kasbonPayrollMonth}
+                        onChange={(e) => setKasbonPayrollMonth(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
+                      />
+                    </div>
+                  </div>
+
+                  {selectedKasbonEmployee && selectedKasbonCalc && (
+                    <div className="p-2.5 rounded-lg bg-white border border-amber-200/80 space-y-1.5 text-[11px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-800">
+                          {selectedKasbonEmployee.name} · {selectedKasbonEmployee.department}
+                        </span>
+                        <span className="font-mono text-slate-600">
+                          THP {formatIndonesianMonth(kasbonPayrollMonth)}:{' '}
+                          <strong className="text-slate-900">
+                            {formatRupiah(selectedKasbonCalc.netSalary)}
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600">
+                        <span>
+                          Total potongan / kasbon bulan ini:{' '}
+                          <strong className="font-mono text-red-700">
+                            {formatRupiah(selectedKasbonCalc.totalOtherDeduction)}
+                          </strong>
+                        </span>
+                        {kasbonDirection === 'cairkan' &&
+                          kasbonSyncPayroll &&
+                          txAmount > 0 && (
+                            <span className="font-mono text-amber-800">
+                              Estimasi THP setelah kasbon:{' '}
+                              <strong>
+                                {formatRupiah(
+                                  Math.max(0, selectedKasbonCalc.netSalary - txAmount)
+                                )}
+                              </strong>
+                            </span>
+                          )}
+                      </div>
+                      {selectedKasbonCalc.otherDeductionItems.length > 0 && (
+                        <div className="pt-1 border-t border-slate-100 text-[11px] text-slate-500">
+                          Rincian potongan tercatat:{' '}
+                          {selectedKasbonCalc.otherDeductionItems
+                            .map((item) => `${item.title} (${formatRupiah(item.amount)})`)
+                            .join(', ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {kasbonDirection === 'cairkan' && (
+                    <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={kasbonSyncPayroll}
+                        onChange={(e) => setKasbonSyncPayroll(e.target.checked)}
+                        className="mt-0.5 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span>
+                        Otomatis potong di <strong>Rekap Gaji</strong> bulan{' '}
+                        <strong>{formatIndonesianMonth(kasbonPayrollMonth)}</strong> (masuk komponen Potongan Kasbon/Lainnya)
+                      </span>
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -5228,13 +8427,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-xs font-semibold text-slate-700">
-                      Kategori {txType === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}
+                      Kategori {effectiveTxModalType === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}
                     </label>
                     <button
                       type="button"
                       onClick={() =>
                         openManageModal(
-                          txType === 'pendapatan'
+                          effectiveTxModalType === 'pendapatan'
                             ? 'kategori-pendapatan'
                             : 'kategori-pengeluaran'
                         )
@@ -5250,6 +8449,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     onChange={(e) => setTxCategoryId(e.target.value)}
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   >
+                    {!editingTx && txModalMode === 'kasbon' && (
+                      <option value="__auto_kasbon__">
+                        {kasbonDirection === 'pelunasan'
+                          ? 'Otomatis (Pelunasan Kasbon Karyawan)'
+                          : 'Otomatis (Kasbon Karyawan)'}
+                      </option>
+                    )}
                     {modalCategories.map((cat) => (
                       <option key={cat.id} value={cat.id}>
                         {cat.name}
@@ -5264,10 +8470,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-xs font-semibold text-slate-700">
                     {txMethod === 'cash'
-                      ? txType === 'pendapatan'
+                      ? effectiveTxModalType === 'pendapatan'
                         ? 'Masuk ke Kas Tunai'
                         : 'Keluar dari Kas Tunai'
-                      : txType === 'pendapatan'
+                      : effectiveTxModalType === 'pendapatan'
                       ? 'Masuk ke Rekening Bank (BRI / BCA / Lainnya)'
                       : 'Keluar dari Rekening Bank'}
                   </label>
@@ -5307,9 +8513,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   type="text"
                   required
                   value={txTitle}
-                  onChange={(e) => setTxTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTxTitle(e.target.value);
+                    setTxTitleDirty(true);
+                  }}
                   placeholder={
-                    txType === 'pendapatan'
+                    !editingTx && txModalMode === 'kasbon'
+                      ? kasbonDirection === 'pelunasan'
+                        ? 'Contoh: Pelunasan Kasbon — Nama Karyawan'
+                        : 'Contoh: Kasbon Karyawan — Nama Karyawan'
+                      : txType === 'pendapatan'
                       ? 'Contoh: Pembayaran Invoice Klien via Transfer BRI'
                       : 'Contoh: Pembelian Perlengkapan Kantor'
                   }
@@ -5317,10 +8530,14 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div
+                className={`grid grid-cols-1 ${
+                  !editingTx && txModalMode === 'kasbon' ? '' : 'sm:grid-cols-2'
+                } gap-3`}
+              >
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nominal (Rp)
+                    {!editingTx && txModalMode === 'kasbon' ? 'Nominal Kasbon (Rp)' : 'Nominal (Rp)'}
                   </label>
                   <input
                     type="text"
@@ -5341,22 +8558,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {txType === 'pendapatan' ? 'Sumber / Pelanggan' : 'Vendor / Penerima'}
-                  </label>
-                  <input
-                    type="text"
-                    value={txCounterparty}
-                    onChange={(e) => setTxCounterparty(e.target.value)}
-                    placeholder={
-                      txType === 'pendapatan'
-                        ? 'Nama klien / sumber dana'
-                        : 'Nama vendor / toko / penerima'
-                    }
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
+                {(editingTx || txModalMode !== 'kasbon') && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      {txType === 'pendapatan' ? 'Sumber / Pelanggan' : 'Vendor / Penerima'}
+                    </label>
+                    <input
+                      type="text"
+                      value={txCounterparty}
+                      onChange={(e) => setTxCounterparty(e.target.value)}
+                      placeholder={
+                        txType === 'pendapatan'
+                          ? 'Nama klien / sumber dana'
+                          : 'Nama vendor / toko / penerima'
+                      }
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -5398,7 +8617,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   type="submit"
                   disabled={savingTx}
                   className={`px-4 py-2 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:bg-slate-400 ${
-                    txType === 'pendapatan'
+                    !editingTx && txModalMode === 'kasbon'
+                      ? kasbonDirection === 'pelunasan'
+                        ? 'bg-emerald-700 hover:bg-emerald-800'
+                        : 'bg-amber-600 hover:bg-amber-700'
+                      : txType === 'pendapatan'
                       ? 'bg-emerald-700 hover:bg-emerald-800'
                       : 'bg-slate-900 hover:bg-slate-800'
                   }`}
@@ -5407,6 +8630,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     ? 'Menyimpan...'
                     : editingTx
                     ? 'Simpan Perubahan'
+                    : txModalMode === 'kasbon'
+                    ? kasbonDirection === 'pelunasan'
+                      ? 'Simpan Pelunasan Kasbon'
+                      : 'Simpan & Bayar Kasbon'
                     : `Simpan ${txType === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}`}
                 </button>
               </div>
@@ -5448,7 +8675,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               onSubmit={handleSubmitPaySalary}
               className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe"
             >
-              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+              {isSuperuser && effectiveWorkspace === 'all' && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <span className="block text-[11px] font-semibold text-slate-700">
                     Bayar Menggunakan Buku Keuangan
@@ -5854,7 +9081,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveTransfer} className="p-5 space-y-4 overflow-y-auto pb-safe">
-              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+              {isSuperuser && effectiveWorkspace === 'all' && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <span className="block text-[11px] font-semibold text-slate-700">
                     Akun Buku Keuangan (Mutasi Internal)
@@ -6061,15 +9288,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       )}
 
       {/* =================================================================== */}
-      {/* MODAL KONFIRMASI HAPUS TRANSAKSI / PERPINDAHAN DANA */}
+      {/* MODAL KONFIRMASI HAPUS TRANSAKSI / PERPINDAHAN DANA / REKAPAN OBOS */}
       {/* =================================================================== */}
-      {(deletingTxTarget || deletingTransferTarget) && (
+      {(deletingTxTarget || deletingTransferTarget || deletingObosTarget) && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4 no-print">
           <div className="bg-white w-full max-w-sm rounded-2xl border border-slate-200 shadow-xl overflow-hidden">
             <div className="p-5 space-y-3">
               <h3 className="font-display text-sm font-bold text-slate-900">
                 {deletingTxTarget
                   ? 'Hapus Transaksi Keuangan?'
+                  : deletingObosTarget
+                  ? 'Hapus Entri Rekapan Obos?'
                   : 'Hapus Catatan Perpindahan Dana?'}
               </h3>
               {deletingTxTarget ? (
@@ -6083,6 +9312,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   ({deletingTxTarget.bankAccount}) pada tanggal{' '}
                   <span className="font-mono">{deletingTxTarget.date}</span> akan dihapus
                   permanen.
+                </p>
+              ) : deletingObosTarget ? (
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Entri{' '}
+                  <strong className="text-slate-900">{deletingObosTarget.title}</strong>{' '}
+                  sebesar{' '}
+                  <strong className="font-mono text-slate-900">
+                    {formatRupiah(deletingObosTarget.amount)}
+                  </strong>{' '}
+                  pada tanggal <span className="font-mono">{deletingObosTarget.date}</span>{' '}
+                  akan dihapus dari Rekapan Obos.
                 </p>
               ) : deletingTransferTarget ? (
                 <p className="text-xs text-slate-600 leading-relaxed">
@@ -6101,6 +9341,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   onClick={() => {
                     setDeletingTxTarget(null);
                     setDeletingTransferTarget(null);
+                    setDeletingObosTarget(null);
                   }}
                   className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
                 >
@@ -6145,7 +9386,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <div className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe">
-              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+              {isSuperuser && effectiveWorkspace === 'all' && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <span className="block text-[11px] font-semibold text-slate-700">
                     Kelola Data Buku Keuangan
@@ -6724,7 +9965,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto pb-safe">
-              {isSuperuser && effectiveWorkspace === 'all' && fin2Enabled && (
+              {isSuperuser && effectiveWorkspace === 'all' && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <span className="block text-[11px] font-semibold text-slate-700">
                     Akun Target untuk Restore Backup
@@ -6792,6 +10033,347 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* MODAL INPUT / EDIT REKAPAN OBOS / OWNER */}
+      {/* =================================================================== */}
+      {obosModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
+          <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[92dvh] flex flex-col">
+            <div className="bg-slate-950 px-4 sm:px-5 py-4 text-white flex items-center justify-between shrink-0">
+              <div className="min-w-0 pr-2">
+                <h3 className="font-display text-sm font-bold text-white">
+                  {editingObos ? 'Edit Entri Rekapan Obos / Owner' : 'Input Rekapan Obos / Owner'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Catat pinjaman pokok Obos, pembayaran masuk, atau cicilan / angsuran
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setObosModalOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-md cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveObosEntry} className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe">
+              {obosModalError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                  <span>{obosModalError}</span>
+                </div>
+              )}
+
+              {isSuperuser && effectiveWorkspace === 'all' && !editingObos && (
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700">
+                    Akun Buku Keuangan Tujuan
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
+                      <button
+                        key={wsId}
+                        type="button"
+                        onClick={() => handleSwitchTargetWorkspaceInModal(wsId)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
+                          targetMutationWorkspace === wsId
+                            ? wsId === 'akun_2'
+                              ? 'bg-indigo-700 text-white border-indigo-700'
+                              : 'bg-emerald-700 text-white border-emerald-700'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {getWorkspaceLabel(wsId)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <span className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                  Jenis Catatan Rekapan Obos
+                </span>
+                <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                  {(
+                    [
+                      { id: 'pinjaman', label: 'Pinjaman Pokok' },
+                      { id: 'masuk', label: 'Pembayaran Masuk' },
+                      { id: 'cicilan', label: 'Cicilan / Angsuran' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setObosEntryType(opt.id);
+                        applyObosTypeDefaults(
+                          opt.id,
+                          editingObos?.workspaceId || effectiveMutationWorkspace
+                        );
+                      }}
+                      className={`py-2 px-2 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+                        obosEntryType === opt.id
+                          ? opt.id === 'masuk'
+                            ? 'bg-emerald-700 text-white shadow-xs'
+                            : opt.id === 'cicilan'
+                            ? 'bg-amber-400 text-slate-950 shadow-xs'
+                            : 'bg-slate-900 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-1.5">
+                  {obosEntryType === 'pinjaman'
+                    ? 'Menambah total pokok PINJAMAN OBOS di pojok kanan atas (TOTAL).'
+                    : obosEntryType === 'masuk'
+                    ? 'Masuk ke kolom MASUK beserta tanggal (tgl/bln) dan mengurangi SISA PINJAMAN secara berurutan.'
+                    : 'Masuk ke blok kuning cicilan / angsuran di bagian bawah sesuai bulan transaksi.'}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Tanggal
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={obosDate}
+                    onChange={(e) => setObosDate(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 font-mono focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Nominal (Rp)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={obosAmount || ''}
+                    onChange={(e) => setObosAmount(Number(e.target.value || 0))}
+                    placeholder="Contoh: 22800000"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Keterangan (Tampil di Excel &amp; Pratinjau)
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={obosTitle}
+                  onChange={(e) => setObosTitle(e.target.value)}
+                  placeholder={
+                    obosEntryType === 'pinjaman'
+                      ? 'Contoh: Pinjaman Awal Obos / Modal Owner'
+                      : obosEntryType === 'masuk'
+                      ? 'Contoh: Setoran Obos Tahap 1'
+                      : 'Contoh: cicilan bjb'
+                  }
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Catatan Tambahan (Opsional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={obosNotes}
+                  onChange={(e) => setObosNotes(e.target.value)}
+                  placeholder="Catatan internal atau nomor referensi..."
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                />
+              </div>
+
+              {!editingObos && (
+                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={obosRecordInLedger}
+                      onChange={(e) => setObosRecordInLedger(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                    />
+                    <span className="text-xs text-slate-700 leading-snug">
+                      <strong className="text-slate-900 block">
+                        Sekaligus catat ke Buku Kas / Jurnal Rekening
+                      </strong>
+                      <span className="text-[11px] text-slate-500">
+                        Aktifkan jika uang masuk/keluarnya langsung memengaruhi saldo Kas Tunai atau Rekening Bank perusahaan. Data tetap terhitung 1× di Rekapan Obos.
+                      </span>
+                    </span>
+                  </label>
+
+                  {obosRecordInLedger && (
+                    <div className="pt-2 border-t border-slate-200 space-y-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Jenis Jurnal Kas
+                          </label>
+                          <select
+                            value={obosLedgerTxType}
+                            onChange={(e) => {
+                              const nextT = e.target.value as FinanceTransactionType;
+                              setObosLedgerTxType(nextT);
+                              const wsTarget = effectiveMutationWorkspace;
+                              const wsCats =
+                                effectiveWorkspace === 'all'
+                                  ? categories.filter(
+                                      (c) => (c.workspaceId || 'akun_1') === wsTarget
+                                    )
+                                  : categories;
+                              const matchCats = wsCats.filter((c) => c.type === nextT);
+                              setObosCategoryId(matchCats[0]?.id || '');
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                          >
+                            <option value="pendapatan">Pendapatan (+ Saldo)</option>
+                            <option value="pengeluaran">Pengeluaran (− Saldo)</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Metode Pembayaran
+                          </label>
+                          <select
+                            value={obosMethod}
+                            onChange={(e) => {
+                              const nextM = e.target.value as FinancePaymentMethod;
+                              setObosMethod(nextM);
+                              const wsTarget = effectiveMutationWorkspace;
+                              const wsAccs =
+                                effectiveWorkspace === 'all'
+                                  ? accounts.filter(
+                                      (a) => (a.workspaceId || 'akun_1') === wsTarget
+                                    )
+                                  : accounts;
+                              const list = wsAccs.filter((a) =>
+                                nextM === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
+                              );
+                              setObosAccountId(list[0]?.id || wsAccs[0]?.id || '');
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                          >
+                            <option value="transfer">Transfer Bank</option>
+                            <option value="cash">Cash / Tunai</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Akun Kas / Rekening Bank
+                          </label>
+                          <select
+                            value={obosAccountId}
+                            onChange={(e) => setObosAccountId(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                          >
+                            {(effectiveWorkspace === 'all'
+                              ? accounts.filter(
+                                  (a) =>
+                                    (a.workspaceId || 'akun_1') ===
+                                    effectiveMutationWorkspace
+                                )
+                              : accounts
+                            )
+                              .filter((a) =>
+                                obosMethod === 'cash'
+                                  ? a.kind === 'cash'
+                                  : a.kind === 'rekening'
+                              )
+                              .map((acc) => (
+                                <option key={acc.id} value={acc.id}>
+                                  {acc.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Kategori Jurnal
+                          </label>
+                          <select
+                            value={obosCategoryId}
+                            onChange={(e) => setObosCategoryId(e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                          >
+                            <option value="">Otomatis (Rekapan Obos)</option>
+                            {(effectiveWorkspace === 'all'
+                              ? categories.filter(
+                                  (c) =>
+                                    (c.workspaceId || 'akun_1') ===
+                                    effectiveMutationWorkspace
+                                )
+                              : categories
+                            )
+                              .filter((c) => c.type === obosLedgerTxType)
+                              .map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          No. Bukti / Referensi (Opsional)
+                        </label>
+                        <input
+                          type="text"
+                          value={obosReferenceNo}
+                          onChange={(e) => setObosReferenceNo(e.target.value)}
+                          placeholder="Contoh: OBOS-001"
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-mono"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setObosModalOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingObos}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 rounded-lg cursor-pointer"
+                >
+                  {savingObos
+                    ? 'Menyimpan...'
+                    : editingObos
+                    ? 'Simpan Perubahan'
+                    : 'Simpan Rekapan Obos'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

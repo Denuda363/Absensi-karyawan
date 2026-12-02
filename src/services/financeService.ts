@@ -3,12 +3,15 @@ import {
   FinanceAccountKind,
   FinanceCategory,
   FinanceDatabaseState,
+  FinanceObosEntry,
+  FinanceObosEntryType,
   FinancePaymentMethod,
   FinanceTransaction,
   FinanceTransactionType,
   FinanceTransfer,
   FinanceWorkspaceAccess,
   FinanceWorkspaceId,
+  PayrollAdjustment,
   PayrollDatabaseState,
   PayrollMonthlyStatus,
 } from '../types';
@@ -16,12 +19,15 @@ import { executeApiWithFallback, HttpApiError } from './apiClient';
 import {
   deleteFinanceAccountFromFirestore,
   deleteFinanceCategoryFromFirestore,
+  deleteFinanceObosEntryFromFirestore,
   deleteFinanceTransactionFromFirestore,
   deleteFinanceTransferFromFirestore,
   upsertFinanceAccountToFirestore,
   upsertFinanceCategoryToFirestore,
+  upsertFinanceObosEntryToFirestore,
   upsertFinanceTransactionToFirestore,
   upsertFinanceTransferToFirestore,
+  upsertPayrollAdjustmentToFirestore,
   upsertPayrollStatusToFirestore,
 } from './firebaseClient';
 import { isFirestoreEngineActive, notifyLocalScopeMutation } from './realtimeService';
@@ -32,19 +38,23 @@ import {
 import {
   clientCreateFinanceAccount,
   clientCreateFinanceCategory,
+  clientCreateFinanceObosEntry,
   clientCreateFinanceTransaction,
   clientCreateFinanceTransfer,
   clientDeleteFinanceAccount,
   clientDeleteFinanceCategory,
+  clientDeleteFinanceObosEntry,
   clientDeleteFinanceTransaction,
   clientDeleteFinanceTransfer,
   clientFetchFinancePayrollOverview,
   clientFetchFinanceState,
   clientGetFinanceBackupPayload,
+  clientPayEmployeeKasbon,
   clientPayEmployeeSalary,
   clientRestoreFinanceBackup,
   clientUpdateFinanceAccount,
   clientUpdateFinanceCategory,
+  clientUpdateFinanceObosEntry,
   clientUpdateFinanceTransaction,
 } from './clientFallbackStore';
 
@@ -168,6 +178,76 @@ export async function payEmployeeSalaryFromFinance(
     actionType: 'pay_employee_salary',
     amountValue: result.transaction.amount,
     amountLabel: `-${formatRupiahNotif(result.transaction.amount)}`,
+    targetLabel: result.transaction.counterparty || result.transaction.categoryName,
+    targetNav: 'keuangan',
+  });
+
+  return result;
+}
+
+export async function payEmployeeKasbonFromFinance(
+  adminToken: string,
+  payload: {
+    employeeId: string;
+    direction?: 'cairkan' | 'pelunasan';
+    yearMonth?: string;
+    date?: string;
+    method: FinancePaymentMethod;
+    accountId?: string;
+    categoryId?: string;
+    title?: string;
+    referenceNo?: string;
+    amount: number;
+    notes?: string;
+    syncToPayrollDeduction?: boolean;
+    workspaceId?: FinanceWorkspaceId;
+  }
+): Promise<{
+  transaction: FinanceTransaction;
+  categoryCreated?: FinanceCategory;
+  payrollAdjustment?: PayrollAdjustment;
+}> {
+  const result = await runFinanceApi(
+    () =>
+      fetch('/api/finance/pay-kasbon', {
+        method: 'POST',
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
+        body: JSON.stringify(payload),
+      }),
+    () => clientPayEmployeeKasbon(adminToken, payload)
+  );
+
+  notifyLocalScopeMutation('finance', 'pay_employee_kasbon');
+  if (result.payrollAdjustment) {
+    notifyLocalScopeMutation('payroll', 'pay_employee_kasbon');
+  }
+  if (isFirestoreEngineActive()) {
+    void (async () => {
+      try {
+        if (result.categoryCreated) {
+          await upsertFinanceCategoryToFirestore(result.categoryCreated);
+        }
+        await upsertFinanceTransactionToFirestore(result.transaction);
+      } catch {
+        // Ignore transient background Firestore error
+      }
+      if (result.payrollAdjustment) {
+        void upsertPayrollAdjustmentToFirestore(result.payrollAdjustment).catch(() => undefined);
+      }
+    })();
+  }
+
+  const isRepayment = payload.direction === 'pelunasan';
+  emitAppNotification({
+    title: isRepayment
+      ? `Pelunasan Kasbon: ${result.transaction.counterparty || result.transaction.title}`
+      : `Kasbon Karyawan: ${result.transaction.counterparty || result.transaction.title}`,
+    message: `${result.transaction.title} · ${result.transaction.bankAccount} (${result.transaction.date})`,
+    module: 'keuangan',
+    severity: isRepayment ? 'success' : 'warning',
+    actionType: isRepayment ? 'repay_employee_kasbon' : 'pay_employee_kasbon',
+    amountValue: result.transaction.amount,
+    amountLabel: `${isRepayment ? '+' : '-'}${formatRupiahNotif(result.transaction.amount)}`,
     targetLabel: result.transaction.counterparty || result.transaction.categoryName,
     targetNav: 'keuangan',
   });
@@ -573,6 +653,137 @@ export async function deleteFinanceTransaction(
   });
 }
 
+export async function createFinanceObosEntry(
+  adminToken: string,
+  payload: {
+    entryType: FinanceObosEntryType;
+    date: string;
+    title: string;
+    amount: number;
+    notes?: string;
+    recordInLedger?: boolean;
+    ledgerTxType?: FinanceTransactionType;
+    method?: FinancePaymentMethod;
+    accountId?: string;
+    categoryId?: string;
+    referenceNo?: string;
+    workspaceId?: FinanceWorkspaceId;
+  }
+): Promise<{
+  entry: FinanceObosEntry;
+  transaction?: FinanceTransaction;
+  categoryCreated?: FinanceCategory;
+}> {
+  const result = await runFinanceApi(
+    () =>
+      fetch('/api/finance/obos-entries', {
+        method: 'POST',
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
+        body: JSON.stringify(payload),
+      }),
+    () => clientCreateFinanceObosEntry(adminToken, payload)
+  );
+  notifyLocalScopeMutation('finance', 'create_finance_obos_entry');
+  if (isFirestoreEngineActive()) {
+    void upsertFinanceObosEntryToFirestore(result.entry).catch(() => undefined);
+    if (result.categoryCreated) {
+      void upsertFinanceCategoryToFirestore(result.categoryCreated).catch(() => undefined);
+    }
+    if (result.transaction) {
+      void upsertFinanceTransactionToFirestore(result.transaction).catch(() => undefined);
+    }
+  }
+  const kindLabel =
+    result.entry.entryType === 'pinjaman'
+      ? 'Pinjaman Pokok Obos'
+      : result.entry.entryType === 'masuk'
+      ? 'Pembayaran / Masuk Obos'
+      : 'Cicilan / Angsuran';
+  emitAppNotification({
+    title: `Rekapan Obos: ${kindLabel}`,
+    message: `${result.entry.title} (${result.entry.date})${
+      result.transaction ? ` · Juga dicatat ke ${result.transaction.bankAccount}` : ''
+    }`,
+    module: 'keuangan',
+    severity: result.entry.entryType === 'masuk' ? 'success' : 'info',
+    actionType: 'create_finance_obos_entry',
+    amountValue: result.entry.amount,
+    amountLabel: formatRupiahNotif(result.entry.amount),
+    targetLabel: result.entry.title,
+    targetNav: 'keuangan',
+  });
+  return result;
+}
+
+export async function updateFinanceObosEntry(
+  adminToken: string,
+  entryId: string,
+  payload: Partial<{
+    entryType: FinanceObosEntryType;
+    date: string;
+    title: string;
+    amount: number;
+    notes: string;
+    workspaceId: FinanceWorkspaceId;
+  }>
+): Promise<FinanceObosEntry> {
+  const updated = await runFinanceApi(
+    () =>
+      fetch(`/api/finance/obos-entries/${encodeURIComponent(entryId)}`, {
+        method: 'PUT',
+        headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
+        body: JSON.stringify(payload),
+      }),
+    () => clientUpdateFinanceObosEntry(adminToken, entryId, payload)
+  );
+  notifyLocalScopeMutation('finance', 'update_finance_obos_entry');
+  if (isFirestoreEngineActive()) {
+    void upsertFinanceObosEntryToFirestore(updated).catch(() => undefined);
+  }
+  emitAppNotification({
+    title: 'Entri Rekapan Obos Diperbarui',
+    message: `${updated.title} (${updated.date})`,
+    module: 'keuangan',
+    severity: 'info',
+    actionType: 'update_finance_obos_entry',
+    amountValue: updated.amount,
+    amountLabel: formatRupiahNotif(updated.amount),
+    targetLabel: updated.title,
+    targetNav: 'keuangan',
+  });
+  return updated;
+}
+
+export async function deleteFinanceObosEntry(
+  adminToken: string,
+  entryId: string,
+  workspaceId?: FinanceWorkspaceId
+): Promise<void> {
+  await runFinanceApi<{ ok: boolean }>(
+    () =>
+      fetch(`/api/finance/obos-entries/${encodeURIComponent(entryId)}`, {
+        method: 'DELETE',
+        headers: buildFinanceHeaders(adminToken, workspaceId),
+      }),
+    async () => {
+      await clientDeleteFinanceObosEntry(adminToken, entryId, workspaceId);
+      return { ok: true };
+    }
+  );
+  notifyLocalScopeMutation('finance', 'delete_finance_obos_entry');
+  if (isFirestoreEngineActive()) {
+    void deleteFinanceObosEntryFromFirestore(entryId).catch(() => undefined);
+  }
+  emitAppNotification({
+    title: 'Entri Rekapan Obos Dihapus',
+    message: `Entri rekapan obos #${entryId} telah dihapus.`,
+    module: 'keuangan',
+    severity: 'warning',
+    actionType: 'delete_finance_obos_entry',
+    targetNav: 'keuangan',
+  });
+}
+
 export async function downloadFinanceBackupJson(
   adminToken: string,
   workspaceId?: FinanceWorkspaceAccess
@@ -649,6 +860,9 @@ export async function restoreFinanceBackup(
       }
       for (const tr of restored.transfers) {
         await upsertFinanceTransferToFirestore(tr).catch(() => undefined);
+      }
+      for (const obos of restored.obosEntries ?? []) {
+        await upsertFinanceObosEntryToFirestore(obos).catch(() => undefined);
       }
     })();
   }

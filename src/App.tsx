@@ -78,6 +78,7 @@ import {
 } from './components/NotificationCenter';
 import { PageTransitionStage } from './components/PageTransitionStage';
 import { PinLockoutBanner, usePinCooldown } from './components/PinLockoutBanner';
+import { PinVaultScanner } from './components/PinVaultScanner';
 
 const NAV_ICONS: Record<NavSection, React.ComponentType<{ className?: string }>> = {
   ringkasan: LayoutDashboard,
@@ -959,28 +960,15 @@ function AppWorkspace() {
                       ))}
                     </div>
 
-                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 text-[11.5px] text-slate-600 leading-relaxed space-y-1">
-                      <p>
-                        <strong className="text-slate-800">PIN Absensi:</strong>{' '}
-                        Membuka input/ubah absensi, jadwal shift &amp; libur, menu{' '}
-                        <strong className="text-slate-800">Surat Peringatan (SP)</strong>, warna matriks, profil perusahaan, dan menu{' '}
-                        <strong className="text-slate-800">Pengaturan</strong>.
-                      </p>
-                      <p>
-                        <strong className="text-slate-800">
-                          {fin2Enabled ? `PIN ${ws1.name}:` : 'PIN Keuangan:'}
-                        </strong>{' '}
-                        Membuka menu rahasia <strong className="text-slate-800">Keuangan Perusahaan</strong> dan{' '}
-                        <strong className="text-slate-800">Rekap Gaji</strong>.
-                      </p>
-                      {fin2Enabled && ws2 && (
-                        <p>
-                          <strong className="text-slate-800">PIN {ws2.name}:</strong>{' '}
-                          Membuka buku kas terpisah <strong className="text-slate-800">{ws2.name}</strong> dan{' '}
-                          <strong className="text-slate-800">Rekap Gaji</strong>.
-                        </p>
-                      )}
-                    </div>
+                    <PinVaultScanner
+                      scope={unlockScope}
+                      pinLength={adminPinInput.length}
+                      isVerifying={unlockingAdmin}
+                      isLocked={adminPinCooldown.isLocked}
+                      remainingSeconds={adminPinCooldown.remainingSeconds}
+                      hasError={Boolean(adminPinError)}
+                      showPin={showAdminPin}
+                    />
                   </>
                 );
               })()}

@@ -868,6 +868,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
       let financeCategories = undefined;
       let financeTransactions = undefined;
       let financeTransfers = undefined;
+      let financeObosEntries = undefined;
       if (adminToken) {
         try {
           const fin = await fetchFinanceState(adminToken);
@@ -875,6 +876,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
           financeCategories = fin.categories;
           financeTransactions = fin.transactions;
           financeTransfers = fin.transfers;
+          financeObosEntries = fin.obosEntries;
         } catch {
           // ignore if admin token missing
         }
@@ -889,6 +891,7 @@ export const DatabaseSettingsPanel: React.FC<DatabaseSettingsPanelProps> = ({
         financeCategories,
         financeTransactions,
         financeTransfers,
+        financeObosEntries,
       });
       const cols = await inspectFirestoreCollections();
       setFbCollections(cols);

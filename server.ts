@@ -4586,12 +4586,29 @@ interface FinanceWorkspaceSummaryData {
   transactionCount: number;
 }
 
+type FinanceObosEntryTypeServer = 'pinjaman' | 'masuk' | 'cicilan';
+
+interface FinanceObosEntryData {
+  id: string;
+  entryType: FinanceObosEntryTypeServer;
+  date: string;
+  title: string;
+  amount: number;
+  notes: string;
+  linkedTransactionId?: string;
+  recordedBy: string;
+  workspaceId?: FinanceWorkspaceIdServer;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface FinanceDatabaseSchema {
   workspaceId?: FinanceWorkspaceAccessServer;
   accounts: FinanceAccountData[];
   categories: FinanceCategoryData[];
   transactions: FinanceTransactionData[];
   transfers: FinanceTransferData[];
+  obosEntries?: FinanceObosEntryData[];
   workspaceSummaries?: FinanceWorkspaceSummaryData[];
 }
 
@@ -4920,7 +4937,7 @@ function buildDefaultFinanceDb(): FinanceDatabaseSchema {
     },
   ];
 
-  return { workspaceId: 'akun_1', accounts, categories, transactions, transfers: [] };
+  return { workspaceId: 'akun_1', accounts, categories, transactions, transfers: [], obosEntries: [] };
 }
 
 function buildDefaultFinance2Db(): FinanceDatabaseSchema {
@@ -4931,6 +4948,7 @@ function buildDefaultFinance2Db(): FinanceDatabaseSchema {
     categories: buildDefaultFinanceCategories(nowIso, 'akun_2'),
     transactions: [],
     transfers: [],
+    obosEntries: [],
   };
 }
 
@@ -4963,12 +4981,23 @@ function ensureAk2PrefixedFinanceDb(fin: FinanceDatabaseSchema): FinanceDatabase
     toAccountId: accMap.get(tr.toAccountId) || prefixIdForWorkspace(tr.toAccountId, 'akun_2'),
     workspaceId: 'akun_2' as const,
   }));
+  const obosEntries: FinanceObosEntryData[] = Array.isArray(fin.obosEntries)
+    ? fin.obosEntries.map((o) => ({
+        ...o,
+        id: prefixIdForWorkspace(o.id, 'akun_2'),
+        ...(o.linkedTransactionId
+          ? { linkedTransactionId: prefixIdForWorkspace(o.linkedTransactionId, 'akun_2') }
+          : {}),
+        workspaceId: 'akun_2' as const,
+      }))
+    : [];
   return {
     workspaceId: 'akun_2',
     accounts,
     categories,
     transactions,
     transfers,
+    obosEntries,
   };
 }
 
@@ -5024,12 +5053,38 @@ function normalizeFinanceDb(
     ? parsed.transfers.map((tr) => ({ ...tr, workspaceId: workspace }))
     : [];
 
+  const obosEntries: FinanceObosEntryData[] = Array.isArray(parsed.obosEntries)
+    ? parsed.obosEntries
+        .filter((o) => o && typeof o === 'object')
+        .map((o) => ({
+          id: String(o.id || prefixIdForWorkspace(`fobos_${Date.now()}`, workspace)),
+          entryType:
+            o.entryType === 'pinjaman' || o.entryType === 'cicilan'
+              ? o.entryType
+              : 'masuk',
+          date: /^\d{4}-\d{2}-\d{2}$/.test(String(o.date || ''))
+            ? String(o.date)
+            : formatDateLocal(new Date()),
+          title: String(o.title || 'Rekapan Obos').trim().slice(0, 150) || 'Rekapan Obos',
+          amount: Math.max(0, Math.round(Number(o.amount || 0))),
+          notes: String(o.notes || '').trim().slice(0, 300),
+          ...(o.linkedTransactionId
+            ? { linkedTransactionId: String(o.linkedTransactionId).trim() }
+            : {}),
+          recordedBy: String(o.recordedBy || 'Admin Mode').trim().slice(0, 100) || 'Admin Mode',
+          workspaceId: workspace,
+          createdAt: String(o.createdAt || nowIso),
+          updatedAt: String(o.updatedAt || nowIso),
+        }))
+    : [];
+
   const baseResult: FinanceDatabaseSchema = {
     workspaceId: workspace,
     accounts: rawAccounts,
     categories: rawCategories,
     transactions,
     transfers,
+    obosEntries,
   };
   return workspace === 'akun_2' ? ensureAk2PrefixedFinanceDb(baseResult) : baseResult;
 }
@@ -5142,6 +5197,7 @@ function readConsolidatedFinanceDb(): FinanceDatabaseSchema {
     categories: [...fin1.categories, ...fin2.categories],
     transactions: [...fin1.transactions, ...fin2.transactions],
     transfers: [...fin1.transfers, ...fin2.transfers],
+    obosEntries: [...(fin1.obosEntries || []), ...(fin2.obosEntries || [])],
     workspaceSummaries: [
       buildFinanceWorkspaceSummary('akun_1', fin1, ws1Label),
       buildFinanceWorkspaceSummary('akun_2', fin2, ws2Label),
@@ -5150,7 +5206,7 @@ function readConsolidatedFinanceDb(): FinanceDatabaseSchema {
 }
 
 function findFinanceWorkspaceByEntityId(
-  kind: 'account' | 'category' | 'transaction' | 'transfer',
+  kind: 'account' | 'category' | 'transaction' | 'transfer' | 'obos',
   id: string
 ): FinanceWorkspaceIdServer | null {
   const fin1 = readFinanceDb('akun_1');
@@ -5159,6 +5215,7 @@ function findFinanceWorkspaceByEntityId(
     if (kind === 'account') return fin.accounts.some((a) => a.id === id);
     if (kind === 'category') return fin.categories.some((c) => c.id === id);
     if (kind === 'transaction') return fin.transactions.some((t) => t.id === id);
+    if (kind === 'obos') return (fin.obosEntries || []).some((o) => o.id === id);
     return fin.transfers.some((tr) => tr.id === id);
   };
   if (hasIn(fin1)) return 'akun_1';
@@ -5756,7 +5813,7 @@ async function startServer() {
     res: express.Response,
     opts?: {
       allowConsolidated?: boolean;
-      targetEntityKind?: 'account' | 'category' | 'transaction' | 'transfer';
+      targetEntityKind?: 'account' | 'category' | 'transaction' | 'transfer' | 'obos';
       targetEntityId?: string;
     }
   ): FinanceWorkspaceAccessServer | null => {
@@ -7754,6 +7811,7 @@ async function startServer() {
         categories: baseFin1.categories,
         transactions: [],
         transfers: [],
+        obosEntries: [],
       };
       nextFin2 = buildDefaultFinance2Db();
       message = `Semua data absensi, surat peringatan, jadwal shift/libur, gaji, dan transaksi keuangan (Akun 1 & Akun 2) berhasil direset. ${preservedEmployees.length} data nama karyawan tetap dipertahankan.`;
@@ -7779,6 +7837,7 @@ async function startServer() {
         categories: baseFin1.categories,
         transactions: [],
         transfers: [],
+        obosEntries: [],
       };
       nextFin2 = buildDefaultFinance2Db();
       message =
@@ -9473,6 +9532,185 @@ async function startServer() {
     });
   });
 
+  app.post('/api/finance/pay-kasbon', requireFinanceAdminAuth, (req, res) => {
+    const resolved = resolveFinanceWorkspaceForRequest(req, res, { allowConsolidated: false });
+    if (!resolved) return;
+    const ws: FinanceWorkspaceIdServer = resolved === 'akun_2' ? 'akun_2' : 'akun_1';
+
+    const db = readDb();
+    const finDb = readFinanceDb(ws);
+    const payrollDb = readPayrollDb();
+    const body = (req.body || {}) as {
+      employeeId?: string;
+      direction?: 'cairkan' | 'pelunasan';
+      yearMonth?: string;
+      date?: string;
+      method?: 'cash' | 'transfer';
+      accountId?: string;
+      categoryId?: string;
+      title?: string;
+      referenceNo?: string;
+      amount?: number;
+      notes?: string;
+      syncToPayrollDeduction?: boolean;
+    };
+
+    const employeeId = String(body.employeeId || '').trim();
+    const emp = db.employees.find((e) => e.id === employeeId);
+    if (!emp) {
+      res.status(404).json({ error: 'Karyawan tidak ditemukan.' });
+      return;
+    }
+
+    const direction: 'cairkan' | 'pelunasan' =
+      body.direction === 'pelunasan' ? 'pelunasan' : 'cairkan';
+    const txType: 'pendapatan' | 'pengeluaran' =
+      direction === 'pelunasan' ? 'pendapatan' : 'pengeluaran';
+
+    const dateStr = String(body.date || formatDateLocal(new Date())).trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      res.status(400).json({ error: 'Tanggal transaksi kasbon (YYYY-MM-DD) tidak valid.' });
+      return;
+    }
+
+    const ym = String(body.yearMonth || dateStr.slice(0, 7)).trim().slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(ym)) {
+      res.status(400).json({ error: 'Periode bulan potong gaji (YYYY-MM) tidak valid.' });
+      return;
+    }
+
+    const method: 'cash' | 'transfer' = body.method === 'transfer' ? 'transfer' : 'cash';
+    const amount = Math.round(Number(body.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000000) {
+      res.status(400).json({ error: 'Nominal kasbon harus lebih dari Rp 0.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const defaultCatBaseId = direction === 'pelunasan' ? 'fcat_inc_kasbon' : 'fcat_exp_kasbon';
+    const kasbonDefaultCatId = prefixIdForWorkspace(defaultCatBaseId, ws);
+    let createdCategory: FinanceCategoryData | undefined;
+    let cat = body.categoryId
+      ? finDb.categories.find((c) => c.id === body.categoryId && c.type === txType)
+      : undefined;
+    if (!cat) {
+      cat =
+        finDb.categories.find(
+          (c) =>
+            c.type === txType &&
+            (c.id === kasbonDefaultCatId || c.name.toLowerCase().includes('kasbon'))
+        ) || undefined;
+    }
+    if (!cat) {
+      const hasDefaultId = finDb.categories.some((c) => c.id === kasbonDefaultCatId);
+      createdCategory = {
+        id: hasDefaultId
+          ? prefixIdForWorkspace(`fcat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, ws)
+          : kasbonDefaultCatId,
+        name: direction === 'pelunasan' ? 'Pelunasan Kasbon Karyawan' : 'Kasbon Karyawan',
+        type: txType,
+        description:
+          direction === 'pelunasan'
+            ? 'Penerimaan pengembalian atau cicilan kasbon dari karyawan'
+            : 'Pencairan kasbon atau pinjaman gaji karyawan',
+        workspaceId: ws,
+        createdAt: nowIso,
+      };
+      finDb.categories.push(createdCategory);
+      cat = createdCategory;
+    }
+
+    const targetKind: 'cash' | 'rekening' = method === 'cash' ? 'cash' : 'rekening';
+    const candidateAccount = body.accountId
+      ? finDb.accounts.find((a) => a.id === body.accountId && a.kind === targetKind)
+      : undefined;
+    const matchedAccount =
+      candidateAccount || finDb.accounts.find((a) => a.kind === targetKind);
+
+    const resolvedAccountLabel = matchedAccount
+      ? formatFinanceAccountDisplay(matchedAccount)
+      : method === 'cash'
+      ? 'Kas Tunai Utama'
+      : 'Transfer Bank';
+
+    const cleanTitle =
+      String(body.title || '').trim().slice(0, 100) ||
+      (direction === 'pelunasan'
+        ? `Pelunasan Kasbon — ${emp.name}`
+        : `Kasbon Karyawan — ${emp.name}`);
+    const cleanRef = String(body.referenceNo || '').trim().slice(0, 40);
+    const cleanNotes = String(body.notes || '').trim().slice(0, 300);
+
+    const tx: FinanceTransactionData = {
+      id: prefixIdForWorkspace(`ftx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, ws),
+      date: dateStr,
+      type: txType,
+      method,
+      categoryId: cat.id,
+      categoryName: cat.name,
+      accountId: matchedAccount?.id,
+      title: cleanTitle,
+      counterparty: `${emp.name} (${emp.employeeCode})`.slice(0, 80),
+      bankAccount: resolvedAccountLabel,
+      referenceNo: cleanRef,
+      amount,
+      notes:
+        cleanNotes ||
+        (direction === 'pelunasan'
+          ? `Penerimaan pengembalian kasbon karyawan (${ym})`
+          : `Pencairan kasbon karyawan (potong gaji ${ym})`),
+      recordedBy: 'Admin Mode',
+      workspaceId: ws,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    finDb.transactions.push(tx);
+    writeFinanceDb(finDb, ws);
+
+    let payrollAdjustment: PayrollAdjustmentData | undefined;
+    if (direction === 'cairkan' && body.syncToPayrollDeduction !== false) {
+      payrollAdjustment = {
+        id: `padj_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        employeeId: emp.id,
+        employeeName: emp.name,
+        yearMonth: ym,
+        type: 'potongan',
+        title: cleanTitle.slice(0, 80) || `Kasbon Karyawan (${dateStr})`,
+        amount,
+        date: dateStr,
+        notes: (cleanNotes || `Kasbon via ${resolvedAccountLabel}`).slice(0, 300),
+        createdAt: nowIso,
+      };
+      payrollDb.adjustments.push(payrollAdjustment);
+      writePayrollDb(payrollDb);
+    }
+
+    appendActivityLog(req, {
+      category: 'keuangan',
+      action: direction === 'pelunasan' ? 'finance_kasbon_repaid' : 'finance_kasbon_paid',
+      summary:
+        direction === 'pelunasan'
+          ? `Menerima pelunasan kasbon ${emp.name} sebesar Rp ${amount.toLocaleString('id-ID')} masuk ke ${resolvedAccountLabel}.`
+          : `Membayar kasbon karyawan ${emp.name} sebesar Rp ${amount.toLocaleString('id-ID')} dari ${resolvedAccountLabel}${payrollAdjustment ? ` (otomatis potong gaji ${ym})` : ''}.`,
+      entityType: 'finance_transaction',
+      entityId: tx.id,
+      entityLabel: `${emp.name} · Kasbon`,
+      financeWorkspaceId: ws,
+      statusCode: 201,
+      afterSnapshot: {
+        transaction: tx,
+        ...(payrollAdjustment ? { payrollAdjustment } : {}),
+      },
+    });
+
+    res.status(201).json({
+      transaction: tx,
+      ...(createdCategory ? { categoryCreated: createdCategory } : {}),
+      ...(payrollAdjustment ? { payrollAdjustment } : {}),
+    });
+  });
+
   app.post('/api/finance/categories', requireFinanceAdminAuth, (req, res) => {
     const resolved = resolveFinanceWorkspaceForRequest(req, res);
     if (!resolved) return;
@@ -10159,6 +10397,263 @@ async function startServer() {
       statusCode: 200,
       beforeSnapshot: target as unknown as Record<string, unknown>,
     });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/finance/obos-entries', requireFinanceAdminAuth, (req, res) => {
+    const resolved = resolveFinanceWorkspaceForRequest(req, res);
+    if (!resolved) return;
+    const ws: FinanceWorkspaceIdServer = resolved === 'akun_2' ? 'akun_2' : 'akun_1';
+
+    const finDb = readFinanceDb(ws);
+    const body = (req.body || {}) as {
+      entryType?: FinanceObosEntryTypeServer;
+      date?: string;
+      title?: string;
+      amount?: number;
+      notes?: string;
+      recordInLedger?: boolean;
+      ledgerTxType?: 'pendapatan' | 'pengeluaran';
+      method?: 'cash' | 'transfer';
+      accountId?: string;
+      categoryId?: string;
+      referenceNo?: string;
+    };
+
+    const entryType = body.entryType;
+    if (entryType !== 'pinjaman' && entryType !== 'masuk' && entryType !== 'cicilan') {
+      res.status(400).json({ error: 'Jenis rekapan Obos harus pinjaman, masuk, atau cicilan.' });
+      return;
+    }
+
+    const dateStr = String(body.date || formatDateLocal(new Date())).trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      res.status(400).json({ error: 'Format tanggal (YYYY-MM-DD) tidak valid.' });
+      return;
+    }
+
+    const title = String(body.title || '').trim().slice(0, 150);
+    if (!title) {
+      res.status(400).json({ error: 'Keterangan rekapan Obos wajib diisi.' });
+      return;
+    }
+
+    const amount = Math.round(Number(body.amount || 0));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000000) {
+      res.status(400).json({ error: 'Nominal harus lebih dari Rp 0.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    let createdTransaction: FinanceTransactionData | undefined;
+
+    if (body.recordInLedger) {
+      const ledgerType: 'pendapatan' | 'pengeluaran' =
+        body.ledgerTxType === 'pendapatan' || body.ledgerTxType === 'pengeluaran'
+          ? body.ledgerTxType
+          : entryType === 'masuk'
+          ? 'pendapatan'
+          : 'pengeluaran';
+      const method: 'cash' | 'transfer' = body.method === 'transfer' ? 'transfer' : 'cash';
+      const targetKind: 'cash' | 'rekening' = method === 'cash' ? 'cash' : 'rekening';
+      const matchedAccount =
+        (body.accountId
+          ? finDb.accounts.find((a) => a.id === body.accountId && a.kind === targetKind)
+          : undefined) || finDb.accounts.find((a) => a.kind === targetKind);
+      const matchedCat =
+        (body.categoryId
+          ? finDb.categories.find((c) => c.id === body.categoryId && c.type === ledgerType)
+          : undefined) || finDb.categories.find((c) => c.type === ledgerType);
+      if (matchedCat) {
+        const accountLabel = matchedAccount
+          ? formatFinanceAccountDisplay(matchedAccount)
+          : method === 'cash'
+          ? 'Kas Tunai Utama'
+          : 'Transfer Bank';
+        createdTransaction = {
+          id: prefixIdForWorkspace(
+            `ftx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            ws
+          ),
+          date: dateStr,
+          type: ledgerType,
+          method,
+          categoryId: matchedCat.id,
+          categoryName: matchedCat.name,
+          accountId: matchedAccount?.id,
+          title: title.slice(0, 100),
+          counterparty: 'Obos / Owner',
+          bankAccount: accountLabel,
+          referenceNo: String(body.referenceNo || '').trim().slice(0, 40),
+          amount,
+          notes:
+            String(body.notes || '').trim().slice(0, 300) ||
+            `Sinkron dari Rekapan Obos (${entryType})`,
+          recordedBy: 'Admin Mode',
+          workspaceId: ws,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        finDb.transactions.push(createdTransaction);
+      }
+    }
+
+    const entry: FinanceObosEntryData = {
+      id: prefixIdForWorkspace(
+        `fobos_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        ws
+      ),
+      entryType,
+      date: dateStr,
+      title,
+      amount,
+      notes: String(body.notes || '').trim().slice(0, 300),
+      ...(createdTransaction ? { linkedTransactionId: createdTransaction.id } : {}),
+      recordedBy: 'Admin Mode',
+      workspaceId: ws,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    if (!Array.isArray(finDb.obosEntries)) {
+      finDb.obosEntries = [];
+    }
+    finDb.obosEntries.push(entry);
+    writeFinanceDb(finDb, ws);
+
+    appendActivityLog(req, {
+      category: 'keuangan',
+      action: 'finance_obos_created',
+      summary: `Mencatat Rekapan Obos (${entry.entryType}) "${entry.title}" sebesar Rp ${entry.amount.toLocaleString('id-ID')}.`,
+      entityType: 'finance_obos',
+      entityId: entry.id,
+      entityLabel: entry.title,
+      financeWorkspaceId: ws,
+      statusCode: 201,
+      afterSnapshot: entry as unknown as Record<string, unknown>,
+    });
+
+    res.status(201).json({
+      entry,
+      ...(createdTransaction ? { transaction: createdTransaction } : {}),
+    });
+  });
+
+  app.put('/api/finance/obos-entries/:id', requireFinanceAdminAuth, (req, res) => {
+    const { id } = req.params;
+    const resolved = resolveFinanceWorkspaceForRequest(req, res, {
+      targetEntityKind: 'obos',
+      targetEntityId: id,
+    });
+    if (!resolved) return;
+    const ws: FinanceWorkspaceIdServer = resolved === 'akun_2' ? 'akun_2' : 'akun_1';
+
+    const finDb = readFinanceDb(ws);
+    const list = finDb.obosEntries || [];
+    const idx = list.findIndex((o) => o.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Entri rekapan Obos tidak ditemukan.' });
+      return;
+    }
+
+    const existing = list[idx];
+    const body = (req.body || {}) as Partial<FinanceObosEntryData>;
+    const nextType: FinanceObosEntryTypeServer =
+      body.entryType === 'pinjaman' || body.entryType === 'masuk' || body.entryType === 'cicilan'
+        ? body.entryType
+        : existing.entryType;
+    const nextDate =
+      body.date && /^\d{4}-\d{2}-\d{2}$/.test(String(body.date).trim())
+        ? String(body.date).trim().slice(0, 10)
+        : existing.date;
+    const nextTitle =
+      body.title !== undefined ? String(body.title).trim().slice(0, 150) : existing.title;
+    if (!nextTitle) {
+      res.status(400).json({ error: 'Keterangan rekapan Obos tidak boleh kosong.' });
+      return;
+    }
+    const nextAmount =
+      body.amount !== undefined ? Math.round(Number(body.amount || 0)) : existing.amount;
+    if (!Number.isFinite(nextAmount) || nextAmount <= 0 || nextAmount > 100000000000) {
+      res.status(400).json({ error: 'Nominal harus lebih dari Rp 0.' });
+      return;
+    }
+
+    const updated: FinanceObosEntryData = {
+      ...existing,
+      entryType: nextType,
+      date: nextDate,
+      title: nextTitle,
+      amount: nextAmount,
+      notes: body.notes !== undefined ? String(body.notes).trim().slice(0, 300) : existing.notes,
+      workspaceId: ws,
+      updatedAt: new Date().toISOString(),
+    };
+
+    list[idx] = updated;
+    finDb.obosEntries = list;
+    writeFinanceDb(finDb, ws);
+
+    appendActivityLog(req, {
+      category: 'keuangan',
+      action: 'finance_obos_updated',
+      summary: `Mengubah Rekapan Obos (${updated.entryType}) "${updated.title}" menjadi Rp ${updated.amount.toLocaleString('id-ID')}.`,
+      entityType: 'finance_obos',
+      entityId: updated.id,
+      entityLabel: updated.title,
+      financeWorkspaceId: ws,
+      statusCode: 200,
+      changes: computeFieldDiff(
+        existing as unknown as Record<string, unknown>,
+        updated as unknown as Record<string, unknown>,
+        {
+          entryType: 'Jenis Entri',
+          date: 'Tanggal',
+          title: 'Keterangan',
+          amount: 'Nominal',
+          notes: 'Catatan',
+        }
+      ),
+      beforeSnapshot: existing as unknown as Record<string, unknown>,
+      afterSnapshot: updated as unknown as Record<string, unknown>,
+    });
+
+    res.json(updated);
+  });
+
+  app.delete('/api/finance/obos-entries/:id', requireFinanceAdminAuth, (req, res) => {
+    const { id } = req.params;
+    const resolved = resolveFinanceWorkspaceForRequest(req, res, {
+      targetEntityKind: 'obos',
+      targetEntityId: id,
+    });
+    if (!resolved) return;
+    const ws: FinanceWorkspaceIdServer = resolved === 'akun_2' ? 'akun_2' : 'akun_1';
+
+    const finDb = readFinanceDb(ws);
+    const list = finDb.obosEntries || [];
+    const target = list.find((o) => o.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Entri rekapan Obos tidak ditemukan.' });
+      return;
+    }
+
+    finDb.obosEntries = list.filter((o) => o.id !== id);
+    writeFinanceDb(finDb, ws);
+
+    appendActivityLog(req, {
+      category: 'keuangan',
+      action: 'finance_obos_deleted',
+      summary: `Menghapus entri Rekapan Obos (${target.entryType}) "${target.title}" sebesar Rp ${target.amount.toLocaleString('id-ID')}.`,
+      severity: 'warning',
+      entityType: 'finance_obos',
+      entityId: id,
+      entityLabel: target.title,
+      financeWorkspaceId: ws,
+      statusCode: 200,
+      beforeSnapshot: target as unknown as Record<string, unknown>,
+    });
+
     res.json({ ok: true });
   });
 

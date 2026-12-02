@@ -457,6 +457,27 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidFinanceObosEntry(data) {
+      return data.keys().hasAll([
+          'id', 'entryType', 'date', 'title', 'amount', 'notes',
+          'linkedTransactionId', 'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'entryType', 'date', 'title', 'amount', 'notes',
+          'linkedTransactionId', 'recordedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.entryType in ['pinjaman', 'masuk', 'cicilan']
+        && isValidDateStr(data.date)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 150
+        && (data.amount is int || data.amount is float) && data.amount >= 0
+        && data.notes is string && data.notes.size() <= 300
+        && data.linkedTransactionId is string && (data.linkedTransactionId.size() == 0 || isValidId(data.linkedTransactionId))
+        && data.recordedBy is string && data.recordedBy.size() >= 1 && data.recordedBy.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSecurityConfig(data) {
       return data.keys().hasAll(['id', 'adminPinSha256', 'databasePinSha256', 'updatedAt'])
         && data.keys().hasOnly(['id', 'adminPinSha256', 'adminPin2Sha256', 'attendancePinSha256', 'databasePinSha256', 'updatedAt'])
@@ -916,6 +937,29 @@ service cloud.firestore {
           'amount', 'referenceNo', 'notes', 'recordedBy', 'updatedAt'
         ]);
       allow delete: if isValidId(transferId) && isAdmin();
+    }
+
+    match /financeObosEntries/{entryId} {
+      allow get: if isValidId(entryId) && isAdmin();
+      allow list: if isBootstrappedAdmin();
+      allow create: if isVerified()
+        && isValidId(entryId)
+        && isValidFinanceObosEntry(incoming())
+        && isAdmin()
+        && incoming().id == entryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(entryId)
+        && isValidFinanceObosEntry(incoming())
+        && isAdmin()
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'entryType', 'date', 'title', 'amount', 'notes', 'linkedTransactionId', 'recordedBy', 'updatedAt'
+        ]);
+      allow delete: if isValidId(entryId) && isAdmin();
     }
 
     match /securityConfig/{configId} {

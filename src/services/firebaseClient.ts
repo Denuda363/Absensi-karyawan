@@ -35,6 +35,7 @@ import {
   EmployeeSalaryProfile,
   FinanceAccount,
   FinanceCategory,
+  FinanceObosEntry,
   FinanceTransaction,
   FinanceTransfer,
   LateSettlement,
@@ -305,6 +306,7 @@ export const INSPECTABLE_COLLECTIONS = [
   'financeCategories',
   'financeTransactions',
   'financeTransfers',
+  'financeObosEntries',
   'securityConfig',
 ] as const;
 
@@ -693,6 +695,29 @@ function buildFinanceTransferDocData(tr: FinanceTransfer, existingCreatedAt?: un
   };
 }
 
+function buildFinanceObosDocData(entry: FinanceObosEntry, existingCreatedAt?: unknown) {
+  const docId = sanitizeFirestoreId(entry.id, 'fobos');
+  const entryType =
+    entry.entryType === 'pinjaman' || entry.entryType === 'cicilan'
+      ? entry.entryType
+      : 'masuk';
+  const linkedTxId = entry.linkedTransactionId
+    ? sanitizeFirestoreId(entry.linkedTransactionId, 'ftx')
+    : '';
+  return {
+    id: docId,
+    entryType,
+    date: normalizeDate(entry.date),
+    title: (String(entry.title || 'Entri Obos').trim() || 'Entri Obos').slice(0, 150),
+    amount: Math.max(0, Number(entry.amount || 0)),
+    notes: String(entry.notes || '').slice(0, 300),
+    linkedTransactionId: linkedTxId,
+    recordedBy: (String(entry.recordedBy || 'Admin Mode').trim() || 'Admin Mode').slice(0, 100),
+    createdAt: existingCreatedAt || serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export async function ensureFirebaseUserProfile(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   try {
@@ -795,6 +820,7 @@ export interface AutoInitFirestorePayload {
   financeCategories?: FinanceCategory[];
   financeTransactions?: FinanceTransaction[];
   financeTransfers?: FinanceTransfer[];
+  financeObosEntries?: FinanceObosEntry[];
   securityConfig?: {
     adminPinSha256: string;
     adminPin2Sha256?: string;
@@ -1183,6 +1209,31 @@ export async function autoInitializeFirestoreCollections(
     }
   }
 
+  // 14b. Finance Obos Entries
+  if (payload.financeObosEntries && payload.financeObosEntries.length > 0) {
+    try {
+      const fobSnap = await getDocs(collection(db, 'financeObosEntries'));
+      const existingMap = new Map<string, DocumentData>();
+      for (const d of fobSnap.docs) existingMap.set(d.id, d.data());
+      if (fobSnap.empty || force) {
+        const ops = payload.financeObosEntries.map((entry) => {
+          const docId = sanitizeFirestoreId(entry.id, 'fobos');
+          return {
+            collectionName: 'financeObosEntries',
+            docId,
+            data: buildFinanceObosDocData(entry, existingMap.get(docId)?.createdAt),
+          };
+        });
+        if (ops.length > 0) {
+          syncedDocsCount += await commitBatchedWrites(ops);
+          if (fobSnap.empty) createdCollections.push('financeObosEntries');
+        }
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'financeObosEntries');
+    }
+  }
+
   // 15. Security Config
   try {
     const secRef = doc(db, 'securityConfig', 'primary');
@@ -1249,6 +1300,7 @@ export interface PulledFirestoreState {
   financeCategories: FinanceCategory[];
   financeTransactions: FinanceTransaction[];
   financeTransfers: FinanceTransfer[];
+  financeObosEntries: FinanceObosEntry[];
   securityConfig: { adminPinSha256: string; adminPin2Sha256?: string; attendancePinSha256?: string; databasePinSha256?: string } | null;
 }
 
@@ -1603,6 +1655,33 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     handleFirestoreError(error, OperationType.LIST, 'financeTransfers');
   }
 
+  let financeObosEntries: FinanceObosEntry[] = [];
+  try {
+    const snap = await getDocs(collection(db, 'financeObosEntries'));
+    financeObosEntries = snap.docs.map((d) => {
+      const x = d.data();
+      const id = String(x.id || d.id);
+      return {
+        id,
+        workspaceId: id.startsWith('ak2_') ? 'akun_2' : 'akun_1',
+        entryType:
+          x.entryType === 'pinjaman' || x.entryType === 'cicilan'
+            ? x.entryType
+            : 'masuk',
+        date: String(x.date || ''),
+        title: String(x.title || ''),
+        amount: Number(x.amount || 0),
+        notes: String(x.notes || ''),
+        linkedTransactionId: x.linkedTransactionId ? String(x.linkedTransactionId) : undefined,
+        recordedBy: String(x.recordedBy || 'Admin Mode'),
+        createdAt: timestampToIso(x.createdAt),
+        updatedAt: timestampToIso(x.updatedAt),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'financeObosEntries');
+  }
+
   let securityConfig: { adminPinSha256: string; adminPin2Sha256?: string; attendancePinSha256?: string; databasePinSha256?: string } | null = null;
   try {
     const snap = await getDoc(doc(db, 'securityConfig', 'primary'));
@@ -1649,6 +1728,7 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     financeCategories,
     financeTransactions,
     financeTransfers,
+    financeObosEntries,
     securityConfig,
   };
 }
@@ -1848,6 +1928,17 @@ export async function deleteFinanceTransferFromFirestore(transferId: string): Pr
   await removeDocIfAuthed('financeTransfers', sanitizeFirestoreId(transferId, 'ftr'));
 }
 
+export async function upsertFinanceObosEntryToFirestore(entry: FinanceObosEntry): Promise<void> {
+  const docId = sanitizeFirestoreId(entry.id, 'fobos');
+  await upsertDocWithImmutableCreatedAt('financeObosEntries', docId, (createdAt) =>
+    buildFinanceObosDocData(entry, createdAt)
+  );
+}
+
+export async function deleteFinanceObosEntryFromFirestore(entryId: string): Promise<void> {
+  await removeDocIfAuthed('financeObosEntries', sanitizeFirestoreId(entryId, 'fobos'));
+}
+
 export async function syncSecurityConfigToFirestore(sec: {
   adminPinSha256: string;
   adminPin2Sha256?: string;
@@ -1924,6 +2015,7 @@ export async function resetFirestoreData(
     deletedDocs += await deleteAllDocsInFirestoreCollection('payrollRaises');
     deletedDocs += await deleteAllDocsInFirestoreCollection('payrollAdjustments');
     deletedDocs += await deleteAllDocsInFirestoreCollection('payrollProfiles');
+    deletedDocs += await deleteAllDocsInFirestoreCollection('financeObosEntries');
     deletedDocs += await deleteAllDocsInFirestoreCollection('financeTransfers');
     deletedDocs += await deleteAllDocsInFirestoreCollection('financeTransactions');
     deletedDocs += await deleteAllDocsInFirestoreCollection('financeCategories');
@@ -2267,6 +2359,7 @@ export function subscribeFirestoreRealtime(
         'financeCategories',
         'financeTransactions',
         'financeTransfers',
+        'financeObosEntries',
       ]) {
         let initialized = false;
         const unsub = onSnapshot(

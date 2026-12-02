@@ -162,13 +162,15 @@
       "shiftName": "Shift Pagi",
       "shiftStart": "07:00",
       "shiftEnd": "17:00",
-      "offDays": [],
+      "offDays": [
+        4
+      ],
       "customOffDates": [
         "2026-12-03"
       ],
       "active": true,
       "createdAt": "2026-11-22T11:57:39.576+00:00",
-      "updatedAt": "2026-11-26T02:50:36.445+00:00"
+      "updatedAt": "2026-12-01T09:15:19.453+00:00"
     },
     {
       "id": "emp_1795348702569_y30va",
@@ -492,6 +494,34 @@
   ],
   "attendanceRecords": [
     {
+      "id": "att_1796119400384_qktkl",
+      "employeeId": "emp_1795349469807_poa2j",
+      "employeeName": "SALSABILA",
+      "date": "2026-12-01",
+      "status": "sakit",
+      "checkIn": "",
+      "checkOut": "",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:03:20.384+00:00",
+      "updatedAt": "2026-12-01T10:03:20.384+00:00"
+    },
+    {
+      "id": "att_1795601895492_e3lwf",
+      "employeeId": "emp_1795347862603_njxms",
+      "employeeName": "VANESSA",
+      "date": "2026-12-09",
+      "status": "libur",
+      "checkIn": "",
+      "checkOut": "",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-11-25T10:18:15.492+00:00",
+      "updatedAt": "2026-11-25T10:18:15.492+00:00"
+    },
+    {
       "id": "att_1796089071029_e4kr3",
       "employeeId": "emp_1795347876852_akxij",
       "employeeName": "BU LINDRI",
@@ -567,18 +597,139 @@
       "updatedAt": "2026-12-01T01:42:36.932+00:00"
     },
     {
-      "id": "att_1795601895492_e3lwf",
-      "employeeId": "emp_1795347862603_njxms",
-      "employeeName": "VANESSA",
-      "date": "2026-12-09",
-      "status": "libur",
-      "checkIn": "",
-      "checkOut": "",
+      "id": "att_1796119301264_ssrde",
+      "employeeId": "emp_1795348618537_elql6",
+      "employeeName": "ACE",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
       "overtimeHours": 0,
       "notes": "",
       "recordedBy": "Admin HR",
-      "createdAt": "2026-11-25T10:18:15.492+00:00",
-      "updatedAt": "2026-11-25T10:18:15.492+00:00"
+      "createdAt": "2026-12-01T10:01:41.264+00:00",
+      "updatedAt": "2026-12-01T10:01:41.264+00:00"
+    },
+    {
+      "id": "att_1796119307222_56qgj",
+      "employeeId": "emp_1795348659576_w1922",
+      "employeeName": "BAYU",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:01:47.221+00:00",
+      "updatedAt": "2026-12-01T10:01:47.221+00:00"
+    },
+    {
+      "id": "att_1796119313476_2et7x",
+      "employeeId": "emp_1795348702569_y30va",
+      "employeeName": "AGUNG",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:01:53.476+00:00",
+      "updatedAt": "2026-12-01T10:01:53.476+00:00"
+    },
+    {
+      "id": "att_1796119319543_w6ksp",
+      "employeeId": "emp_1795348723624_5hkl8",
+      "employeeName": "AYU",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Siang",
+      "checkIn": "14:00",
+      "checkOut": "22:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:01:59.543+00:00",
+      "updatedAt": "2026-12-01T10:01:59.543+00:00"
+    },
+    {
+      "id": "att_1796119331697_078kv",
+      "employeeId": "emp_1795348996937_kbsza",
+      "employeeName": "A DEDE",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:11.697+00:00",
+      "updatedAt": "2026-12-01T10:02:11.697+00:00"
+    },
+    {
+      "id": "att_1796119352128_5cc0l",
+      "employeeId": "emp_1795349161120_jgeou",
+      "employeeName": "IRFAN",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:32.128+00:00",
+      "updatedAt": "2026-12-01T10:02:32.128+00:00"
+    },
+    {
+      "id": "att_1796119364548_jpf42",
+      "employeeId": "emp_1795349196305_kp5t7",
+      "employeeName": "KOWI",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:44.548+00:00",
+      "updatedAt": "2026-12-01T10:02:44.548+00:00"
+    },
+    {
+      "id": "att_1796119369213_6qqrs",
+      "employeeId": "emp_1795349224760_3h74r",
+      "employeeName": "LIA",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:49.213+00:00",
+      "updatedAt": "2026-12-01T10:02:49.213+00:00"
+    },
+    {
+      "id": "att_1796119373576_64w1d",
+      "employeeId": "emp_1795349263304_cst7d",
+      "employeeName": "MAMAN",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:53.576+00:00",
+      "updatedAt": "2026-12-01T10:02:53.576+00:00"
     },
     {
       "id": "att_1796089362352_rm1or",
@@ -641,18 +792,94 @@
       "updatedAt": "2026-12-01T01:45:57.624+00:00"
     },
     {
-      "id": "att_off_1796113135689_se7fc",
-      "employeeId": "emp_1795349285776_ipars",
-      "employeeName": "NIDA",
+      "id": "att_1796119292376_mrkgz",
+      "employeeId": "emp_1795347862603_njxms",
+      "employeeName": "VANESSA",
       "date": "2026-12-01",
-      "status": "libur",
-      "checkIn": "",
-      "checkOut": "",
+      "status": "hadir",
+      "shiftName": "Shift Pagi",
+      "checkIn": "07:00",
+      "checkOut": "17:00",
       "overtimeHours": 0,
-      "notes": "Libur mingguan terjadwal (otomatis admin)",
+      "notes": "",
       "recordedBy": "Admin HR",
-      "createdAt": "2026-12-01T08:18:55.689+00:00",
-      "updatedAt": "2026-12-01T08:18:55.689+00:00"
+      "createdAt": "2026-12-01T10:01:32.376+00:00",
+      "updatedAt": "2026-12-01T10:01:32.376+00:00"
+    },
+    {
+      "id": "att_1796119323951_q0sau",
+      "employeeId": "emp_1795348781792_soo2e",
+      "employeeName": "EGA",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Siang",
+      "checkIn": "14:00",
+      "checkOut": "22:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:03.951+00:00",
+      "updatedAt": "2026-12-01T10:02:03.951+00:00"
+    },
+    {
+      "id": "att_1796119346622_coyho",
+      "employeeId": "emp_1795349120352_mac5h",
+      "employeeName": "HERI",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Siang",
+      "checkIn": "14:00",
+      "checkOut": "22:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:26.622+00:00",
+      "updatedAt": "2026-12-01T10:02:26.622+00:00"
+    },
+    {
+      "id": "att_1796119356862_fictr",
+      "employeeId": "emp_1795349175449_czgbg",
+      "employeeName": "JEJEN",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:02:36.861+00:00",
+      "updatedAt": "2026-12-01T10:02:36.861+00:00"
+    },
+    {
+      "id": "att_1796119380671_tfgpa",
+      "employeeId": "emp_1795349370064_je84j",
+      "employeeName": "ZULFA",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Siang",
+      "checkIn": "14:00",
+      "checkOut": "22:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:03:00.671+00:00",
+      "updatedAt": "2026-12-01T10:03:00.671+00:00"
+    },
+    {
+      "id": "att_1796119414180_tpvvb",
+      "employeeId": "emp_1795351129412_2pwny",
+      "employeeName": "DEANI",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Sela",
+      "checkIn": "10:00",
+      "checkOut": "20:00",
+      "overtimeHours": 0,
+      "notes": "",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T10:03:34.18+00:00",
+      "updatedAt": "2026-12-01T10:03:34.18+00:00"
     },
     {
       "id": "att_off_1796113135689_3qwd6",
@@ -669,6 +896,21 @@
       "updatedAt": "2026-12-01T08:18:55.689+00:00"
     },
     {
+      "id": "att_off_1796113135689_7l9dx",
+      "employeeId": "emp_1795349432440_w4z3b",
+      "employeeName": "ADRIAN",
+      "date": "2026-12-01",
+      "status": "hadir",
+      "shiftName": "Shift Siang",
+      "checkIn": "14:00",
+      "checkOut": "22:00",
+      "overtimeHours": 0,
+      "notes": "Libur mingguan terjadwal (otomatis admin)",
+      "recordedBy": "Admin HR",
+      "createdAt": "2026-12-01T08:18:55.689+00:00",
+      "updatedAt": "2026-12-01T10:04:07.745+00:00"
+    },
+    {
       "id": "att_off_1796113135689_cbox2",
       "employeeId": "emp_1795349134752_itprz",
       "employeeName": "INDRI",
@@ -683,9 +925,9 @@
       "updatedAt": "2026-12-01T08:18:55.689+00:00"
     },
     {
-      "id": "att_off_1796113135689_7l9dx",
-      "employeeId": "emp_1795349432440_w4z3b",
-      "employeeName": "ADRIAN",
+      "id": "att_off_1796113135689_se7fc",
+      "employeeId": "emp_1795349285776_ipars",
+      "employeeName": "NIDA",
       "date": "2026-12-01",
       "status": "libur",
       "checkIn": "",
@@ -733,7 +975,18 @@
             "emp_1795349323751_msmr5",
             "emp_1795349370064_je84j"
           ],
-          "3": [],
+          "3": [
+            "emp_1795348723624_5hkl8",
+            "emp_1795348659576_w1922",
+            "emp_1795351129412_2pwny",
+            "emp_1795349015792_4wl55",
+            "emp_1795349100760_mg0bk",
+            "emp_1795349134752_itprz",
+            "emp_1795349263304_cst7d",
+            "emp_1795351115538_mlhpk",
+            "emp_1795349323751_msmr5",
+            "emp_1795347862603_njxms"
+          ],
           "4": [
             "emp_1795348618537_elql6",
             "emp_1795348702569_y30va",
@@ -800,6 +1053,18 @@
             "emp_1795349469807_poa2j",
             "emp_1795349389952_82ela"
           ],
+          "3": [
+            "emp_1795348996937_kbsza",
+            "emp_1795348618537_elql6",
+            "emp_1795349120352_mac5h",
+            "emp_1795349161120_jgeou",
+            "emp_1795349175449_czgbg",
+            "emp_1795349196305_kp5t7",
+            "emp_1795349224760_3h74r",
+            "emp_1795349298608_5gr1j",
+            "emp_1795349469807_poa2j",
+            "emp_1795349345712_tnjgy"
+          ],
           "4": [
             "emp_1795348996937_kbsza",
             "emp_1795348723624_5hkl8",
@@ -860,6 +1125,15 @@
             "emp_1795349196305_kp5t7",
             "emp_1795351115538_mlhpk",
             "emp_1795349345712_tnjgy"
+          ],
+          "3": [
+            "emp_1795349432440_w4z3b",
+            "emp_1795347876852_akxij",
+            "emp_1795349413570_384ib",
+            "emp_1795348781792_soo2e",
+            "emp_1795349285776_ipars",
+            "emp_1795349389952_82ela",
+            "emp_1795349370064_je84j"
           ],
           "4": [
             "emp_1795348555753_fibyr",
@@ -957,6 +1231,22 @@
         "bg": "#0F172A",
         "text": "#FFFFFF"
       }
-    }
+    },
+    "financeWorkspaces": [
+      {
+        "id": "akun_1",
+        "name": "Akun Keuangan 1",
+        "subtitle": "Operasional Utama",
+        "enabled": true,
+        "colorTheme": "emerald"
+      },
+      {
+        "id": "akun_2",
+        "name": "Akun Keuangan 2",
+        "subtitle": "Unit / Dana Khusus",
+        "enabled": true,
+        "colorTheme": "indigo"
+      }
+    ]
   }
 }
