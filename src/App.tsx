@@ -1,25 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
-  AlertCircle,
-  BookOpen,
-  CalendarRange,
-  CircleDollarSign,
-  Clock,
   Eye,
   EyeOff,
-  FileSpreadsheet,
-  FileWarning,
   KeyRound,
-  Landmark,
-  LayoutDashboard,
   LogOut,
   Menu,
-  Palette,
-  ScrollText,
-  Settings,
   ShieldCheck,
-  Table2,
   Wallet,
   X,
 } from 'lucide-react';
@@ -81,6 +68,7 @@ import { PageTransitionStage } from './components/PageTransitionStage';
 import { PinLockoutBanner, usePinCooldown } from './components/PinLockoutBanner';
 import { PinVaultScanner } from './components/PinVaultScanner';
 import { ThemeSwitcherModal } from './components/ThemeSwitcherModal';
+import { Theme3DIcon } from './components/Theme3DIcon';
 import {
   AppThemeId,
   getThemeDefinition,
@@ -90,21 +78,6 @@ import {
   saveThemeId,
   SidebarCurveMode,
 } from './utils/themeRegistry';
-
-const NAV_ICONS: Record<NavSection, React.ComponentType<{ className?: string }>> = {
-  ringkasan: LayoutDashboard,
-  matriks: Table2,
-  'jadwal-shift': Clock,
-  'jadwal-libur': CalendarRange,
-  rekap: FileSpreadsheet,
-  'surat-peringatan': FileWarning,
-  keuangan: CircleDollarSign,
-  'rekap-gaji': Wallet,
-  'profil-perusahaan': Landmark,
-  panduan: BookOpen,
-  'log-aktivitas': ScrollText,
-  pengaturan: Settings,
-};
 
 const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   ringkasan: {
@@ -534,7 +507,6 @@ function AppWorkspace() {
             ? 'ringkasan'
             : activeNav;
   const pageMeta = PAGE_TITLES[effectiveNav];
-  const ActivePageIcon = NAV_ICONS[effectiveNav];
 
   return (
     <div
@@ -558,6 +530,7 @@ function AppWorkspace() {
         onExitAdminRole={handleExitAdminRole}
         onOpenThemeModal={() => setThemeModalOpen(true)}
         activeThemeName={activeTheme.name}
+        themeId={themeId}
       />
 
       <div className="flex-1 min-w-0 flex flex-col workspace-3d-canvas">
@@ -574,8 +547,8 @@ function AppWorkspace() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="hidden sm:flex icon-cube-3d w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 text-white items-center justify-center shrink-0">
-              <ActivePageIcon className="w-4 h-4" />
+            <div className="hidden sm:flex shrink-0">
+              <Theme3DIcon name={effectiveNav} themeId={themeId} size="md" active />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 min-w-0">
@@ -603,10 +576,10 @@ function AppWorkspace() {
               type="button"
               onClick={() => setThemeModalOpen(true)}
               aria-label={`Ganti tema tampilan (aktif: ${activeTheme.name})`}
-              title={`Tema aktif: ${activeTheme.name} — Klik untuk pilih tema & gaya sidebar`}
-              className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl sm:rounded-lg hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+              title={`Tema aktif: ${activeTheme.name} — Klik untuk pilih tema & ikon 3D`}
+              className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2 sm:px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl sm:rounded-lg hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Palette className="w-4 h-4 text-blue-600 shrink-0" />
+              <Theme3DIcon name="theme" themeId={themeId} size="xs" active />
               <span className="hidden md:inline">Tema</span>
             </button>
 
@@ -715,6 +688,7 @@ function AppWorkspace() {
                 onNavigate={handleGuardedNavigate}
                 isAttendanceAdmin={isAttendanceAdmin}
                 onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                themeId={themeId}
               />
             )}
 
@@ -849,12 +823,11 @@ function AppWorkspace() {
         aria-label="Navigasi cepat mobile"
         className="app-mobile-dock fixed bottom-2 inset-x-2.5 sm:inset-x-4 max-w-md mx-auto z-40 rounded-2xl bg-[#0B1222]/95 text-slate-400 backdrop-blur-xl border border-slate-800/90 shadow-[0_14px_32px_-8px_rgba(2,6,23,0.52),0_1px_0_rgba(255,255,255,0.08)_inset] lg:hidden pb-safe no-print animate-mobile-dock"
       >
-        <div className="grid grid-cols-5 items-center h-[54px] px-1">
+        <div className="grid grid-cols-5 items-center h-[58px] px-1">
           {[
             {
               id: 'ringkasan' as const,
               label: 'Beranda',
-              icon: LayoutDashboard,
               active: effectiveNav === 'ringkasan',
               onClick: () => handleGuardedNavigate('ringkasan'),
               badge: 0,
@@ -862,7 +835,6 @@ function AppWorkspace() {
             {
               id: 'matriks' as const,
               label: 'Matriks',
-              icon: Table2,
               active: effectiveNav === 'matriks',
               onClick: () => handleGuardedNavigate('matriks'),
               badge: unloggedTodayCount,
@@ -870,7 +842,6 @@ function AppWorkspace() {
             {
               id: 'jadwal-shift' as const,
               label: 'Shift',
-              icon: Clock,
               active: effectiveNav === 'jadwal-shift',
               onClick: () => handleGuardedNavigate('jadwal-shift'),
               badge: 0,
@@ -878,7 +849,6 @@ function AppWorkspace() {
             {
               id: 'rekap' as const,
               label: 'Rekap',
-              icon: FileSpreadsheet,
               active: effectiveNav === 'rekap',
               onClick: () => handleGuardedNavigate('rekap'),
               badge: 0,
@@ -886,7 +856,6 @@ function AppWorkspace() {
             {
               id: 'menu' as const,
               label: 'Menu',
-              icon: Menu,
               active:
                 mobileMenuOpen ||
                 effectiveNav === 'jadwal-libur' ||
@@ -900,13 +869,12 @@ function AppWorkspace() {
               badge: 0,
             },
           ].map((item) => {
-            const NavIcon = item.icon;
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={item.onClick}
-                className={`relative min-h-[46px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-xl cursor-pointer transition-all active:scale-95 ${
+                className={`group relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-xl cursor-pointer transition-all active:scale-95 ${
                   item.active
                     ? 'text-white font-semibold'
                     : 'text-slate-400 hover:text-slate-200'
@@ -918,14 +886,16 @@ function AppWorkspace() {
                     className="app-mobile-dock-indicator absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
                   />
                 )}
-                <span
-                  className={`relative px-2.5 py-0.5 rounded-lg transition-colors ${
-                    item.active ? 'bg-blue-500/20 text-sky-300' : ''
-                  }`}
-                >
-                  <NavIcon className="w-[17px] h-[17px]" />
+                <span className="relative flex items-center justify-center">
+                  <Theme3DIcon
+                    name={item.id}
+                    themeId={themeId}
+                    active={item.active}
+                    tone={item.active ? 'vivid' : 'muted'}
+                    size="xs"
+                  />
                   {item.badge > 0 && (
-                    <span className="absolute -top-1 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-400 text-slate-950 font-mono text-[9px] font-extrabold flex items-center justify-center tabular-nums shadow-xs">
+                    <span className="absolute -top-1 -right-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-400 text-slate-950 font-mono text-[9px] font-extrabold flex items-center justify-center tabular-nums shadow-xs">
                       {item.badge > 9 ? '9+' : item.badge}
                     </span>
                   )}

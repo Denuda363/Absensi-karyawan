@@ -1,28 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  LayoutDashboard,
-  CalendarRange,
-  FileSpreadsheet,
-  Table2,
-  Settings,
   X,
-  Building2,
-  ShieldCheck,
-  Wallet,
   Lock,
   LogOut,
   KeyRound,
-  CircleDollarSign,
-  Clock,
   ChevronLeft,
   ChevronRight,
-  BookOpen,
-  FileWarning,
-  ScrollText,
-  Palette,
 } from 'lucide-react';
 import { FinanceWorkspaceAccess, NavSection } from '../types';
 import { PWAInstallButton } from './PWAInstallControls';
+import { Theme3DIcon } from './Theme3DIcon';
+import { AppThemeId } from '../utils/themeRegistry';
 
 interface SidebarProps {
   activeNav: NavSection;
@@ -42,6 +30,7 @@ interface SidebarProps {
   onExitAdminRole: (role: 'attendance' | 'finance' | 'all') => void;
   onOpenThemeModal?: () => void;
   activeThemeName?: string;
+  themeId?: AppThemeId;
 }
 
 const SIDEBAR_COLLAPSED_KEY = 'kp_sidebar_collapsed';
@@ -51,33 +40,32 @@ const NAV_GROUPS: {
   items: {
     id: NavSection;
     label: string;
-    icon: React.ComponentType<{ className?: string }>;
   }[];
 }[] = [
   {
     groupLabel: 'Pusat Kendali',
     items: [
-      { id: 'ringkasan', label: 'Dashboard', icon: LayoutDashboard },
-      { id: 'matriks', label: 'Matriks Daftar Hadir', icon: Table2 },
+      { id: 'ringkasan', label: 'Dashboard' },
+      { id: 'matriks', label: 'Matriks Daftar Hadir' },
     ],
   },
   {
     groupLabel: 'Jadwal & Pelaporan',
     items: [
-      { id: 'jadwal-shift', label: 'Jadwal Shift', icon: Clock },
-      { id: 'jadwal-libur', label: 'Jadwal Libur', icon: CalendarRange },
-      { id: 'rekap', label: 'Rekap Bulanan', icon: FileSpreadsheet },
-      { id: 'surat-peringatan', label: 'Surat Peringatan (SP)', icon: FileWarning },
-      { id: 'keuangan', label: 'Keuangan Perusahaan', icon: CircleDollarSign },
-      { id: 'rekap-gaji', label: 'Rekap Gaji', icon: Wallet },
+      { id: 'jadwal-shift', label: 'Jadwal Shift' },
+      { id: 'jadwal-libur', label: 'Jadwal Libur' },
+      { id: 'rekap', label: 'Rekap Bulanan' },
+      { id: 'surat-peringatan', label: 'Surat Peringatan (SP)' },
+      { id: 'keuangan', label: 'Keuangan Perusahaan' },
+      { id: 'rekap-gaji', label: 'Rekap Gaji' },
     ],
   },
   {
     groupLabel: 'Organisasi & Sistem',
     items: [
-      { id: 'panduan', label: 'Panduan Pengguna', icon: BookOpen },
-      { id: 'log-aktivitas', label: 'Log Aktivitas', icon: ScrollText },
-      { id: 'pengaturan', label: 'Pengaturan', icon: Settings },
+      { id: 'panduan', label: 'Panduan Pengguna' },
+      { id: 'log-aktivitas', label: 'Log Aktivitas' },
+      { id: 'pengaturan', label: 'Pengaturan' },
     ],
   },
 ];
@@ -105,6 +93,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onExitAdminRole,
   onOpenThemeModal,
   activeThemeName = 'Tema',
+  themeId = 'executive-light',
 }) => {
   const hasAnyAdmin = isAttendanceAdmin || isFinanceAdmin;
   const financeRoleTitle =
@@ -202,20 +191,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
           title={isCompact ? displayBrand : undefined}
         >
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 p-[1px] shrink-0 shadow-[0_4px_14px_rgba(37,99,235,0.32)]">
-            <div className="w-full h-full rounded-[11px] bg-slate-950/20 flex items-center justify-center overflow-hidden text-white">
-              {companyLogo ? (
+          {companyLogo ? (
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 p-[1px] shrink-0 shadow-[0_4px_14px_rgba(37,99,235,0.32)]">
+              <div className="w-full h-full rounded-[11px] bg-slate-950/20 flex items-center justify-center overflow-hidden text-white">
                 <img
                   src={companyLogo}
                   alt={displayBrand}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain bg-white p-1 rounded-[10px]"
                 />
-              ) : (
-                <Building2 className="w-[18px] h-[18px]" />
-              )}
+              </div>
             </div>
-          </div>
+          ) : (
+            <Theme3DIcon name="brand" themeId={themeId} size="lg" active />
+          )}
 
           {!isCompact && (
             <div className="min-w-0">
@@ -287,7 +276,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               <div className={isCompact ? 'space-y-1.5' : 'space-y-1'}>
                 {visibleItems.map((item) => {
-                  const Icon = item.icon;
                   const isActive = activeNav === item.id;
                   const isAdminGated =
                     item.id === 'rekap-gaji' ||
@@ -323,11 +311,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         aria-current={isActive ? 'page' : undefined}
                         className={`relative w-11 h-11 mx-auto rounded-xl flex items-center justify-center transition-all duration-150 cursor-pointer ${
                           isActive
-                            ? 'app-sidebar-active-item bg-gradient-to-br from-blue-500 to-blue-600 text-white icon-cube-3d ring-1 ring-blue-300/40'
-                            : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent hover:border-slate-700/80'
+                            ? 'app-sidebar-active-item ring-1 ring-white/25'
+                            : 'hover:bg-slate-800/45 border border-transparent hover:border-slate-700/60'
                         }`}
                       >
-                        <Icon className="w-[18px] h-[18px] shrink-0" />
+                        <Theme3DIcon
+                          name={item.id}
+                          themeId={themeId}
+                          active={isActive}
+                          tone={isActive ? 'vivid' : 'muted'}
+                          size="md"
+                        />
                         {badgeCount !== undefined && (
                           <span className="app-sidebar-badge-ring absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-slate-950 font-mono text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#090F1D]">
                             {badgeCount > 99 ? '99+' : badgeCount}
@@ -350,15 +344,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border transition-all duration-150 ${
-                            isActive
-                              ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white border-blue-300/40 icon-cube-3d'
-                              : 'app-sidebar-nav-icon bg-slate-900/90 text-slate-400 border-slate-800/80 group-hover/nav:text-slate-100 group-hover/nav:bg-slate-800 group-hover/nav:border-slate-700'
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5 shrink-0" />
-                        </span>
+                        <Theme3DIcon
+                          name={item.id}
+                          themeId={themeId}
+                          active={isActive}
+                          tone={isActive ? 'vivid' : 'muted'}
+                          size="sm"
+                        />
                         <span className="truncate">{item.label}</span>
                       </span>
 
@@ -405,25 +397,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }
             onMouseLeave={() => setTooltip(null)}
             title={`${adminStatusTitle} — ${adminStatusSub}`}
-            className={`app-sidebar-footer-card w-11 h-11 mx-auto rounded-xl border flex items-center justify-center ${
-              hasAnyAdmin
-                ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-400'
-                : 'bg-slate-900/90 border-slate-800 text-blue-400'
-            }`}
+            className="app-sidebar-footer-card w-11 h-11 mx-auto rounded-xl border border-slate-800/80 bg-slate-900/50 flex items-center justify-center"
           >
-            <ShieldCheck className="w-[18px] h-[18px]" />
+            <Theme3DIcon
+              name="shield"
+              themeId={themeId}
+              size="sm"
+              active={hasAnyAdmin}
+              tone={hasAnyAdmin ? 'vivid' : 'muted'}
+            />
           </div>
         ) : (
           <div className="app-sidebar-footer-card flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-900/75 border border-slate-800/90">
-            <div
-              className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
-                hasAnyAdmin
-                  ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-400'
-                  : 'bg-slate-900 border-slate-700/80 text-blue-400'
-              }`}
-            >
-              <ShieldCheck className="w-4 h-4" />
-            </div>
+            <Theme3DIcon
+              name="shield"
+              themeId={themeId}
+              size="sm"
+              active={hasAnyAdmin}
+              tone={hasAnyAdmin ? 'vivid' : 'muted'}
+            />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-white truncate">
                 {adminStatusTitle}
@@ -455,7 +447,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               title={`Ganti Tema (${activeThemeName})`}
               className="app-sidebar-theme-btn w-11 h-11 mx-auto flex items-center justify-center text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
             >
-              <Palette className="w-4 h-4" />
+              <Theme3DIcon name="theme" themeId={themeId} size="sm" active />
             </button>
           ) : (
             <button
@@ -464,10 +456,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onOpenThemeModal();
                 onCloseMobile();
               }}
-              className="app-sidebar-theme-btn w-full min-h-[38px] flex items-center justify-between gap-2 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
+              className="app-sidebar-theme-btn w-full min-h-[40px] flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-2 min-w-0">
-                <Palette className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <Theme3DIcon name="theme" themeId={themeId} size="xs" active />
                 <span className="truncate">Tema: {activeThemeName}</span>
               </span>
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/10 text-slate-300 shrink-0">

@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Palette, PanelLeft, Sparkles, X } from 'lucide-react';
+import { Check, PanelLeft, Sparkles, X } from 'lucide-react';
 import {
   APP_THEMES,
   AppThemeDefinition,
   AppThemeId,
   SidebarCurveMode,
 } from '../utils/themeRegistry';
+import { Theme3DIcon } from './Theme3DIcon';
 
 interface ThemeSwitcherModalProps {
   open: boolean;
@@ -73,9 +74,7 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
         {/* Header */}
         <div className="bg-slate-950 px-5 py-4 text-white flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-slate-700 to-slate-800 border border-white/20 flex items-center justify-center text-sky-300 shrink-0 shadow-inner">
-              <Palette className="w-4 h-4" />
-            </div>
+            <Theme3DIcon name="theme" themeId={themeId} size="lg" active />
             <div className="min-w-0">
               <h3
                 id="theme-modal-title"
@@ -179,7 +178,7 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
                   {/* Live Mini-UI Preview */}
                   <div
                     style={{ background: theme.previewBg }}
-                    className={`relative h-24 rounded-xl overflow-hidden border border-slate-900/10 flex ${
+                    className={`relative h-24 rounded-xl overflow-hidden border border-slate-900/15 shadow-inner flex ${
                       previewCurved ? 'p-2 gap-2' : ''
                     }`}
                   >
@@ -205,7 +204,7 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
                       <div className="h-1.5 w-full rounded-sm bg-white/20" />
                     </div>
 
-                    {/* Mini Workspace Area */}
+                    {/* Mini Workspace Area + Unique Theme 3D Icon Trio */}
                     <div
                       className={`flex-1 flex flex-col gap-1.5 ${
                         previewCurved ? 'py-0.5 pr-0.5' : 'p-2'
@@ -229,28 +228,15 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
                         />
                       </div>
 
-                      <div className="flex-1 grid grid-cols-3 gap-1.5">
-                        <div className="col-span-2 rounded-lg bg-white/92 border border-white/70 p-1.5 flex flex-col justify-between shadow-2xs">
-                          <div className="h-1.5 w-10 rounded-full bg-slate-800/75" />
-                          <div className="flex items-end gap-1 h-4">
-                            <span
-                              style={{ background: theme.previewAccent }}
-                              className="w-1.5 h-2 rounded-xs opacity-70"
-                            />
-                            <span
-                              style={{ background: theme.previewAccent }}
-                              className="w-1.5 h-3.5 rounded-xs"
-                            />
-                            <span
-                              style={{ background: theme.previewAccent }}
-                              className="w-1.5 h-2.5 rounded-xs opacity-80"
-                            />
-                          </div>
+                      <div className="flex-1 flex items-center justify-between gap-1.5 rounded-lg bg-white/92 border border-white/70 border-b-2 border-b-slate-300/80 px-2 py-1 shadow-xs">
+                        <div className="flex items-center gap-1.5">
+                          <Theme3DIcon name="ringkasan" themeId={theme.id} size="sm" active={isSelected} />
+                          <Theme3DIcon name="matriks" themeId={theme.id} size="sm" active={isSelected} />
+                          <Theme3DIcon name="pengaturan" themeId={theme.id} size="sm" active={isSelected} />
                         </div>
-                        <div className="rounded-lg bg-white/92 border border-white/70 p-1.5 flex flex-col justify-between shadow-2xs">
-                          <div className="w-3 h-3 rounded-full bg-slate-200" />
-                          <div className="h-1.5 w-full rounded-full bg-slate-300" />
-                        </div>
+                        <span className="text-[9.5px] font-semibold text-slate-600 truncate hidden xs:inline">
+                          3D Icon Set
+                        </span>
                       </div>
                     </div>
 
@@ -270,19 +256,21 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Title + Swatches */}
+                  {/* Title + Unboxed Metadata + Swatches */}
                   <div className="mt-2.5 flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="font-display text-[13px] font-bold text-slate-900 truncate">
                           {theme.name}
                         </span>
-                        {theme.defaultCurvedSidebar && (
-                          <span className="px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
-                            Curved
-                          </span>
-                        )}
                       </div>
+                      <p className="text-[10.5px] font-semibold text-blue-700 truncate mt-0.5">
+                        {theme.iconStyleName}
+                        <span className="text-slate-400 font-normal">
+                          {' '}
+                          · {theme.defaultCurvedSidebar ? 'Curved Glass 3D' : 'Standar 3D'}
+                        </span>
+                      </p>
                       <p className="text-[11px] text-slate-500 leading-snug line-clamp-2 mt-0.5">
                         {theme.tagline}
                       </p>

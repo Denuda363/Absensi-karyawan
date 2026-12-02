@@ -1,16 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowRight,
-  BookOpen,
-  CalendarOff,
   CheckCircle2,
-  Clock,
-  FileSpreadsheet,
   Layers,
   Search,
-  Table2,
-  Users,
   X,
 } from 'lucide-react';
 import {
@@ -36,6 +29,8 @@ import {
 import { RealtimeClock } from './RealtimeClock';
 import { Tilt3DCard } from './Tilt3DCard';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
+import { Theme3DIcon } from './Theme3DIcon';
+import { AppThemeId } from '../utils/themeRegistry';
 
 interface OverviewViewProps {
   employees: Employee[];
@@ -46,6 +41,7 @@ interface OverviewViewProps {
   onNavigate: (nav: NavSection) => void;
   isAttendanceAdmin?: boolean;
   onRequestAttendanceAdmin?: () => void;
+  themeId?: AppThemeId;
 }
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
@@ -57,6 +53,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   onNavigate,
   isAttendanceAdmin = false,
   onRequestAttendanceAdmin,
+  themeId = 'executive-light',
 }) => {
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
   const [unloggedSearch, setUnloggedSearch] = useState<string>('');
@@ -409,9 +406,9 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('matriks')}
-          className="touch-press min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-xs text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
+          className="btn-3d-secondary touch-press min-h-[42px] px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
         >
-          <Table2 className="w-4 h-4 text-blue-600 shrink-0" />
+          <Theme3DIcon name="matriks" themeId={themeId} size="xs" active />
           <span>Input Matriks</span>
           {unloggedWorkingToday.length > 0 && (
             <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 tabular-nums">
@@ -422,33 +419,33 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
         <button
           type="button"
           onClick={() => onNavigate('jadwal-shift')}
-          className="touch-press min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-xs text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
+          className="btn-3d-secondary touch-press min-h-[42px] px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
         >
-          <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
+          <Theme3DIcon name="jadwal-shift" themeId={themeId} size="xs" active />
           <span>Jadwal Shift</span>
         </button>
         <button
           type="button"
           onClick={() => onNavigate('jadwal-libur')}
-          className="touch-press min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-xs text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
+          className="btn-3d-secondary touch-press min-h-[42px] px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
         >
-          <CalendarOff className="w-4 h-4 text-rose-600 shrink-0" />
+          <Theme3DIcon name="jadwal-libur" themeId={themeId} size="xs" active />
           <span>Jadwal Libur</span>
         </button>
         <button
           type="button"
           onClick={() => onNavigate('rekap')}
-          className="touch-press min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-xs text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
+          className="btn-3d-secondary touch-press min-h-[42px] px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
         >
-          <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
+          <Theme3DIcon name="rekap" themeId={themeId} size="xs" active />
           <span>Rekap Bulanan</span>
         </button>
         <button
           type="button"
           onClick={() => onNavigate('panduan')}
-          className="touch-press min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-xs text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
+          className="btn-3d-secondary touch-press min-h-[42px] px-3 py-1.5 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-slate-800 whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
         >
-          <BookOpen className="w-4 h-4 text-slate-600 shrink-0" />
+          <Theme3DIcon name="panduan" themeId={themeId} size="xs" active />
           <span>Panduan</span>
         </button>
       </nav>
@@ -460,9 +457,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
               Kehadiran Hari Ini
             </span>
-            <span className="icon-cube-3d w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 text-white flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4" />
-            </span>
+            <Theme3DIcon name="users" themeId={themeId} size="md" active />
           </div>
           <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-1">
             <span className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
@@ -485,9 +480,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
               Ketepatan Shift
             </span>
-            <span className="icon-cube-3d w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-4 h-4" />
-            </span>
+            <Theme3DIcon name="alert" themeId={themeId} size="md" active />
           </div>
           <div className="mt-2.5 font-mono text-lg sm:text-2xl font-bold text-slate-900 tabular-nums leading-tight flex flex-wrap items-baseline gap-x-1">
             <span>
@@ -526,9 +519,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
               Libur Hari Ini
             </span>
-            <span className="icon-cube-3d w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shrink-0">
-              <CalendarOff className="w-4 h-4" />
-            </span>
+            <Theme3DIcon name="calendar-off" themeId={themeId} size="md" active />
           </div>
           <div className="mt-2.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
             {employeesOffToday.length}
@@ -549,9 +540,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
               Lembur Bulan Ini
             </span>
-            <span className="icon-cube-3d w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
-              <Clock className="w-4 h-4" />
-            </span>
+            <Theme3DIcon name="overtime" themeId={themeId} size="md" active />
           </div>
           <div className="mt-2.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
             {monthlyOvertimeHours.toFixed(1)}
