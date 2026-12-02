@@ -1523,63 +1523,63 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </span>
             </div>
 
-            <div className="relative mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              <Tilt3DCard className="surface-3d rounded-2xl p-3.5 sm:p-4 text-slate-900">
+            <div className="relative mt-3.5 sm:mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Kehadiran</span>
                   <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
                     <Users className="w-3.5 h-3.5" />
                   </span>
                 </div>
-                <div className="mt-2 font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
-                  {aggregate.totalPresent} <span className="text-xs font-normal text-slate-500">hari</span>
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
+                  {aggregate.totalPresent} <span className="text-[11px] sm:text-xs font-normal text-slate-500">hari</span>
                 </div>
               </Tilt3DCard>
-              <Tilt3DCard className="surface-3d rounded-2xl p-3.5 sm:p-4 text-slate-900">
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Telat &amp; Plg Cepat</span>
                   <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shrink-0">
                     <AlertTriangle className="w-3.5 h-3.5" />
                   </span>
                 </div>
-                <div className="mt-2 font-mono text-xl sm:text-2xl font-bold text-amber-700 tabular-nums">
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-amber-700 tabular-nums">
                   {aggregate.totalLate + aggregate.totalPulangCepat}{' '}
-                  <span className="text-xs font-normal text-slate-500">kali</span>
+                  <span className="text-[11px] sm:text-xs font-normal text-slate-500">kali</span>
                 </div>
                 {(aggregate.totalPulangCepat > 0 || aggregate.totalIzinTerlambat > 0) && (
-                  <div className="mt-1 text-[11px] font-medium text-slate-600 font-mono tabular-nums">
+                  <div className="mt-1 text-[10.5px] sm:text-[11px] font-medium text-slate-600 font-mono tabular-nums truncate">
                     {aggregate.totalPulangCepat > 0 && (
-                      <span className="text-orange-700">Plg Cepat {aggregate.totalPulangCepat}x</span>
+                      <span className="text-orange-700">PC {aggregate.totalPulangCepat}x</span>
                     )}
                     {aggregate.totalPulangCepat > 0 && aggregate.totalIzinTerlambat > 0 && ' · '}
                     {aggregate.totalIzinTerlambat > 0 && (
-                      <span className="text-teal-700">Izin Telat {aggregate.totalIzinTerlambat}x</span>
+                      <span className="text-teal-700">Izin {aggregate.totalIzinTerlambat}x</span>
                     )}
                   </div>
                 )}
               </Tilt3DCard>
-              <Tilt3DCard className="surface-3d rounded-2xl p-3.5 sm:p-4 text-slate-900">
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Akumulasi Jam Kerja</span>
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Jam Kerja</span>
                   <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-slate-700 to-slate-900 text-white flex items-center justify-center shrink-0">
                     <Clock className="w-3.5 h-3.5" />
                   </span>
                 </div>
-                <div className="mt-2 font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
                   {aggregate.totalWorkHours.toFixed(1)}{' '}
-                  <span className="text-xs font-normal text-slate-500">jam</span>
+                  <span className="text-[11px] sm:text-xs font-normal text-slate-500">jam</span>
                 </div>
               </Tilt3DCard>
-              <Tilt3DCard className="surface-3d rounded-2xl p-3.5 sm:p-4 text-slate-900">
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Jam Lembur</span>
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">Total Lembur</span>
                   <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shrink-0">
                     <FileSpreadsheet className="w-3.5 h-3.5" />
                   </span>
                 </div>
-                <div className="mt-2 font-mono text-xl sm:text-2xl font-bold text-blue-700 tabular-nums">
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-blue-700 tabular-nums">
                   {aggregate.totalOtHours.toFixed(1)}{' '}
-                  <span className="text-xs font-normal text-slate-500">jam</span>
+                  <span className="text-[11px] sm:text-xs font-normal text-slate-500">jam</span>
                 </div>
               </Tilt3DCard>
             </div>

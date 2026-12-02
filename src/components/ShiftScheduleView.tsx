@@ -214,6 +214,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   const [subTab, setSubTab] = useState<ShiftSubTab>('harian');
   const [previewFormat, setPreviewFormat] = useState<'cetak' | 'karyawan'>('cetak');
   const [selectedWeekdayFilter, setSelectedWeekdayFilter] = useState<'ALL' | number>('ALL');
+  const [mobileWeeklyDayFilter, setMobileWeeklyDayFilter] = useState<'ALL' | number>(() => todayWeekday);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
   const [shiftFilter, setShiftFilter] = useState<string>('ALL');
@@ -2008,54 +2009,54 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
       <div className="surface-3d rounded-2xl p-3.5 sm:p-4 space-y-3.5 sm:space-y-4 no-print">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           {/* Sub-Tabs */}
-          <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80 w-full sm:w-auto">
+          <div className="flex overflow-x-auto no-scrollbar sm:inline-flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200/80 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setSubTab('harian')}
-              className={`min-h-[40px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`touch-press min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'harian'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Calendar className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Jadwal Harian</span>
+              <span>Jadwal Harian</span>
             </button>
             <button
               type="button"
               onClick={() => setSubTab('roster')}
-              className={`min-h-[40px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`touch-press min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'roster'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Users className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Jenis Shift</span>
+              <span>Jenis Shift</span>
             </button>
             <button
               type="button"
               onClick={() => setSubTab('mingguan')}
-              className={`min-h-[40px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`touch-press min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'mingguan'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Matriks Mingguan</span>
+              <span>Matriks Mingguan</span>
             </button>
             <button
               type="button"
               onClick={() => setSubTab('preview')}
-              className={`min-h-[40px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              className={`touch-press min-h-[38px] sm:min-h-0 px-3 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === 'preview'
                   ? 'bg-gradient-to-b from-blue-600 to-blue-700 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
               <Eye className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">Preview Jadwal</span>
+              <span>Preview Jadwal</span>
             </button>
           </div>
 
@@ -2066,10 +2067,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                 <button
                   type="button"
                   onClick={() => openCreateShiftModal()}
-                  className="btn-3d-primary col-span-2 sm:col-span-1 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
+                  className="btn-3d-primary touch-press px-3 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Buat Shift Baru</span>
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Buat Shift</span>
                 </button>
                 <button
                   type="button"
@@ -2080,10 +2081,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                         : activeWeekDates[selectedWeekdayFilter] || today
                     )
                   }
-                  className="col-span-2 sm:col-span-1 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-purple-900 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
+                  className="touch-press px-3 py-2 text-xs font-semibold text-purple-900 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
                 >
-                  <HeartPulse className="w-3.5 h-3.5 text-purple-700" />
-                  <span>Atur Sakit</span>
+                  <HeartPulse className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                  <span className="truncate">Atur Sakit</span>
                 </button>
               </>
             )}
@@ -3232,18 +3233,78 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
           {/* Mobile Shift-Day Cards (< md) */}
           <div className="md:hidden divide-y divide-slate-200">
-            {visibleShiftSummaries.map(({ shift, style }) => (
+            {/* Mobile Day Picker Strip */}
+            <div className="p-3 bg-slate-50/90 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Pilih Hari Matriks
+                </span>
+                <span className="text-[11px] font-mono text-slate-600 tabular-nums">
+                  {mobileWeeklyDayFilter === 'ALL'
+                    ? 'Semua 7 Hari'
+                    : HARI_WEEKDAYS.find((d) => d.index === mobileWeeklyDayFilter)?.label || ''}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {HARI_WEEKDAYS.map((day) => {
+                  const isActive = mobileWeeklyDayFilter === day.index;
+                  const isTodayBtn = day.index === todayWeekday;
+                  return (
+                    <button
+                      key={day.index}
+                      type="button"
+                      onClick={() => setMobileWeeklyDayFilter(day.index)}
+                      className={`touch-press min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-[#0B1222] text-white border-[#0B1222] shadow-xs'
+                          : isTodayBtn
+                          ? 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{day.short}</span>
+                      {isTodayBtn && (
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            isActive ? 'bg-sky-400' : 'bg-blue-600'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setMobileWeeklyDayFilter('ALL')}
+                  className={`touch-press min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                    mobileWeeklyDayFilter === 'ALL'
+                      ? 'bg-[#0B1222] text-white border-[#0B1222] shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Semua
+                </button>
+              </div>
+            </div>
+
+            {visibleShiftSummaries.map(({ shift, style }) => {
+              const mobileDays =
+                mobileWeeklyDayFilter === 'ALL'
+                  ? HARI_WEEKDAYS
+                  : HARI_WEEKDAYS.filter((d) => d.index === mobileWeeklyDayFilter);
+              return (
               <div key={shift.id} className="p-3.5 space-y-2.5">
-                <div className={`px-3 py-2 rounded-lg border ${style.headerBg} ${style.badgeBorder}`}>
-                  <div className="font-display text-sm font-bold text-slate-900">
+                <div className={`px-3 py-2 rounded-xl border ${style.headerBg} ${style.badgeBorder} flex items-center justify-between gap-2`}>
+                  <div className="font-display text-sm font-bold text-slate-900 truncate">
                     {shift.name}
                   </div>
-                  <div className="font-mono text-[11px] text-slate-600">
+                  <div className="font-mono text-[11px] font-semibold text-slate-700 tabular-nums shrink-0">
                     {shift.startTime} – {shift.endTime}
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  {HARI_WEEKDAYS.map((day) => {
+                  {mobileDays.map((day) => {
                     const isTodayCol = day.index === todayWeekday;
                     const weekDateStr = activeWeekDates[day.index];
                     const filteredIds = new Set(filteredEmployees.map((e) => e.id));
@@ -3258,8 +3319,8 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                         !isEmployeeOffOnShiftDay(e, day.index, weekDateStr).isOff &&
                         !(weekDateStr && sickMapByDate.get(weekDateStr)?.has(e.id))
                     );
-                    const cardClass = `w-full text-left p-2.5 rounded-lg border transition-colors ${
-                      isAttendanceAdmin ? 'cursor-pointer ' : ''
+                    const cardClass = `w-full text-left p-2.5 rounded-xl border transition-colors ${
+                      isAttendanceAdmin ? 'cursor-pointer touch-press ' : ''
                     }${
                       isTodayCol
                         ? 'bg-blue-50/70 border-blue-300'
@@ -3267,7 +3328,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     }`;
                     const cardInner = (
                       <>
-                        <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
                           <span className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
                             <span>{day.label}</span>
                             {isTodayCol && (
@@ -3283,11 +3344,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                         {workingToday.length === 0 ? (
                           <div className="text-[11px] italic text-slate-400">Belum diatur</div>
                         ) : (
-                          <div className="flex flex-wrap gap-1">
+                          <div className="flex flex-wrap gap-1.5">
                             {workingToday.map((emp) => (
                               <span
                                 key={emp.id}
-                                className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-medium text-slate-800"
+                                className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-medium text-slate-800"
                               >
                                 {emp.name}
                               </span>
@@ -3313,15 +3374,19 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                   })}
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {/* Weekly Off-day summary card on mobile */}
             <div className="p-3.5 space-y-2 bg-amber-50/40">
               <div className="font-display text-sm font-bold text-amber-950">
-                Libur Mingguan per Hari
+                Libur Mingguan
               </div>
               <div className="grid grid-cols-1 gap-1.5">
-                {HARI_WEEKDAYS.map((day) => {
+                {(mobileWeeklyDayFilter === 'ALL'
+                  ? HARI_WEEKDAYS
+                  : HARI_WEEKDAYS.filter((d) => d.index === mobileWeeklyDayFilter)
+                ).map((day) => {
                   const weekDateStr = activeWeekDates[day.index];
                   const offEmployees = filteredEmployees.filter(
                     (emp) => isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff
@@ -3329,7 +3394,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                   return (
                     <div
                       key={day.index}
-                      className="p-2 rounded-lg bg-white border border-amber-200 flex items-start justify-between gap-2 text-xs"
+                      className="p-2.5 rounded-xl bg-white border border-amber-200 flex items-start justify-between gap-2 text-xs"
                     >
                       <span className="font-semibold text-amber-950 shrink-0 w-16">
                         {day.label}
@@ -3350,20 +3415,29 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="font-display text-sm font-bold text-purple-950 flex items-center gap-1.5">
                   <HeartPulse className="w-4 h-4 text-purple-700" />
-                  <span>Karyawan Sakit per Hari</span>
+                  <span>Karyawan Sakit</span>
                 </div>
                 {isAttendanceAdmin && (
                   <button
                     type="button"
-                    onClick={() => openSickModal(today)}
-                    className="px-2.5 py-1 text-[11px] font-semibold text-purple-900 bg-white border border-purple-300 rounded-md hover:bg-purple-100 cursor-pointer"
+                    onClick={() =>
+                      openSickModal(
+                        mobileWeeklyDayFilter === 'ALL'
+                          ? today
+                          : activeWeekDates[mobileWeeklyDayFilter] || today
+                      )
+                    }
+                    className="min-h-[34px] px-2.5 py-1 text-[11px] font-semibold text-purple-900 bg-white border border-purple-300 rounded-lg hover:bg-purple-100 cursor-pointer"
                   >
                     Atur Sakit
                   </button>
                 )}
               </div>
               <div className="grid grid-cols-1 gap-1.5">
-                {HARI_WEEKDAYS.map((day) => {
+                {(mobileWeeklyDayFilter === 'ALL'
+                  ? HARI_WEEKDAYS
+                  : HARI_WEEKDAYS.filter((d) => d.index === mobileWeeklyDayFilter)
+                ).map((day) => {
                   const weekDateStr = activeWeekDates[day.index];
                   const sickOnDayMap = weekDateStr ? sickMapByDate.get(weekDateStr) : undefined;
                   const sickEmployees = filteredEmployees.filter(
@@ -3379,7 +3453,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                           ? () => openSickModal(weekDateStr)
                           : undefined
                       }
-                      className={`p-2 rounded-lg bg-white border border-purple-200 flex items-start justify-between gap-2 text-xs ${
+                      className={`p-2.5 rounded-xl bg-white border border-purple-200 flex items-start justify-between gap-2 text-xs ${
                         isAttendanceAdmin && weekDateStr ? 'cursor-pointer hover:bg-purple-50/60' : ''
                       }`}
                     >
@@ -5761,11 +5835,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                         {Math.max(1, Math.round(waShareModal.generated.jpgBlob.size / 1024))} KB
                       </span>
                     </div>
-                    <div className="border border-slate-200 rounded-xl bg-slate-100 p-2 max-h-[240px] overflow-auto">
+                    <div className="border border-slate-200 rounded-xl bg-slate-100 p-2.5 max-h-[280px] overflow-auto flex justify-center">
                       <img
                         src={waShareModal.generated.previewUrl}
                         alt={`Pratinjau ${waShareModal.generated.fileName}`}
-                        className="w-full h-auto rounded-lg bg-white border border-slate-200"
+                        className="w-full max-w-[340px] h-auto rounded-lg bg-white border border-slate-200 shadow-xs"
                       />
                     </div>
                   </div>

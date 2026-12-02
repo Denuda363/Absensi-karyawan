@@ -530,14 +530,14 @@ function AppWorkspace() {
       <div className="flex-1 min-w-0 flex flex-col workspace-3d-canvas">
         <OfflineIndicator />
 
-        {/* Top Bar (minimalist on mobile, 3D elevated on desktop) */}
-        <header className="h-13 sm:h-16 bg-white/95 sm:bg-white/85 backdrop-blur-md border-b border-slate-200/90 shadow-xs sm:shadow-[0_4px_20px_-10px_rgba(15,23,42,0.1),0_1px_0_rgba(255,255,255,0.85)_inset] px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        {/* Top Bar (sleek compact on mobile, 3D elevated on desktop) */}
+        <header className="h-12 sm:h-16 bg-white/95 sm:bg-white/85 backdrop-blur-md border-b border-slate-200/90 shadow-xs sm:shadow-[0_4px_20px_-10px_rgba(15,23,42,0.1),0_1px_0_rgba(255,255,255,0.85)_inset] px-2.5 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Buka menu navigasi"
-              className="lg:hidden min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+              className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-100 active:scale-95 rounded-xl cursor-pointer transition-transform"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -546,7 +546,7 @@ function AppWorkspace() {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <h1 className="font-display text-sm sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                <h1 className="font-display text-[13.5px] sm:text-lg font-bold text-slate-900 tracking-tight truncate">
                   {pageMeta.title}
                 </h1>
                 <span className="hidden xl:inline-block text-slate-300">|</span>
@@ -581,20 +581,22 @@ function AppWorkspace() {
                   type="button"
                   onClick={() => void handleExitAdminRole('attendance')}
                   title="Admin Absensi & Pengaturan aktif — klik untuk mengunci kembali"
-                  className="btn-3d-secondary min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl sm:rounded-lg hover:bg-emerald-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">Admin</span>
                   <span className="hidden sm:inline">Admin Absensi</span>
-                  <LogOut className="w-3.5 h-3.5 text-emerald-700" />
+                  <LogOut className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => handleOpenAdminModeModal('attendance')}
                   title="Masuk Admin Absensi untuk input absensi, ubah data & Pengaturan"
-                  className="btn-3d-secondary min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                  className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl sm:rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <KeyRound className="w-3.5 h-3.5 text-blue-600" />
+                  <KeyRound className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span className="sm:hidden">Admin</span>
                   <span className="hidden sm:inline">Admin Absensi</span>
                 </button>
               )}
@@ -643,8 +645,8 @@ function AppWorkspace() {
           </div>
         </header>
 
-        {/* Main Content (includes bottom safe clearance for mobile bottom nav) */}
-        <main className="flex-1 p-3 sm:p-5 lg:p-8 pb-[78px] lg:pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:pb-0 print:max-w-none print:m-0">
+        {/* Main Content (includes generous safe clearance for mobile floating dock) */}
+        <main className="flex-1 p-3 sm:p-5 lg:p-8 pb-[86px] lg:pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:pb-0 print:max-w-none print:m-0">
           {loadError && (
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800 flex items-center justify-between gap-4">
               <span>{loadError}</span>
@@ -798,111 +800,50 @@ function AppWorkspace() {
         </main>
       </div>
 
-      {/* Mobile Bottom Thumb-Zone Navigation Bar */}
+      {/* Mobile Floating Obsidian Glass Dock */}
       <nav
         aria-label="Navigasi cepat mobile"
-        className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)] lg:hidden pb-safe no-print"
+        className="fixed bottom-2 inset-x-2.5 sm:inset-x-4 max-w-md mx-auto z-40 rounded-2xl bg-[#0B1222]/95 text-slate-400 backdrop-blur-xl border border-slate-800/90 shadow-[0_14px_32px_-8px_rgba(2,6,23,0.52),0_1px_0_rgba(255,255,255,0.08)_inset] lg:hidden pb-safe no-print animate-mobile-dock"
       >
-        <div className="grid grid-cols-5 items-center h-[58px]">
-          <button
-            type="button"
-            onClick={() => handleGuardedNavigate('ringkasan')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer transition-colors ${
-              effectiveNav === 'ringkasan'
-                ? 'text-blue-700 font-semibold'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <span
-              className={`px-3 py-0.5 rounded-full transition-colors ${
-                effectiveNav === 'ringkasan' ? 'bg-blue-50' : ''
-              }`}
-            >
-              <LayoutDashboard className="w-[18px] h-[18px]" />
-            </span>
-            <span className="text-[10px] tracking-tight truncate">Beranda</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleGuardedNavigate('matriks')}
-            className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer transition-colors ${
-              effectiveNav === 'matriks'
-                ? 'text-blue-700 font-semibold'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <span
-              className={`relative px-3 py-0.5 rounded-full transition-colors ${
-                effectiveNav === 'matriks' ? 'bg-blue-50' : ''
-              }`}
-            >
-              <Table2 className="w-[18px] h-[18px]" />
-              {unloggedTodayCount > 0 && (
-                <span className="absolute -top-0.5 right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-500 text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
-                  {unloggedTodayCount > 9 ? '9+' : unloggedTodayCount}
-                </span>
-              )}
-            </span>
-            <span className="text-[10px] tracking-tight truncate">Matriks</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleGuardedNavigate('jadwal-shift')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer transition-colors ${
-              effectiveNav === 'jadwal-shift'
-                ? 'text-blue-700 font-semibold'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <span
-              className={`px-3 py-0.5 rounded-full transition-colors ${
-                effectiveNav === 'jadwal-shift' ? 'bg-blue-50' : ''
-              }`}
-            >
-              <Clock className="w-[18px] h-[18px]" />
-            </span>
-            <span className="text-[10px] tracking-tight truncate">Shift</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleGuardedNavigate('rekap')}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer transition-colors ${
-              effectiveNav === 'rekap'
-                ? 'text-blue-700 font-semibold'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <span
-              className={`px-3 py-0.5 rounded-full transition-colors ${
-                effectiveNav === 'rekap' ? 'bg-blue-50' : ''
-              }`}
-            >
-              <FileSpreadsheet className="w-[18px] h-[18px]" />
-            </span>
-            <span className="text-[10px] tracking-tight truncate">Rekap</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen(true)}
-            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer transition-colors ${
-              mobileMenuOpen ||
-              effectiveNav === 'jadwal-libur' ||
-              effectiveNav === 'surat-peringatan' ||
-              effectiveNav === 'panduan' ||
-              effectiveNav === 'log-aktivitas' ||
-              effectiveNav === 'keuangan' ||
-              effectiveNav === 'rekap-gaji' ||
-              effectiveNav === 'pengaturan'
-                ? 'text-blue-700 font-semibold'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <span
-              className={`px-3 py-0.5 rounded-full transition-colors ${
+        <div className="grid grid-cols-5 items-center h-[54px] px-1">
+          {[
+            {
+              id: 'ringkasan' as const,
+              label: 'Beranda',
+              icon: LayoutDashboard,
+              active: effectiveNav === 'ringkasan',
+              onClick: () => handleGuardedNavigate('ringkasan'),
+              badge: 0,
+            },
+            {
+              id: 'matriks' as const,
+              label: 'Matriks',
+              icon: Table2,
+              active: effectiveNav === 'matriks',
+              onClick: () => handleGuardedNavigate('matriks'),
+              badge: unloggedTodayCount,
+            },
+            {
+              id: 'jadwal-shift' as const,
+              label: 'Shift',
+              icon: Clock,
+              active: effectiveNav === 'jadwal-shift',
+              onClick: () => handleGuardedNavigate('jadwal-shift'),
+              badge: 0,
+            },
+            {
+              id: 'rekap' as const,
+              label: 'Rekap',
+              icon: FileSpreadsheet,
+              active: effectiveNav === 'rekap',
+              onClick: () => handleGuardedNavigate('rekap'),
+              badge: 0,
+            },
+            {
+              id: 'menu' as const,
+              label: 'Menu',
+              icon: Menu,
+              active:
                 mobileMenuOpen ||
                 effectiveNav === 'jadwal-libur' ||
                 effectiveNav === 'surat-peringatan' ||
@@ -910,15 +851,47 @@ function AppWorkspace() {
                 effectiveNav === 'log-aktivitas' ||
                 effectiveNav === 'keuangan' ||
                 effectiveNav === 'rekap-gaji' ||
-                effectiveNav === 'pengaturan'
-                  ? 'bg-blue-50'
-                  : ''
-              }`}
-            >
-              <Menu className="w-[18px] h-[18px]" />
-            </span>
-            <span className="text-[10px] tracking-tight truncate">Menu</span>
-          </button>
+                effectiveNav === 'pengaturan',
+              onClick: () => setMobileMenuOpen(true),
+              badge: 0,
+            },
+          ].map((item) => {
+            const NavIcon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={item.onClick}
+                className={`relative min-h-[46px] flex flex-col items-center justify-center gap-0.5 px-1 rounded-xl cursor-pointer transition-all active:scale-95 ${
+                  item.active
+                    ? 'text-white font-semibold'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {item.active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
+                  />
+                )}
+                <span
+                  className={`relative px-2.5 py-0.5 rounded-lg transition-colors ${
+                    item.active ? 'bg-blue-500/20 text-sky-300' : ''
+                  }`}
+                >
+                  <NavIcon className="w-[17px] h-[17px]" />
+                  {item.badge > 0 && (
+                    <span className="absolute -top-1 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-400 text-slate-950 font-mono text-[9px] font-extrabold flex items-center justify-center tabular-nums shadow-xs">
+                      {item.badge > 9 ? '9+' : item.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] tracking-tight truncate leading-none">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </nav>
 

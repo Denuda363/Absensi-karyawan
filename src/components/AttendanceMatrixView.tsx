@@ -127,6 +127,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   onRequestAttendanceAdmin,
 }) => {
   const [activeSubTab, setActiveSubTab] = useState<MatrixSubTab>('matriks');
+  const [mobileMatrixMode, setMobileMatrixMode] = useState<'kartu' | 'tabel'>('kartu');
+  const [mobileActiveDate, setMobileActiveDate] = useState<string>(getTodayDateStr());
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -197,6 +199,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
 
   const meta = useMemo(() => getMonthMetadata(selectedMonth), [selectedMonth]);
   const days = useMemo(() => getDaysInMonth(selectedMonth), [selectedMonth]);
+  const resolvedMobileDate = useMemo(() => {
+    if (days.includes(mobileActiveDate)) return mobileActiveDate;
+    const todayStr = getTodayDateStr();
+    if (days.includes(todayStr)) return todayStr;
+    return days[0] || todayStr;
+  }, [days, mobileActiveDate]);
   const monthHolidays = useMemo(
     () => getHolidaysInMonth(selectedMonth),
     [selectedMonth]
@@ -1830,6 +1838,290 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           </div>
         ) : (
           <div className="space-y-3 print:space-y-1.5">
+            {/* Mobile Matrix View Switcher: Ergonomic Daily Cards vs Full 31-Day Table */}
+            <div className="md:hidden no-print flex items-center justify-between gap-2 bg-slate-100 p-1 rounded-xl border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setMobileMatrixMode('kartu')}
+                className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  mobileMatrixMode === 'kartu'
+                    ? 'bg-[#0B1222] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                <span>Kartu Harian</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMatrixMode('tabel')}
+                className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                  mobileMatrixMode === 'tabel'
+                    ? 'bg-[#0B1222] text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Table2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Tabel Excel 31 Hari</span>
+              </button>
+            </div>
+
+            {/* Mobile Ergonomic Daily Card View (< md when mobileMatrixMode === 'kartu') */}
+            {mobileMatrixMode === 'kartu' && (
+              <div className="md:hidden no-print space-y-3">
+                {/* Horizontal Date Picker Strip */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-2.5 shadow-xs space-y-2">
+                  <div className="flex items-center justify-between gap-2 px-1">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-900 truncate">
+                        {getDayNameIndonesian(resolvedMobileDate)}, {Number(resolvedMobileDate.slice(8, 10))} {meta.monthName} {meta.year}
+                      </div>
+                      {monthHolidayMap.get(resolvedMobileDate) && (
+                        <div className="text-[11px] font-medium text-rose-700 truncate">
+                          Libur Nasional: {monthHolidayMap.get(resolvedMobileDate)?.name}
+                        </div>
+                      )}
+                    </div>
+                    {resolvedMobileDate !== getTodayDateStr() &&
+                      days.includes(getTodayDateStr()) && (
+                        <button
+                          type="button"
+                          onClick={() => setMobileActiveDate(getTodayDateStr())}
+                          className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          Hari Ini
+                        </button>
+                      )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                    {days.map((dateStr) => {
+                      const isSelected = dateStr === resolvedMobileDate;
+                      const isToday = dateStr === getTodayDateStr();
+                      const dayNum = Number(dateStr.slice(8, 10));
+                      const weekdayShort = getDayNameIndonesian(dateStr).slice(0, 3);
+                      const isSun = getDayOfWeekFromDateStr(dateStr) === 0;
+                      const holiday = monthHolidayMap.get(dateStr);
+
+                      return (
+                        <button
+                          key={dateStr}
+                          type="button"
+                          onClick={() => setMobileActiveDate(dateStr)}
+                          className={`touch-press min-w-[46px] min-h-[54px] px-2 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 border transition-all shrink-0 cursor-pointer ${
+                            isSelected
+                              ? 'bg-[#0B1222] text-white border-[#0B1222] shadow-sm'
+                              : holiday || isSun
+                              ? 'bg-rose-50/70 text-rose-800 border-rose-200 hover:bg-rose-100/70'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span
+                            className={`text-[10px] font-medium ${
+                              isSelected
+                                ? 'text-sky-300'
+                                : holiday || isSun
+                                ? 'text-rose-600'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {weekdayShort}
+                          </span>
+                          <span className="font-mono text-sm font-bold tabular-nums leading-none">
+                            {dayNum}
+                          </span>
+                          {isToday && (
+                            <span
+                              aria-hidden="true"
+                              className={`w-1.5 h-1.5 rounded-full mt-0.5 ${
+                                isSelected ? 'bg-sky-400' : 'bg-blue-600'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Employee Daily Attendance Touch Cards */}
+                <div className="space-y-2">
+                  {scopedEmployees.map((emp) => {
+                    const rec = recordMap.get(`${emp.id}__${resolvedMobileDate}`) ?? null;
+                    const scheduledOff = isEmployeeOffDay(emp, resolvedMobileDate);
+                    const cellKey = `${emp.id}__${resolvedMobileDate}`;
+                    const isSaving = savingCellKey === cellKey;
+                    const resolvedShift = rec?.shiftName
+                      ? resolveAttendanceShift(emp, settings?.shifts, rec.shiftName)
+                      : resolveEmployeeDefaultShiftForDate(
+                          emp,
+                          resolvedMobileDate,
+                          settings?.shifts
+                        );
+                    const shiftInfo = formatEmployeeShiftForDisplay(
+                      emp,
+                      resolvedMobileDate,
+                      settings?.shifts
+                    );
+                    const shiftDisplay = rec?.shiftName
+                      ? `${resolvedShift.shiftName} (${resolvedShift.shiftStart}–${resolvedShift.shiftEnd})`
+                      : shiftInfo.hasSchedule
+                      ? shiftInfo.label
+                      : 'Belum ada jadwal shift';
+
+                    const effectiveCode = rec
+                      ? statusToMatrixCode(rec.status)
+                      : scheduledOff.isOff
+                      ? 'L'
+                      : '';
+                    const colorPair =
+                      effectiveCode === 'H'
+                        ? matrixColors.hadir
+                        : effectiveCode === 'I'
+                        ? matrixColors.izin
+                        : effectiveCode === 'S'
+                        ? matrixColors.sakit
+                        : effectiveCode === 'A'
+                        ? matrixColors.alpha
+                        : effectiveCode === 'L'
+                        ? matrixColors.libur
+                        : null;
+
+                    const statusLabel = rec
+                      ? ATTENDANCE_STATUS_META[rec.status].label
+                      : scheduledOff.isOff
+                      ? 'Jadwal Libur'
+                      : 'Belum Dicatat';
+
+                    return (
+                      <div
+                        key={`mob-${emp.id}`}
+                        className={`bg-white border rounded-2xl p-3.5 shadow-xs space-y-2.5 transition-opacity ${
+                          isSaving ? 'opacity-65' : ''
+                        } ${
+                          rec?.status === 'terlambat'
+                            ? 'border-amber-200'
+                            : rec?.status === 'alpha'
+                            ? 'border-red-200'
+                            : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="min-w-0">
+                            <div className="font-display text-sm font-bold text-slate-900 truncate">
+                              {emp.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                              {emp.employeeCode} · {emp.department} · {shiftDisplay}
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 flex items-center gap-1.5">
+                            <span
+                              style={
+                                colorPair
+                                  ? {
+                                      backgroundColor: colorPair.bg,
+                                      color: colorPair.text,
+                                    }
+                                  : undefined
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap ${
+                                !colorPair
+                                  ? 'bg-slate-100 text-slate-600 border border-slate-200'
+                                  : 'border border-black/10'
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
+                        </div>
+
+                        {(rec?.checkIn || rec?.checkOut || rec?.notes || rec?.lateReason) && (
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg font-mono tabular-nums">
+                            {rec.checkIn && <span>Masuk: {rec.checkIn}</span>}
+                            {rec.checkOut && <span>Pulang: {rec.checkOut}</span>}
+                            {rec.overtimeHours > 0 && (
+                              <span className="text-blue-700 font-semibold">
+                                Lembur +{rec.overtimeHours}j
+                              </span>
+                            )}
+                            {(rec.lateReason || rec.notes) && (
+                              <span className="font-sans text-slate-500 truncate max-w-full">
+                                {rec.lateReason || rec.notes}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {isAttendanceAdmin && (
+                          <div className="flex items-center gap-1.5 pt-0.5">
+                            {(
+                              [
+                                { act: 'hadir' as const, code: 'H', title: 'Hadir', pair: matrixColors.hadir },
+                                { act: 'terlambat' as const, code: 'T', title: 'Terlambat', pair: matrixColors.terlambat },
+                                { act: 'izin' as const, code: 'I', title: 'Izin', pair: matrixColors.izin },
+                                { act: 'sakit' as const, code: 'S', title: 'Sakit', pair: matrixColors.sakit },
+                                { act: 'alpha' as const, code: 'A', title: 'Alpha', pair: matrixColors.alpha },
+                                { act: 'libur' as const, code: 'L', title: 'Libur', pair: matrixColors.libur },
+                              ]
+                            ).map((q) => {
+                              const isCurrent = rec?.status === q.act;
+                              return (
+                                <button
+                                  key={q.act}
+                                  type="button"
+                                  disabled={isSaving}
+                                  onClick={() =>
+                                    void handleDirectCellAction(
+                                      emp,
+                                      resolvedMobileDate,
+                                      rec,
+                                      q.act
+                                    )
+                                  }
+                                  title={`Tandai ${q.title}`}
+                                  style={
+                                    isCurrent
+                                      ? { backgroundColor: q.pair.bg, color: q.pair.text }
+                                      : undefined
+                                  }
+                                  className={`touch-press flex-1 min-h-[38px] rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
+                                    isCurrent
+                                      ? 'border-slate-700 ring-1 ring-slate-900/20 shadow-xs'
+                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {q.code}
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              disabled={isSaving}
+                              onClick={() => openCellEditor(emp, resolvedMobileDate, rec)}
+                              title="Edit jam, foto & keterangan lengkap"
+                              className="touch-press min-h-[38px] px-2.5 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div
+              className={
+                mobileMatrixMode === 'tabel'
+                  ? 'space-y-3 print:space-y-1.5'
+                  : 'hidden md:block print:block space-y-3 print:space-y-1.5'
+              }
+            >
             {/* Quick Direct Input Mode Bar inside Matrix Tab */}
             {isAttendanceAdmin && (
             <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 pb-1 no-print">
@@ -2693,6 +2985,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                   )}
                 </table>
               </div>
+            </div>
             </div>
           </div>
         )}

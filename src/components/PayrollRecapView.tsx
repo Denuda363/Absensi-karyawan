@@ -1376,9 +1376,9 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
           </div>
         </div>
 
-        {/* 4 3D KPI Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5">
+        {/* 4 3D KPI Summary Cards (Swipeable Snap Deck on Mobile) */}
+        <div className="flex overflow-x-auto snap-x snap-mandatory sm:grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 -mx-3 px-3 sm:mx-0 sm:px-0 pb-1 sm:pb-0 no-scrollbar">
+          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 min-w-[250px] sm:min-w-0 snap-start shrink-0">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Total Gaji Bersih (THP)</span>
               <span className="icon-cube-3d w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
@@ -1393,7 +1393,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
             </div>
           </Tilt3DCard>
 
-          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5">
+          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 min-w-[250px] sm:min-w-0 snap-start shrink-0">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Pendapatan Bruto</span>
               <span className="icon-cube-3d w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shrink-0">
@@ -1409,7 +1409,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
             </div>
           </Tilt3DCard>
 
-          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5">
+          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 min-w-[250px] sm:min-w-0 snap-start shrink-0">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Total Potongan</span>
               <span className="icon-cube-3d w-8 h-8 rounded-lg bg-gradient-to-br from-rose-500 to-red-700 text-white flex items-center justify-center shrink-0">
@@ -1424,7 +1424,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
             </div>
           </Tilt3DCard>
 
-          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5">
+          <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 min-w-[250px] sm:min-w-0 snap-start shrink-0">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
               <span>Progres Pembayaran</span>
               <span className="icon-cube-3d w-8 h-8 rounded-lg bg-gradient-to-br from-slate-700 to-slate-900 text-white flex items-center justify-center shrink-0">

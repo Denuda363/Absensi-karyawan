@@ -4062,9 +4062,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
       ) : (
         <>
-          {/* 2. 4-Column 3D KPI Summary Strip */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
-            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5">
+          {/* 2. 4-Column 3D KPI Summary Strip (Swipeable Snap Deck on Mobile) */}
+          <div className="flex overflow-x-auto snap-x snap-mandatory md:grid md:grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-4 -mx-3 px-3 md:mx-0 md:px-0 pb-1 md:pb-0 no-scrollbar">
+            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5 min-w-[260px] sm:min-w-[280px] md:min-w-0 snap-start shrink-0">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                 <span>Pendapatan ({periodLabel})</span>
                 <span className="icon-cube-3d w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
@@ -4090,7 +4090,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               </div>
             </Tilt3DCard>
 
-            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5">
+            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5 min-w-[260px] sm:min-w-[280px] md:min-w-0 snap-start shrink-0">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                 <span>Pengeluaran ({periodLabel})</span>
                 <span className="icon-cube-3d w-8 h-8 rounded-lg bg-gradient-to-br from-rose-500 to-red-700 text-white flex items-center justify-center shrink-0">
@@ -4116,7 +4116,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               </div>
             </Tilt3DCard>
 
-            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5">
+            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5 min-w-[260px] sm:min-w-[280px] md:min-w-0 snap-start shrink-0">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                 <span>
                   {periodMetrics.netBalance >= 0
@@ -4145,7 +4145,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
               </div>
             </Tilt3DCard>
 
-            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5">
+            <Tilt3DCard className="surface-3d rounded-2xl p-4 sm:p-5 space-y-2.5 min-w-[260px] sm:min-w-[280px] md:min-w-0 snap-start shrink-0">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                 <span>Total Saldo Kas &amp; Rekening</span>
                 <span className="icon-cube-3d w-8 h-8 rounded-lg bg-gradient-to-br from-slate-700 to-slate-900 text-white flex items-center justify-center shrink-0">
@@ -4298,78 +4298,78 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           {/* 4. Workspace Section: Dashboard Keuangan / Tab Kategori / Jurnal Transaksi / Kas, Rekening & Mutasi */}
           <section className="surface-3d rounded-2xl overflow-hidden">
             <div className="px-3 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 sm:gap-3">
-              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full xl:w-auto no-print">
+              <div className="flex overflow-x-auto no-scrollbar sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/70 w-full xl:w-auto no-print">
                 <button
                   type="button"
                   onClick={() => setLedgerTab('dashboard')}
-                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'dashboard'
                       ? 'bg-white text-blue-800 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Dashboard</span>
+                  <span>Dashboard</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLedgerTab('per-kategori')}
-                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'per-kategori'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Kategori ({categories.length})</span>
+                  <span>Kategori ({categories.length})</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLedgerTab('kronologis')}
-                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'kronologis'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span className="truncate">Jurnal ({filteredTransactions.length})</span>
+                  <span>Jurnal ({filteredTransactions.length})</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLedgerTab('perpindahan')}
-                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'perpindahan'
                       ? 'bg-white text-blue-800 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Kas &amp; Mutasi ({periodTransfers.length})</span>
+                  <span>Kas &amp; Mutasi ({periodTransfers.length})</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setLedgerTab('rekapan-obos')}
-                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'rekapan-obos'
                       ? 'bg-amber-400 text-slate-950 shadow-xs'
                       : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
                   }`}
                 >
                   <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Rekapan Obos ({obosSummary.totalEntryCount})</span>
+                  <span>Rekapan Obos ({obosSummary.totalEntryCount})</span>
                 </button>
                 {isSuperuser && effectiveWorkspace === 'all' && workspaceComparison && (
                   <button
                     type="button"
                     onClick={() => setLedgerTab('selisih')}
-                    className={`col-span-2 sm:col-span-1 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       ledgerTab === 'selisih'
                         ? 'bg-sky-700 text-white shadow-xs'
                         : 'text-sky-800 bg-sky-50 hover:bg-sky-100'
                     }`}
                   >
                     <Scale className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">
+                    <span>
                       Selisih Akun 1 vs 2 ({workspaceComparison.summaryCounts.totalDifferencesCount})
                     </span>
                   </button>

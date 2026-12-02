@@ -651,11 +651,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex no-print">
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-950/65 backdrop-blur-xs animate-mobile-backdrop"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 h-full">
+          <div className="relative z-10 h-full animate-mobile-drawer rounded-r-2xl overflow-hidden shadow-[16px_0_40px_rgba(2,6,23,0.5)]">
             {renderSidebarBody(false, true)}
           </div>
         </div>
