@@ -263,7 +263,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   // Transaction Form Modal
   const [txModalOpen, setTxModalOpen] = useState<boolean>(false);
   const [editingTx, setEditingTx] = useState<FinanceTransaction | null>(null);
-  const [txModalMode, setTxModalMode] = useState<'pendapatan' | 'pengeluaran' | 'kasbon'>('pengeluaran');
+  const [txModalMode, setTxModalMode] = useState<'pendapatan' | 'pengeluaran' | 'kasbon' | 'obos' | 'gaji'>('pengeluaran');
   const [txType, setTxType] = useState<FinanceTransactionType>('pengeluaran');
   const [txMethod, setTxMethod] = useState<FinancePaymentMethod>('cash');
   const [txDate, setTxDate] = useState<string>(getTodayDateStr());
@@ -302,23 +302,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [deletingObosTarget, setDeletingObosTarget] = useState<FinanceObosEntry | null>(null);
   const [deletingItem, setDeletingItem] = useState<boolean>(false);
 
-  // Rekapan Obos / Owner Form Modal & Filter
+  // Rekapan Obos / Owner State & Filter (input/edit integrated in Catat Transaksi Keuangan modal)
   const [obosFilterType, setObosFilterType] = useState<'all' | FinanceObosEntryType>('all');
-  const [obosModalOpen, setObosModalOpen] = useState<boolean>(false);
   const [editingObos, setEditingObos] = useState<FinanceObosEntry | null>(null);
   const [obosEntryType, setObosEntryType] = useState<FinanceObosEntryType>('masuk');
-  const [obosDate, setObosDate] = useState<string>(getTodayDateStr());
-  const [obosTitle, setObosTitle] = useState<string>('');
-  const [obosAmount, setObosAmount] = useState<number>(0);
-  const [obosNotes, setObosNotes] = useState<string>('');
   const [obosRecordInLedger, setObosRecordInLedger] = useState<boolean>(false);
   const [obosLedgerTxType, setObosLedgerTxType] = useState<FinanceTransactionType>('pendapatan');
-  const [obosMethod, setObosMethod] = useState<FinancePaymentMethod>('transfer');
-  const [obosAccountId, setObosAccountId] = useState<string>('');
   const [obosCategoryId, setObosCategoryId] = useState<string>('');
-  const [obosReferenceNo, setObosReferenceNo] = useState<string>('');
-  const [savingObos, setSavingObos] = useState<boolean>(false);
-  const [obosModalError, setObosModalError] = useState<string | null>(null);
 
   // Manage Accounts & Categories Modal
   const [manageModalOpen, setManageModalOpen] = useState<boolean>(false);
@@ -357,21 +347,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [restoring, setRestoring] = useState<boolean>(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Pay Employee Salary Modal (Bayar Gaji Karyawan)
-  const [salaryModalOpen, setSalaryModalOpen] = useState<boolean>(false);
+  // Integrated Bayar Gaji Karyawan state (inside Catat Transaksi Keuangan modal)
   const [salaryYearMonth, setSalaryYearMonth] = useState<string>(getCurrentYearMonth());
   const [salaryEmpId, setSalaryEmpId] = useState<string>('');
-  const [salaryDate, setSalaryDate] = useState<string>(getTodayDateStr());
-  const [salaryMethod, setSalaryMethod] = useState<FinancePaymentMethod>('transfer');
-  const [salaryAccountId, setSalaryAccountId] = useState<string>('');
-  const [salaryCategoryId, setSalaryCategoryId] = useState<string>('__auto_gaji__');
-  const [salaryAmount, setSalaryAmount] = useState<number>(0);
-  const [salaryTitle, setSalaryTitle] = useState<string>('');
-  const [salaryReferenceNo, setSalaryReferenceNo] = useState<string>('');
-  const [salaryNotes, setSalaryNotes] = useState<string>('');
   const [salaryMarkPaid, setSalaryMarkPaid] = useState<boolean>(true);
-  const [savingSalary, setSavingSalary] = useState<boolean>(false);
-  const [salaryModalError, setSalaryModalError] = useState<string | null>(null);
 
   const handleApiError = useCallback(
     (err: unknown, fallback: string) => {
@@ -2083,6 +2062,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
 
     setEditingTx(null);
+    setEditingObos(null);
     setTxModalMode(defaultType);
     setTxType(defaultType);
     setTxMethod(chosenMethod);
@@ -2103,6 +2083,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setKasbonEmpId(activeEmployees[0]?.id || '');
     setKasbonPayrollMonth(periodMode === 'month' ? selectedMonth : getCurrentYearMonth());
     setKasbonSyncPayroll(true);
+    setObosEntryType('masuk');
+    setObosRecordInLedger(false);
+    setObosLedgerTxType('pendapatan');
+    setObosCategoryId('');
     setTxModalError(null);
     setTxModalOpen(true);
   };
@@ -2120,6 +2104,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       tx.method === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
     );
     setEditingTx(tx);
+    setEditingObos(null);
     setTxModalMode(tx.type);
     setTxType(tx.type);
     setTxMethod(tx.method);
@@ -2136,8 +2121,36 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     setTxModalOpen(true);
   };
 
-  const handleTxModeSwitch = (nextMode: 'pendapatan' | 'pengeluaran' | 'kasbon') => {
+  const handleTxModeSwitch = (
+    nextMode: 'pendapatan' | 'pengeluaran' | 'kasbon' | 'obos' | 'gaji'
+  ) => {
     setTxModalError(null);
+    if (nextMode === 'gaji') {
+      if (!payrollOverview) {
+        void loadPayrollOverview();
+      }
+      const defaultYm =
+        salaryYearMonth || (periodMode === 'month' ? selectedMonth : getCurrentYearMonth());
+      const calcMap = computeSalaryMapForMonth(defaultYm);
+      const chosenEmpId =
+        salaryEmpId && activeEmployees.some((e) => e.id === salaryEmpId)
+          ? salaryEmpId
+          : activeEmployees.find((e) => calcMap.get(e.id)?.status !== 'dibayar')?.id ||
+            activeEmployees[0]?.id ||
+            '';
+      const matchedSalaryCat = mutationExpenseCategories.find(
+        (c) => c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
+      );
+      setTxModalMode('gaji');
+      setTxType('pengeluaran');
+      setSalaryYearMonth(defaultYm);
+      setSalaryEmpId(chosenEmpId);
+      setTxCategoryId(matchedSalaryCat?.id || '__auto_gaji__');
+      setSalaryMarkPaid(true);
+      applySalaryDefaults(chosenEmpId, defaultYm, calcMap);
+      return;
+    }
+
     if (nextMode === 'kasbon') {
       if (!payrollOverview) {
         void loadPayrollOverview();
@@ -2150,21 +2163,58 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       setTxType(nextType);
       setKasbonEmpId(chosenEmpId);
       setTxCategoryId(resolveKasbonCategoryId(kasbonDirection, mutationCategories));
-      if (!txTitleDirty || !txTitle.trim()) {
+      if (!txTitleDirty || !txTitle.trim() || txModalMode === 'gaji') {
         setTxTitle(emp ? buildKasbonDefaultTitle(kasbonDirection, emp.name) : '');
         setTxTitleDirty(false);
       }
       return;
     }
 
+    if (nextMode === 'obos') {
+      setTxModalMode('obos');
+      const nextDefaultLedgerType: FinanceTransactionType =
+        obosEntryType === 'masuk' ? 'pendapatan' : 'pengeluaran';
+      setObosLedgerTxType(nextDefaultLedgerType);
+      const matchingCats = mutationCategories.filter((c) => c.type === nextDefaultLedgerType);
+      const preferredCat = matchingCats.find((c) => {
+        const lower = c.name.toLowerCase();
+        if (obosEntryType === 'cicilan') return /cicil|angsuran|kredit|operasional/.test(lower);
+        return /pinjam|obos|kasbon|piutang|hutang|lainnya/.test(lower);
+      });
+      setObosCategoryId(preferredCat?.id || matchingCats[0]?.id || '');
+      if (!txAccountId) {
+        const chosenMethod: FinancePaymentMethod =
+          mutationBankAccounts.length > 0 ? 'transfer' : 'cash';
+        setTxMethod(chosenMethod);
+        setTxAccountId(
+          (chosenMethod === 'cash'
+            ? mutationCashAccounts[0]?.id
+            : mutationBankAccounts[0]?.id) ||
+            mutationAccounts[0]?.id ||
+            ''
+        );
+      }
+      if (!txTitleDirty) {
+        setTxTitle('');
+      }
+      return;
+    }
+
+    const wasSpecialAutoMode = txModalMode === 'gaji' || txModalMode === 'kasbon';
     setTxModalMode(nextMode);
     setTxType(nextMode);
     const matching = mutationCategories.filter((c) => c.type === nextMode);
-    if (txCategoryId === '__auto_kasbon__' || !matching.some((c) => c.id === txCategoryId)) {
+    if (
+      txCategoryId === '__auto_kasbon__' ||
+      txCategoryId === '__auto_gaji__' ||
+      !matching.some((c) => c.id === txCategoryId)
+    ) {
       setTxCategoryId(matching[0]?.id || '');
     }
-    if (!txTitleDirty) {
-      setTxTitle('');
+    if (!txTitleDirty || wasSpecialAutoMode) {
+      if (!txTitleDirty) {
+        setTxTitle('');
+      }
     }
   };
 
@@ -2210,8 +2260,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         ? accounts.filter((a) => (a.workspaceId || 'akun_1') === nextWs)
         : accounts;
     if (txModalOpen) {
-      if (!editingTx && txModalMode === 'kasbon') {
+      if (!editingTx && !editingObos && txModalMode === 'kasbon') {
         setTxCategoryId(resolveKasbonCategoryId(kasbonDirection, wsCats));
+      } else if (!editingTx && !editingObos && txModalMode === 'gaji') {
+        const expCats = wsCats.filter((c) => c.type === 'pengeluaran');
+        const matchedSalaryCat = expCats.find(
+          (c) => c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
+        );
+        setTxCategoryId(matchedSalaryCat?.id || '__auto_gaji__');
+      } else if (!editingTx && (editingObos || txModalMode === 'obos')) {
+        const obosCats = wsCats.filter((c) => c.type === obosLedgerTxType);
+        setObosCategoryId(obosCats[0]?.id || '');
       } else {
         const cats = wsCats.filter((c) => c.type === txType);
         setTxCategoryId(cats[0]?.id || '');
@@ -2219,18 +2278,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const accs = wsAccs.filter((a) =>
         txMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
       );
-      setTxAccountId(accs[0]?.id || '');
-    }
-    if (salaryModalOpen) {
-      const expCats = wsCats.filter((c) => c.type === 'pengeluaran');
-      const matchedSalaryCat = expCats.find(
-        (c) => c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
-      );
-      setSalaryCategoryId(matchedSalaryCat?.id || '__auto_gaji__');
-      const accs = wsAccs.filter((a) =>
-        salaryMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
-      );
-      setSalaryAccountId(accs[0]?.id || wsAccs[0]?.id || '');
+      setTxAccountId(accs[0]?.id || wsAccs[0]?.id || '');
     }
     if (transferModalOpen) {
       const cashList = wsAccs.filter((a) => a.kind === 'cash');
@@ -2245,14 +2293,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         setTrFromAccountId(bankList[0]?.id || wsAccs[0]?.id || '');
         setTrToAccountId(bankList[1]?.id || bankList[0]?.id || '');
       }
-    }
-    if (obosModalOpen) {
-      const accs = wsAccs.filter((a) =>
-        obosMethod === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
-      );
-      setObosAccountId(accs[0]?.id || wsAccs[0]?.id || '');
-      const cats = wsCats.filter((c) => c.type === obosLedgerTxType);
-      setObosCategoryId(cats[0]?.id || '');
     }
   };
 
@@ -2482,25 +2522,28 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const bankList = wsAccs.filter((a) => a.kind === 'rekening');
       const cashList = wsAccs.filter((a) => a.kind === 'cash');
       const chosenMethod: FinancePaymentMethod = bankList.length > 0 ? 'transfer' : 'cash';
-      setObosMethod(chosenMethod);
-      setObosAccountId((chosenMethod === 'cash' ? cashList[0]?.id : bankList[0]?.id) || wsAccs[0]?.id || '');
+      setTxMethod(chosenMethod);
+      setTxAccountId((chosenMethod === 'cash' ? cashList[0]?.id : bankList[0]?.id) || wsAccs[0]?.id || '');
     },
     [accounts, categories, effectiveWorkspace]
   );
 
   const openCreateObosModal = (presetType: FinanceObosEntryType = 'masuk') => {
     const wsTarget: FinanceWorkspaceId = effectiveMutationWorkspace;
+    setEditingTx(null);
     setEditingObos(null);
+    setTxModalMode('obos');
     setObosEntryType(presetType);
-    setObosDate(getTodayDateStr());
-    setObosTitle('');
-    setObosAmount(0);
-    setObosNotes('');
+    setTxDate(getTodayDateStr());
+    setTxTitle('');
+    setTxTitleDirty(false);
+    setTxAmount(0);
+    setTxNotes('');
     setObosRecordInLedger(false);
-    setObosReferenceNo('');
-    setObosModalError(null);
+    setTxReferenceNo('');
+    setTxModalError(null);
     applyObosTypeDefaults(presetType, wsTarget);
-    setObosModalOpen(true);
+    setTxModalOpen(true);
   };
 
   const openEditObosModal = (entry: FinanceObosEntry) => {
@@ -2508,73 +2551,69 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     if (effectiveWorkspace === 'all') {
       setTargetMutationWorkspace(wsTarget);
     }
+    setEditingTx(null);
     setEditingObos(entry);
+    setTxModalMode('obos');
     setObosEntryType(entry.entryType);
-    setObosDate(entry.date);
-    setObosTitle(entry.title);
-    setObosAmount(entry.amount);
-    setObosNotes(entry.notes);
+    setTxDate(entry.date);
+    setTxTitle(entry.title);
+    setTxTitleDirty(true);
+    setTxAmount(entry.amount);
+    setTxNotes(entry.notes);
     setObosRecordInLedger(false);
-    setObosReferenceNo('');
-    setObosModalError(null);
+    setTxReferenceNo('');
+    setTxModalError(null);
     applyObosTypeDefaults(entry.entryType, wsTarget);
-    setObosModalOpen(true);
+    setTxModalOpen(true);
   };
 
-  const handleSaveObosEntry = async (e: React.FormEvent) => {
+  const handleSaveTransaction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!obosTitle.trim() || obosAmount <= 0) {
-      setObosModalError('Keterangan dan nominal lebih dari Rp 0 wajib diisi.');
-      return;
-    }
-    if (!editingObos && obosRecordInLedger && !obosAccountId) {
-      setObosModalError('Pilih Kas Tunai atau Rekening Bank jika ikut dicatat ke Buku Kas.');
-      return;
-    }
-    setSavingObos(true);
-    setObosModalError(null);
-    setErrorMessage(null);
-    setBannerMessage(null);
-    const targetWs: FinanceWorkspaceId = editingObos
-      ? editingObos.workspaceId || effectiveMutationWorkspace
-      : effectiveMutationWorkspace;
+    const isObosMode = Boolean(editingObos) || (!editingTx && txModalMode === 'obos');
+    const isKasbonMode = !editingTx && !editingObos && txModalMode === 'kasbon';
+    const isGajiMode = !editingTx && !editingObos && txModalMode === 'gaji';
+    setTxModalError(null);
 
-    try {
-      if (editingObos) {
-        const updated = await updateFinanceObosEntry(adminToken, editingObos.id, {
-          entryType: obosEntryType,
-          date: obosDate,
-          title: obosTitle.trim(),
-          amount: Math.round(obosAmount),
-          notes: obosNotes.trim(),
-          workspaceId: targetWs,
+    if (isGajiMode) {
+      if (!salaryEmpId) {
+        const msg = 'Pilih karyawan yang akan dibayarkan gajinya.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+        return;
+      }
+      if (!txAccountId) {
+        const msg = 'Pilih sumber Kas Tunai atau Rekening Bank perusahaan.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+        return;
+      }
+      if (!txAmount || txAmount <= 0) {
+        const msg = 'Nominal gaji yang dibayarkan harus lebih dari Rp 0.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+        return;
+      }
+
+      setSavingTx(true);
+      setErrorMessage(null);
+      setBannerMessage(null);
+      try {
+        const result = await payEmployeeSalaryFromFinance(adminToken, {
+          employeeId: salaryEmpId,
+          yearMonth: salaryYearMonth,
+          date: txDate,
+          method: txMethod,
+          accountId: txAccountId,
+          categoryId:
+            txCategoryId && txCategoryId !== '__auto_gaji__' ? txCategoryId : undefined,
+          title: txTitle.trim() || undefined,
+          referenceNo: txReferenceNo.trim() || undefined,
+          amount: Math.round(txAmount),
+          notes: txNotes.trim() || undefined,
+          markPayrollPaid: salaryMarkPaid,
+          workspaceId: effectiveMutationWorkspace,
         });
-        setFinanceData((prev) =>
-          prev
-            ? {
-                ...prev,
-                obosEntries: (prev.obosEntries ?? []).map((item) =>
-                  item.id === updated.id ? updated : item
-                ),
-              }
-            : prev
-        );
-        setBannerMessage(`Entri rekapan obos "${updated.title}" berhasil diperbarui.`);
-      } else {
-        const result = await createFinanceObosEntry(adminToken, {
-          entryType: obosEntryType,
-          date: obosDate,
-          title: obosTitle.trim(),
-          amount: Math.round(obosAmount),
-          notes: obosNotes.trim(),
-          recordInLedger: obosRecordInLedger,
-          ledgerTxType: obosRecordInLedger ? obosLedgerTxType : undefined,
-          method: obosRecordInLedger ? obosMethod : undefined,
-          accountId: obosRecordInLedger ? obosAccountId : undefined,
-          categoryId: obosRecordInLedger && obosCategoryId ? obosCategoryId : undefined,
-          referenceNo: obosRecordInLedger ? obosReferenceNo.trim() : undefined,
-          workspaceId: targetWs,
-        });
+
         setFinanceData((prev) =>
           prev
             ? {
@@ -2582,41 +2621,149 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 categories: result.categoryCreated
                   ? [...prev.categories, result.categoryCreated]
                   : prev.categories,
-                transactions: result.transaction
-                  ? [...prev.transactions, result.transaction]
-                  : prev.transactions,
-                obosEntries: [...(prev.obosEntries ?? []), result.entry],
+                transactions: [...prev.transactions, result.transaction],
               }
             : prev
         );
+        if (effectiveWorkspace === 'all') {
+          void loadFinanceData({ silent: true });
+        }
+
+        if (result.payrollStatus) {
+          const updatedStatus = result.payrollStatus;
+          setPayrollOverview((prev) => {
+            if (!prev) return prev;
+            const idx = prev.statuses.findIndex(
+              (s) =>
+                s.employeeId === updatedStatus.employeeId &&
+                s.yearMonth === updatedStatus.yearMonth
+            );
+            const nextStatuses = [...prev.statuses];
+            if (idx >= 0) nextStatuses[idx] = updatedStatus;
+            else nextStatuses.push(updatedStatus);
+            return { ...prev, statuses: nextStatuses };
+          });
+        }
+
+        const empName =
+          activeEmployees.find((emp) => emp.id === salaryEmpId)?.name || 'Karyawan';
         setBannerMessage(
-          `Rekapan Obos "${result.entry.title}" (${formatRupiah(result.entry.amount)}) berhasil disimpan${
-            result.transaction ? ` & tercatat di ${result.transaction.bankAccount}` : ''
+          `Pembayaran gaji ${empName} (${formatIndonesianMonth(
+            salaryYearMonth
+          )}) sebesar ${formatRupiah(result.transaction.amount)} tercatat di Pengeluaran${
+            result.payrollStatus ? ' & status Rekap Gaji ditandai Dibayar' : ''
           }.`
         );
+        setTxModalOpen(false);
+      } catch (err) {
+        if (err instanceof AdminModeUnauthorizedError) {
+          onExitAdminMode();
+          return;
+        }
+        const msg =
+          err instanceof Error ? err.message : 'Gagal menyimpan pembayaran gaji karyawan.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+      } finally {
+        setSavingTx(false);
       }
-      if (effectiveWorkspace === 'all') {
-        void loadFinanceData({ silent: true });
-      }
-      setLedgerTab('rekapan-obos');
-      setObosModalOpen(false);
-    } catch (err) {
-      if (err instanceof AdminModeUnauthorizedError) {
-        onExitAdminMode();
+      return;
+    }
+
+    if (isObosMode) {
+      if (!txTitle.trim() || txAmount <= 0) {
+        const msg = 'Keterangan dan nominal lebih dari Rp 0 wajib diisi.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
         return;
       }
-      setObosModalError(
-        err instanceof Error ? err.message : 'Gagal menyimpan entri rekapan obos.'
-      );
-    } finally {
-      setSavingObos(false);
-    }
-  };
+      if (!editingObos && obosRecordInLedger && !txAccountId) {
+        const msg = 'Pilih Kas Tunai atau Rekening Bank jika ikut dicatat ke Buku Kas.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+        return;
+      }
+      setSavingTx(true);
+      setErrorMessage(null);
+      setBannerMessage(null);
+      const targetWs: FinanceWorkspaceId = editingObos
+        ? editingObos.workspaceId || effectiveMutationWorkspace
+        : effectiveMutationWorkspace;
 
-  const handleSaveTransaction = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const isKasbonMode = !editingTx && txModalMode === 'kasbon';
-    setTxModalError(null);
+      try {
+        if (editingObos) {
+          const updated = await updateFinanceObosEntry(adminToken, editingObos.id, {
+            entryType: obosEntryType,
+            date: txDate,
+            title: txTitle.trim(),
+            amount: Math.round(txAmount),
+            notes: txNotes.trim(),
+            workspaceId: targetWs,
+          });
+          setFinanceData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  obosEntries: (prev.obosEntries ?? []).map((item) =>
+                    item.id === updated.id ? updated : item
+                  ),
+                }
+              : prev
+          );
+          setBannerMessage(`Entri rekapan obos "${updated.title}" berhasil diperbarui.`);
+        } else {
+          const result = await createFinanceObosEntry(adminToken, {
+            entryType: obosEntryType,
+            date: txDate,
+            title: txTitle.trim(),
+            amount: Math.round(txAmount),
+            notes: txNotes.trim(),
+            recordInLedger: obosRecordInLedger,
+            ledgerTxType: obosRecordInLedger ? obosLedgerTxType : undefined,
+            method: obosRecordInLedger ? txMethod : undefined,
+            accountId: obosRecordInLedger ? txAccountId : undefined,
+            categoryId: obosRecordInLedger && obosCategoryId ? obosCategoryId : undefined,
+            referenceNo: obosRecordInLedger ? txReferenceNo.trim() : undefined,
+            workspaceId: targetWs,
+          });
+          setFinanceData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  categories: result.categoryCreated
+                    ? [...prev.categories, result.categoryCreated]
+                    : prev.categories,
+                  transactions: result.transaction
+                    ? [...prev.transactions, result.transaction]
+                    : prev.transactions,
+                  obosEntries: [...(prev.obosEntries ?? []), result.entry],
+                }
+              : prev
+          );
+          setBannerMessage(
+            `Rekapan Obos "${result.entry.title}" (${formatRupiah(result.entry.amount)}) berhasil disimpan${
+              result.transaction ? ` & tercatat di ${result.transaction.bankAccount}` : ''
+            }.`
+          );
+        }
+        if (effectiveWorkspace === 'all') {
+          void loadFinanceData({ silent: true });
+        }
+        setLedgerTab('rekapan-obos');
+        setTxModalOpen(false);
+      } catch (err) {
+        if (err instanceof AdminModeUnauthorizedError) {
+          onExitAdminMode();
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Gagal menyimpan entri rekapan obos.';
+        setTxModalError(msg);
+        setErrorMessage(msg);
+      } finally {
+        setSavingTx(false);
+      }
+      return;
+    }
 
     if (isKasbonMode) {
       if (!kasbonEmpId) {
@@ -2794,7 +2941,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   };
 
-  // Pay Employee Salary Modal Helpers
+  // Integrated Bayar Gaji Karyawan Helpers (inside Catat Transaksi Keuangan)
   const applySalaryDefaults = useCallback(
     (empId: string, ym: string, calcMap: Map<string, EmployeePayrollCalculation>) => {
       const emp = activeEmployees.find((e) => e.id === empId);
@@ -2807,12 +2954,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           : 'cash';
       const accList =
         preferredMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts;
-      setSalaryMethod(preferredMethod);
-      setSalaryAccountId(accList[0]?.id || mutationAccounts[0]?.id || '');
-      setSalaryAmount(calc?.netSalary ?? 0);
-      setSalaryTitle(
+      setTxMethod(preferredMethod);
+      setTxAccountId(accList[0]?.id || mutationAccounts[0]?.id || '');
+      setTxAmount(calc?.netSalary ?? 0);
+      setTxTitle(
         emp ? `Pembayaran Gaji ${formatIndonesianMonth(ym)} — ${emp.name}` : ''
       );
+      setTxTitleDirty(false);
       if (calc?.profile.paymentMethod === 'transfer' && calc.profile.bankName) {
         const destInfo = [
           calc.profile.bankName,
@@ -2821,9 +2969,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         ]
           .filter(Boolean)
           .join(' ');
-        setSalaryNotes(`Transfer gaji ke ${destInfo}`);
+        setTxNotes(`Transfer gaji ke ${destInfo}`);
       } else {
-        setSalaryNotes(
+        setTxNotes(
           emp ? `Pembayaran gaji ${emp.name} periode ${formatIndonesianMonth(ym)}` : ''
         );
       }
@@ -2831,139 +2979,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     [activeEmployees, mutationAccounts, mutationBankAccounts, mutationCashAccounts]
   );
 
-  const openPaySalaryModal = (presetEmpId?: string) => {
-    if (!payrollOverview) {
-      void loadPayrollOverview();
-    }
-    const defaultYm = periodMode === 'month' ? selectedMonth : getCurrentYearMonth();
-    const calcMap = computeSalaryMapForMonth(defaultYm);
-    const chosenEmpId =
-      presetEmpId && activeEmployees.some((e) => e.id === presetEmpId)
-        ? presetEmpId
-        : activeEmployees.find((e) => calcMap.get(e.id)?.status !== 'dibayar')?.id ||
-          activeEmployees[0]?.id ||
-          '';
-    const matchedSalaryCat = mutationExpenseCategories.find(
-      (c) => c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
-    );
-
-    setSalaryYearMonth(defaultYm);
-    setSalaryEmpId(chosenEmpId);
-    setSalaryDate(getTodayDateStr());
-    setSalaryCategoryId(matchedSalaryCat?.id || '__auto_gaji__');
-    setSalaryReferenceNo('');
-    setSalaryMarkPaid(true);
-    setSalaryModalError(null);
-    applySalaryDefaults(chosenEmpId, defaultYm, calcMap);
-    setSalaryModalOpen(true);
-  };
-
   const handleSalaryEmployeeOrMonthChange = (nextEmpId: string, nextYm: string) => {
     const calcMap = computeSalaryMapForMonth(nextYm);
     setSalaryEmpId(nextEmpId);
     setSalaryYearMonth(nextYm);
-    setSalaryModalError(null);
+    setTxModalError(null);
     applySalaryDefaults(nextEmpId, nextYm, calcMap);
-  };
-
-  const handleSalaryMethodSwitch = (nextMethod: FinancePaymentMethod) => {
-    setSalaryMethod(nextMethod);
-    const accList = nextMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts;
-    if (!accList.some((a) => a.id === salaryAccountId)) {
-      setSalaryAccountId(accList[0]?.id || '');
-    }
-  };
-
-  const handleSubmitPaySalary = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!salaryEmpId) {
-      setSalaryModalError('Pilih karyawan yang akan dibayarkan gajinya.');
-      return;
-    }
-    if (!salaryAccountId) {
-      setSalaryModalError('Pilih sumber Kas Tunai atau Rekening Bank perusahaan.');
-      return;
-    }
-    if (!salaryAmount || salaryAmount <= 0) {
-      setSalaryModalError('Nominal gaji yang dibayarkan harus lebih dari Rp 0.');
-      return;
-    }
-
-    setSavingSalary(true);
-    setSalaryModalError(null);
-    setErrorMessage(null);
-    setBannerMessage(null);
-    try {
-      const result = await payEmployeeSalaryFromFinance(adminToken, {
-        employeeId: salaryEmpId,
-        yearMonth: salaryYearMonth,
-        date: salaryDate,
-        method: salaryMethod,
-        accountId: salaryAccountId,
-        categoryId:
-          salaryCategoryId && salaryCategoryId !== '__auto_gaji__'
-            ? salaryCategoryId
-            : undefined,
-        title: salaryTitle.trim() || undefined,
-        referenceNo: salaryReferenceNo.trim() || undefined,
-        amount: Math.round(salaryAmount),
-        notes: salaryNotes.trim() || undefined,
-        markPayrollPaid: salaryMarkPaid,
-        workspaceId: effectiveMutationWorkspace,
-      });
-
-      setFinanceData((prev) =>
-        prev
-          ? {
-              ...prev,
-              categories: result.categoryCreated
-                ? [...prev.categories, result.categoryCreated]
-                : prev.categories,
-              transactions: [...prev.transactions, result.transaction],
-            }
-          : prev
-      );
-      if (effectiveWorkspace === 'all') {
-        void loadFinanceData({ silent: true });
-      }
-
-      if (result.payrollStatus) {
-        const updatedStatus = result.payrollStatus;
-        setPayrollOverview((prev) => {
-          if (!prev) return prev;
-          const idx = prev.statuses.findIndex(
-            (s) =>
-              s.employeeId === updatedStatus.employeeId &&
-              s.yearMonth === updatedStatus.yearMonth
-          );
-          const nextStatuses = [...prev.statuses];
-          if (idx >= 0) nextStatuses[idx] = updatedStatus;
-          else nextStatuses.push(updatedStatus);
-          return { ...prev, statuses: nextStatuses };
-        });
-      }
-
-      const empName =
-        activeEmployees.find((e) => e.id === salaryEmpId)?.name || 'Karyawan';
-      setBannerMessage(
-        `Pembayaran gaji ${empName} (${formatIndonesianMonth(
-          salaryYearMonth
-        )}) sebesar ${formatRupiah(result.transaction.amount)} tercatat di Pengeluaran${
-          result.payrollStatus ? ' & status Rekap Gaji ditandai Dibayar' : ''
-        }.`
-      );
-      setSalaryModalOpen(false);
-    } catch (err) {
-      if (err instanceof AdminModeUnauthorizedError) {
-        onExitAdminMode();
-        return;
-      }
-      setSalaryModalError(
-        err instanceof Error ? err.message : 'Gagal menyimpan pembayaran gaji karyawan.'
-      );
-    } finally {
-      setSavingSalary(false);
-    }
   };
 
   // Internal Transfer Modal Helpers
@@ -3595,6 +3616,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       ? kasbonDirection === 'pelunasan'
         ? 'pendapatan'
         : 'pengeluaran'
+      : !editingTx && txModalMode === 'gaji'
+      ? 'pengeluaran'
       : txType;
   const modalCategories = useMemo(
     () => mutationCategories.filter((c) => c.type === effectiveTxModalType),
@@ -3669,9 +3692,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5 sm:space-y-6">
       {/* 1. Executive Finance 3D Command Banner */}
-      <div className="surface-3d-dark rounded-2xl p-4 sm:p-5 text-white relative overflow-hidden no-print">
+      <div className="surface-3d-dark rounded-2xl p-3.5 sm:p-5 text-white relative overflow-hidden no-print">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-24 -right-20 w-72 h-72 rounded-full bg-emerald-500/15 blur-3xl"
@@ -3681,68 +3704,59 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
           className="pointer-events-none absolute -bottom-24 -left-16 w-64 h-64 rounded-full bg-blue-500/10 blur-3xl"
         />
 
-        <div className="relative space-y-3.5">
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-            <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-              <div className="icon-cube-3d w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
-                <Landmark className="w-5 h-5" />
+        <div className="relative space-y-3 sm:space-y-3.5">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3 sm:gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="icon-cube-3d w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
+                <Landmark className="w-4 h-4 sm:w-5 sm:h-5" />
               </div>
-              <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-300">
+              <div className="space-y-0.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-medium text-slate-300">
                   <span className="text-emerald-300 font-semibold">
                     {effectiveWorkspace === 'all'
-                      ? 'Gabungan Akun 1 + Akun 2'
+                      ? 'Gabungan Akun 1 + 2'
                       : getWorkspaceLabel(effectiveWorkspace)}
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span>Periode {periodLabel}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-sky-300">
+                  <span>{periodLabel}</span>
+                  <span className="hidden sm:inline" aria-hidden="true">·</span>
+                  <span className="hidden sm:inline font-mono tabular-nums text-sky-300">
                     {accounts.length} kas/rekening · {categories.length} kategori
                   </span>
                 </div>
-                <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight">
+                <h2 className="font-display text-sm sm:text-xl font-bold text-white tracking-tight truncate">
                   {effectiveWorkspace === 'all'
-                    ? 'Pengelolaan Keuangan Perusahaan (Semua Akun)'
+                    ? 'Keuangan Perusahaan (Semua Akun)'
                     : effectiveWorkspace === 'akun_2'
-                      ? `Pengelolaan Keuangan — ${ws2Config.name}`
-                      : `Pengelolaan Keuangan — ${ws1Config.name}`}
+                      ? `Keuangan — ${ws2Config.name}`
+                      : `Keuangan — ${ws1Config.name}`}
                 </h2>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full xl:w-auto shrink-0">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full xl:w-auto shrink-0">
               <button
                 type="button"
                 onClick={() => openCreateTxModal('pendapatan', 'transfer')}
-                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+                className="px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Catat Pendapatan</span>
+                <span className="truncate">Pendapatan</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => openCreateTxModal('pengeluaran', 'cash')}
-                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 shadow-[0_2px_0_#9f1239,0_6px_12px_-4px_rgba(225,29,72,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+                className="px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 shadow-[0_2px_0_#9f1239,0_6px_12px_-4px_rgba(225,29,72,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Input Pengeluaran</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openPaySalaryModal()}
-                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 shadow-[0_2px_0_#3730a3,0_6px_12px_-4px_rgba(79,70,229,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
-              >
-                <Banknote className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Bayar Gaji Karyawan</span>
+                <span className="truncate">Pengeluaran</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => openTransferModal('cash-to-bank')}
-                className="btn-3d-primary px-3 sm:px-3.5 py-2 text-xs font-semibold text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="btn-3d-primary px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Pindah Dana</span>
@@ -3750,31 +3764,22 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => openCreateObosModal('masuk')}
-                className="px-3 sm:px-3.5 py-2 text-xs font-semibold text-slate-950 bg-gradient-to-b from-amber-300 to-amber-400 hover:from-amber-200 hover:to-amber-300 shadow-[0_2px_0_#b45309,0_6px_12px_-4px_rgba(245,158,11,0.35)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
-              >
-                <ClipboardList className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Rekapan Obos</span>
-              </button>
-
-              <button
-                type="button"
                 onClick={() => openManageModal('rekening')}
-                className="col-span-2 sm:col-span-1 px-3 sm:px-3.5 py-2 text-xs font-semibold text-slate-100 bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
+                className="px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-slate-100 bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
                 <FolderCog className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">Rekening &amp; Kategori</span>
+                <span className="truncate">Rekening</span>
               </button>
             </div>
           </div>
 
           {isSuperuser && (
-            <div className="pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/80">
+            <div className="pt-2.5 sm:pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
+              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-700/80 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={() => handleSelectWorkspace('akun_1')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors truncate cursor-pointer ${
                     effectiveWorkspace === 'akun_1'
                       ? 'bg-emerald-600 text-white shadow-xs'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -3785,44 +3790,44 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => handleSelectWorkspace('akun_2')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 truncate cursor-pointer ${
                     effectiveWorkspace === 'akun_2'
                       ? 'bg-indigo-600 text-white shadow-xs'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
                   }`}
                 >
-                  <span>{ws2Config.name}</span>
+                  <span className="truncate">{ws2Config.name}</span>
                   {!fin2Enabled && (
-                    <span className="px-1.5 py-0.5 text-[10px] rounded bg-slate-800 text-amber-300 border border-amber-500/30">
-                      Nonaktif
+                    <span className="px-1 py-0.5 text-[9px] rounded bg-slate-800 text-amber-300 border border-amber-500/30">
+                      Off
                     </span>
                   )}
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelectWorkspace('all')}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors truncate cursor-pointer ${
                     effectiveWorkspace === 'all' && ledgerTab !== 'selisih'
                       ? 'bg-amber-500 text-slate-950 shadow-xs'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800'
                   }`}
                 >
-                  Gabungan (Akun 1 + Akun 2)
+                  Gabungan 1+2
                 </button>
                 <button
                   type="button"
                   onClick={() => handleSelectWorkspace('all', { openSelisih: true })}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 truncate cursor-pointer ${
                     effectiveWorkspace === 'all' && ledgerTab === 'selisih'
                       ? 'bg-sky-500 text-slate-950 shadow-xs'
                       : 'text-sky-300 hover:text-white hover:bg-slate-800'
                   }`}
                 >
                   <Scale className="w-3.5 h-3.5 shrink-0" />
-                  <span>Selisih Akun 1 vs 2</span>
+                  <span className="truncate">Selisih 1 vs 2</span>
                 </button>
               </div>
-              <span className="text-[11px] text-slate-400">
+              <span className="hidden sm:inline text-[11px] text-slate-400">
                 {effectiveWorkspace === 'all'
                   ? ledgerTab === 'selisih'
                     ? 'Membandingkan seluruh saldo, kategori, kas/rekening & transaksi yang berbeda antara Akun 1 dan Akun 2'
@@ -4292,12 +4297,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
           {/* 4. Workspace Section: Dashboard Keuangan / Tab Kategori / Jurnal Transaksi / Kas, Rekening & Mutasi */}
           <section className="surface-3d rounded-2xl overflow-hidden">
-            <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="px-3 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 sm:gap-3">
               <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg w-full xl:w-auto no-print">
                 <button
                   type="button"
                   onClick={() => setLedgerTab('dashboard')}
-                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'dashboard'
                       ? 'bg-white text-blue-800 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -4309,7 +4314,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setLedgerTab('per-kategori')}
-                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'per-kategori'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -4321,7 +4326,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setLedgerTab('kronologis')}
-                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'kronologis'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -4332,7 +4337,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setLedgerTab('perpindahan')}
-                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'perpindahan'
                       ? 'bg-white text-blue-800 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -4344,7 +4349,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setLedgerTab('rekapan-obos')}
-                  className={`px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'rekapan-obos'
                       ? 'bg-amber-400 text-slate-950 shadow-xs'
                       : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
@@ -4357,7 +4362,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setLedgerTab('selisih')}
-                    className={`col-span-2 sm:col-span-1 px-2.5 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    className={`col-span-2 sm:col-span-1 px-2 sm:px-3 py-1.5 text-xs font-semibold rounded-md inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       ledgerTab === 'selisih'
                         ? 'bg-sky-700 text-white shadow-xs'
                         : 'text-sky-800 bg-sky-50 hover:bg-sky-100'
@@ -4371,7 +4376,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 )}
               </div>
 
-              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-3 font-mono tabular-nums">
+              <div className="text-[11px] sm:text-xs text-slate-500 flex flex-wrap items-center gap-2 sm:gap-3 font-mono tabular-nums">
                 <span className="text-emerald-700">
                   Masuk: {formatRupiah(filteredMetrics.totalIncome)}
                 </span>
@@ -4392,21 +4397,21 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
             {/* TAB 0: DASHBOARD KHUSUS KEUANGAN (PERGERAKAN KEUANGAN) */}
             {ledgerTab === 'dashboard' && (
-              <div className="p-5 space-y-6">
+              <div className="p-3 sm:p-5 space-y-4 sm:space-y-6">
                 {/* A. Grafik Pergerakan Arus Kas & Saldo Kumulatif */}
-                <div className="border border-slate-200 rounded-xl p-5 bg-slate-50/40 space-y-4">
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-slate-200">
+                <div className="border border-slate-200 rounded-xl p-3.5 sm:p-5 bg-slate-50/40 space-y-3 sm:space-y-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-3 pb-3 border-b border-slate-200">
                     <div>
                       <div className="flex items-center gap-2">
                         <Activity className="w-4 h-4 text-blue-700" />
                         <h3 className="font-display text-sm font-bold text-slate-900">
-                          Grafik Pergerakan Arus Kas{' '}
+                          Grafik Arus Kas{' '}
                           {chartGranularity === 'harian'
-                            ? `Harian (${formatIndonesianMonth(selectedMonth)})`
-                            : `Bulanan (${chartMonthRange} Bulan Terakhir)`}
+                            ? `(${formatIndonesianMonth(selectedMonth)})`
+                            : `(${chartMonthRange} Bln)`}
                         </h3>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">
+                      <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
                         Pantau naik-turunnya pendapatan, pengeluaran, serta kurva saldo pergerakan kumulatif. Arahkan kursor atau klik batang tanggal/bulan untuk rincian detail.
                       </p>
                     </div>
@@ -8054,26 +8059,38 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       )}
 
       {/* =================================================================== */}
-      {/* MODAL CATAT / EDIT TRANSAKSI (PILIH KAS ATAU REKENING BRI/BCA/DLL) */}
+      {/* MODAL CATAT / EDIT TRANSAKSI (PENDAPATAN, PENGELUARAN, GAJI, KASBON, OBOS) */}
       {/* =================================================================== */}
       {txModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
           <div
             className={`bg-white w-full ${
-              !editingTx && txModalMode === 'kasbon' ? 'sm:max-w-xl' : 'sm:max-w-lg'
+              !editingTx && !editingObos && (txModalMode === 'kasbon' || txModalMode === 'gaji')
+                ? 'sm:max-w-xl'
+                : 'sm:max-w-lg'
             } rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[92dvh] flex flex-col`}
           >
             <div className="bg-slate-950 px-4 sm:px-5 py-4 text-white flex items-center justify-between shrink-0">
               <div className="min-w-0 pr-2">
                 <h3 className="font-display text-sm font-bold text-white">
-                  {editingTx
+                  {editingObos
+                    ? 'Edit Entri Rekapan Obos / Owner'
+                    : editingTx
                     ? 'Edit Transaksi Keuangan'
+                    : txModalMode === 'gaji'
+                    ? 'Catat Transaksi & Bayar Gaji'
+                    : txModalMode === 'obos'
+                    ? 'Catat Transaksi & Rekapan Obos'
                     : txModalMode === 'kasbon'
                     ? 'Catat Transaksi & Kasbon Karyawan'
                     : 'Catat Transaksi Keuangan'}
                 </h3>
                 <p className="text-[11px] text-slate-400">
-                  {!editingTx && txModalMode === 'kasbon'
+                  {editingObos || (!editingTx && txModalMode === 'obos')
+                    ? 'Catat pinjaman pokok Obos, pembayaran masuk, atau cicilan / angsuran'
+                    : !editingTx && txModalMode === 'gaji'
+                    ? 'Tercatat otomatis sebagai pengeluaran keuangan & menandai slip Rekap Gaji Dibayar'
+                    : !editingTx && txModalMode === 'kasbon'
                     ? 'Catat pencairan kasbon (otomatis potong Rekap Gaji) atau penerimaan cicilan karyawan'
                     : 'Pilih metode Cash atau Transfer dan tentukan rekening tujuan (BRI, BCA, Mandiri, dll)'}
                 </p>
@@ -8088,7 +8105,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
             </div>
 
             <form onSubmit={handleSaveTransaction} className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe">
-              {isSuperuser && effectiveWorkspace === 'all' && !editingTx && (
+              {isSuperuser && effectiveWorkspace === 'all' && !editingTx && !editingObos && (
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <span className="block text-[11px] font-semibold text-slate-700">
                     Akun Buku Keuangan Tujuan
@@ -8121,7 +8138,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </div>
               )}
 
-              {editingTx ? (
+              {editingObos ? null : editingTx ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <span className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -8189,11 +8206,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                     <span className="block text-xs font-semibold text-slate-700 mb-1.5">
                       Jenis Transaksi
                     </span>
-                    <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+                    <div className="flex flex-wrap gap-1 p-1 bg-slate-100 rounded-lg">
                       <button
                         type="button"
                         onClick={() => handleTxModeSwitch('pendapatan')}
-                        className={`py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                        className={`flex-1 min-w-[88px] py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
                           txModalMode === 'pendapatan'
                             ? 'bg-emerald-700 text-white shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -8204,7 +8221,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleTxModeSwitch('pengeluaran')}
-                        className={`py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                        className={`flex-1 min-w-[88px] py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
                           txModalMode === 'pengeluaran'
                             ? 'bg-red-700 text-white shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -8214,8 +8231,19 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => handleTxModeSwitch('gaji')}
+                        className={`flex-1 min-w-[88px] py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txModalMode === 'gaji'
+                            ? 'bg-indigo-700 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Bayar Gaji
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleTxModeSwitch('kasbon')}
-                        className={`py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                        className={`flex-1 min-w-[104px] py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
                           txModalMode === 'kasbon'
                             ? 'bg-amber-600 text-white shadow-xs'
                             : 'text-slate-600 hover:text-slate-900'
@@ -8223,387 +8251,831 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       >
                         Kasbon Karyawan
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTxModeSwitch('obos')}
+                        className={`flex-1 min-w-[96px] py-1.5 px-2 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                          txModalMode === 'obos'
+                            ? 'bg-slate-800 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Rekapan Obos
+                      </button>
                     </div>
                   </div>
 
-                  <div>
-                    <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Metode Pembayaran
-                    </span>
-                    <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                      <button
-                        type="button"
-                        onClick={() => handleTxMethodSwitch('cash')}
-                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                          txMethod === 'cash'
-                            ? 'bg-slate-900 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Cash (Tunai)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleTxMethodSwitch('transfer')}
-                        className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                          txMethod === 'transfer'
-                            ? 'bg-blue-700 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Transfer Rekening
-                      </button>
+                  {txModalMode !== 'obos' && (
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Metode Pembayaran
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => handleTxMethodSwitch('cash')}
+                          className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                            txMethod === 'cash'
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Cash (Tunai)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTxMethodSwitch('transfer')}
+                          className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                            txMethod === 'transfer'
+                              ? 'bg-blue-700 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Transfer Rekening
+                        </button>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
 
-              {!editingTx && txModalMode === 'pengeluaran' && (
-                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="text-indigo-900">
-                    Ingin membayar gaji karyawan dengan nominal THP otomatis &amp; sinkron status <strong>Dibayar</strong>?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTxModalOpen(false);
-                      openPaySalaryModal();
-                    }}
-                    className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Bayar Gaji Karyawan →
-                  </button>
-                </div>
-              )}
-
-              {!editingTx && txModalMode === 'kasbon' && (
-                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+              {(Boolean(editingObos) || (!editingTx && txModalMode === 'obos')) ? (
+                <>
                   <div>
-                    <span className="block text-[11px] font-semibold text-amber-950 mb-1.5">
-                      Jenis Transaksi Kasbon
+                    <span className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                      Jenis Catatan Rekapan Obos
                     </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-1 bg-white/90 rounded-lg border border-amber-200/80">
-                      <button
-                        type="button"
-                        onClick={() => handleKasbonDirectionSwitch('cairkan')}
-                        className={`py-1.5 px-2.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                          kasbonDirection === 'cairkan'
-                            ? 'bg-amber-600 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Bayar / Cairkan Kasbon (Keluar)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleKasbonDirectionSwitch('pelunasan')}
-                        className={`py-1.5 px-2.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                          kasbonDirection === 'pelunasan'
-                            ? 'bg-emerald-700 text-white'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Terima Cicilan / Pelunasan (Masuk)
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-                    <div className="sm:col-span-8">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Pilih Karyawan
-                      </label>
-                      <select
-                        required
-                        value={kasbonEmpId}
-                        onChange={(e) => handleKasbonEmployeeChange(e.target.value)}
-                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
-                      >
-                        {activeEmployees.length === 0 ? (
-                          <option value="">Tidak ada karyawan aktif</option>
-                        ) : (
-                          activeEmployees.map((emp) => {
-                            const calc = kasbonMonthCalcMap.get(emp.id);
-                            return (
-                              <option key={emp.id} value={emp.id}>
-                                {emp.name} ({emp.employeeCode})
-                                {calc ? ` — THP ${formatRupiah(calc.netSalary)}` : ''}
-                              </option>
+                    <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
+                      {(
+                        [
+                          { id: 'pinjaman', label: 'Pinjaman Pokok' },
+                          { id: 'masuk', label: 'Pembayaran Masuk' },
+                          { id: 'cicilan', label: 'Cicilan / Angsuran' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setObosEntryType(opt.id);
+                            applyObosTypeDefaults(
+                              opt.id,
+                              editingObos?.workspaceId || effectiveMutationWorkspace
                             );
-                          })
-                        )}
-                      </select>
+                          }}
+                          className={`py-2 px-2 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
+                            obosEntryType === opt.id
+                              ? opt.id === 'masuk'
+                                ? 'bg-emerald-700 text-white shadow-xs'
+                                : opt.id === 'cicilan'
+                                ? 'bg-amber-400 text-slate-950 shadow-xs'
+                                : 'bg-slate-900 text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
+                    <p className="text-[11px] text-slate-500 mt-1.5">
+                      {obosEntryType === 'pinjaman'
+                        ? 'Menambah total pokok PINJAMAN OBOS di pojok kanan atas (TOTAL).'
+                        : obosEntryType === 'masuk'
+                        ? 'Masuk ke kolom MASUK beserta tanggal (tgl/bln) dan mengurangi SISA PINJAMAN secara berurutan.'
+                        : 'Masuk ke blok kuning cicilan / angsuran di bagian bawah sesuai bulan transaksi.'}
+                    </p>
+                  </div>
 
-                    <div className="sm:col-span-4">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        {kasbonDirection === 'cairkan' ? 'Potong Gaji Bulan' : 'Periode Terkait'}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Tanggal
                       </label>
                       <input
-                        type="month"
+                        type="date"
                         required
-                        value={kasbonPayrollMonth}
-                        onChange={(e) => setKasbonPayrollMonth(e.target.value)}
-                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
+                        value={txDate}
+                        onChange={(e) => setTxDate(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 font-mono focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
                       />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Nominal (Rp)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={txAmount > 0 ? String(txAmount) : ''}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '');
+                          setTxAmount(digits ? Number(digits) : 0);
+                        }}
+                        placeholder="Contoh: 22800000"
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                      />
+                      {txAmount > 0 && (
+                        <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+                          {formatRupiah(txAmount)}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  {selectedKasbonEmployee && selectedKasbonCalc && (
-                    <div className="p-2.5 rounded-lg bg-white border border-amber-200/80 space-y-1.5 text-[11px]">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-800">
-                          {selectedKasbonEmployee.name} · {selectedKasbonEmployee.department}
-                        </span>
-                        <span className="font-mono text-slate-600">
-                          THP {formatIndonesianMonth(kasbonPayrollMonth)}:{' '}
-                          <strong className="text-slate-900">
-                            {formatRupiah(selectedKasbonCalc.netSalary)}
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Keterangan (Tampil di Excel &amp; Pratinjau)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={txTitle}
+                      onChange={(e) => {
+                        setTxTitle(e.target.value);
+                        setTxTitleDirty(true);
+                      }}
+                      placeholder={
+                        obosEntryType === 'pinjaman'
+                          ? 'Contoh: Pinjaman Awal Obos / Modal Owner'
+                          : obosEntryType === 'masuk'
+                          ? 'Contoh: Setoran Obos Tahap 1'
+                          : 'Contoh: cicilan bjb'
+                      }
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Catatan Tambahan (Opsional)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={txNotes}
+                      onChange={(e) => setTxNotes(e.target.value)}
+                      placeholder="Catatan internal atau nomor referensi..."
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
+                    />
+                  </div>
+
+                  {!editingObos && (
+                    <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+                      <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={obosRecordInLedger}
+                          onChange={(e) => setObosRecordInLedger(e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                        />
+                        <span className="text-xs text-slate-700 leading-snug">
+                          <strong className="text-slate-900 block">
+                            Sekaligus catat ke Buku Kas / Jurnal Rekening
                           </strong>
+                          <span className="text-[11px] text-slate-500">
+                            Aktifkan jika uang masuk/keluarnya langsung memengaruhi saldo Kas Tunai atau Rekening Bank perusahaan. Data tetap terhitung 1× di Rekapan Obos.
+                          </span>
                         </span>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600">
-                        <span>
-                          Total potongan / kasbon bulan ini:{' '}
-                          <strong className="font-mono text-red-700">
-                            {formatRupiah(selectedKasbonCalc.totalOtherDeduction)}
-                          </strong>
-                        </span>
-                        {kasbonDirection === 'cairkan' &&
-                          kasbonSyncPayroll &&
-                          txAmount > 0 && (
-                            <span className="font-mono text-amber-800">
-                              Estimasi THP setelah kasbon:{' '}
-                              <strong>
-                                {formatRupiah(
-                                  Math.max(0, selectedKasbonCalc.netSalary - txAmount)
-                                )}
-                              </strong>
-                            </span>
-                          )}
-                      </div>
-                      {selectedKasbonCalc.otherDeductionItems.length > 0 && (
-                        <div className="pt-1 border-t border-slate-100 text-[11px] text-slate-500">
-                          Rincian potongan tercatat:{' '}
-                          {selectedKasbonCalc.otherDeductionItems
-                            .map((item) => `${item.title} (${formatRupiah(item.amount)})`)
-                            .join(', ')}
+                      </label>
+
+                      {obosRecordInLedger && (
+                        <div className="pt-2 border-t border-slate-200 space-y-2.5">
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                Jenis Jurnal Kas
+                              </label>
+                              <select
+                                value={obosLedgerTxType}
+                                onChange={(e) => {
+                                  const nextT = e.target.value as FinanceTransactionType;
+                                  setObosLedgerTxType(nextT);
+                                  const matchCats = mutationCategories.filter(
+                                    (c) => c.type === nextT
+                                  );
+                                  setObosCategoryId(matchCats[0]?.id || '');
+                                }}
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                              >
+                                <option value="pendapatan">Pendapatan (+ Saldo)</option>
+                                <option value="pengeluaran">Pengeluaran (− Saldo)</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                Metode Pembayaran
+                              </label>
+                              <select
+                                value={txMethod}
+                                onChange={(e) =>
+                                  handleTxMethodSwitch(e.target.value as FinancePaymentMethod)
+                                }
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                              >
+                                <option value="transfer">Transfer Bank</option>
+                                <option value="cash">Cash / Tunai</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                Akun Kas / Rekening Bank
+                              </label>
+                              <select
+                                value={txAccountId}
+                                onChange={(e) => setTxAccountId(e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                              >
+                                {modalAccounts.map((acc) => (
+                                  <option key={acc.id} value={acc.id}>
+                                    {acc.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                                Kategori Jurnal
+                              </label>
+                              <select
+                                value={obosCategoryId}
+                                onChange={(e) => setObosCategoryId(e.target.value)}
+                                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                              >
+                                <option value="">Otomatis (Rekapan Obos)</option>
+                                {mutationCategories
+                                  .filter((c) => c.type === obosLedgerTxType)
+                                  .map((cat) => (
+                                    <option key={cat.id} value={cat.id}>
+                                      {cat.name}
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                              No. Bukti / Referensi (Opsional)
+                            </label>
+                            <input
+                              type="text"
+                              value={txReferenceNo}
+                              onChange={(e) => setTxReferenceNo(e.target.value)}
+                              placeholder="Contoh: OBOS-001"
+                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-mono"
+                            />
+                          </div>
                         </div>
                       )}
                     </div>
                   )}
-
-                  {kasbonDirection === 'cairkan' && (
-                    <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={kasbonSyncPayroll}
-                        onChange={(e) => setKasbonSyncPayroll(e.target.checked)}
-                        className="mt-0.5 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-                      />
-                      <span>
-                        Otomatis potong di <strong>Rekap Gaji</strong> bulan{' '}
-                        <strong>{formatIndonesianMonth(kasbonPayrollMonth)}</strong> (masuk komponen Potongan Kasbon/Lainnya)
+                </>
+              ) : (
+                <>
+                  {!editingTx && txModalMode === 'pengeluaran' && (
+                    <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-indigo-900">
+                        Ingin membayar gaji karyawan dengan nominal THP otomatis &amp; sinkron status <strong>Dibayar</strong>?
                       </span>
-                    </label>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Tanggal Transaksi
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={txDate}
-                    onChange={(e) => setTxDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Kategori {effectiveTxModalType === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openManageModal(
-                          effectiveTxModalType === 'pendapatan'
-                            ? 'kategori-pendapatan'
-                            : 'kategori-pengeluaran'
-                        )
-                      }
-                      className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
-                    >
-                      + Kelola Kategori
-                    </button>
-                  </div>
-                  <select
-                    required
-                    value={txCategoryId}
-                    onChange={(e) => setTxCategoryId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  >
-                    {!editingTx && txModalMode === 'kasbon' && (
-                      <option value="__auto_kasbon__">
-                        {kasbonDirection === 'pelunasan'
-                          ? 'Otomatis (Pelunasan Kasbon Karyawan)'
-                          : 'Otomatis (Kasbon Karyawan)'}
-                      </option>
-                    )}
-                    {modalCategories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {/* Akun Kas / Rekening Bank Tujuan/Sumber */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-slate-700">
-                    {txMethod === 'cash'
-                      ? effectiveTxModalType === 'pendapatan'
-                        ? 'Masuk ke Kas Tunai'
-                        : 'Keluar dari Kas Tunai'
-                      : effectiveTxModalType === 'pendapatan'
-                      ? 'Masuk ke Rekening Bank (BRI / BCA / Lainnya)'
-                      : 'Keluar dari Rekening Bank'}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => openManageModal('rekening')}
-                    className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
-                  >
-                    + Tambah Rekening
-                  </button>
-                </div>
-                <select
-                  required
-                  value={txAccountId}
-                  onChange={(e) => setTxAccountId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                >
-                  {modalAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.kind === 'cash'
-                        ? `${acc.name} (Saldo: ${formatSignedRupiah(
-                            accountBalanceMap.get(acc.id) ?? 0
-                          )})`
-                        : `${acc.bankName} — ${acc.name} (${acc.accountNumber}) · Saldo: ${formatSignedRupiah(
-                            accountBalanceMap.get(acc.id) ?? 0
-                          )}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Keterangan / Uraian Transaksi
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={txTitle}
-                  onChange={(e) => {
-                    setTxTitle(e.target.value);
-                    setTxTitleDirty(true);
-                  }}
-                  placeholder={
-                    !editingTx && txModalMode === 'kasbon'
-                      ? kasbonDirection === 'pelunasan'
-                        ? 'Contoh: Pelunasan Kasbon — Nama Karyawan'
-                        : 'Contoh: Kasbon Karyawan — Nama Karyawan'
-                      : txType === 'pendapatan'
-                      ? 'Contoh: Pembayaran Invoice Klien via Transfer BRI'
-                      : 'Contoh: Pembelian Perlengkapan Kantor'
-                  }
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                />
-              </div>
-
-              <div
-                className={`grid grid-cols-1 ${
-                  !editingTx && txModalMode === 'kasbon' ? '' : 'sm:grid-cols-2'
-                } gap-3`}
-              >
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {!editingTx && txModalMode === 'kasbon' ? 'Nominal Kasbon (Rp)' : 'Nominal (Rp)'}
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    value={txAmount > 0 ? String(txAmount) : ''}
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, '');
-                      setTxAmount(digits ? Number(digits) : 0);
-                    }}
-                    placeholder="0"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                  {txAmount > 0 && (
-                    <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
-                      {formatRupiah(txAmount)}
+                      <button
+                        type="button"
+                        onClick={() => handleTxModeSwitch('gaji')}
+                        className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Pilih Bayar Gaji →
+                      </button>
                     </div>
                   )}
-                </div>
 
-                {(editingTx || txModalMode !== 'kasbon') && (
+                  {!editingTx && txModalMode === 'gaji' && (
+                    <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                        <div className="sm:col-span-4">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Periode Bulan Gaji
+                          </label>
+                          <input
+                            type="month"
+                            required
+                            value={salaryYearMonth}
+                            onChange={(e) =>
+                              handleSalaryEmployeeOrMonthChange(salaryEmpId, e.target.value)
+                            }
+                            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                          />
+                          <div className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+                            {salaryPaidSummary.unpaid} belum · {salaryPaidSummary.paid} dibayar
+                          </div>
+                        </div>
+
+                        <div className="sm:col-span-8">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Pilih Karyawan
+                          </label>
+                          <select
+                            required
+                            value={salaryEmpId}
+                            onChange={(e) =>
+                              handleSalaryEmployeeOrMonthChange(e.target.value, salaryYearMonth)
+                            }
+                            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                          >
+                            {activeEmployees.length === 0 ? (
+                              <option value="">Tidak ada karyawan aktif</option>
+                            ) : (
+                              activeEmployees.map((emp) => {
+                                const calc = salaryCalcMap.get(emp.id);
+                                const thpLabel = calc ? formatRupiah(calc.netSalary) : 'Rp 0';
+                                const statusLabel =
+                                  calc?.status === 'dibayar'
+                                    ? 'Sudah Dibayar'
+                                    : calc?.status === 'disetujui'
+                                    ? 'Disetujui'
+                                    : 'Belum Dibayar';
+                                return (
+                                  <option key={emp.id} value={emp.id}>
+                                    {emp.name} ({emp.employeeCode}) — THP {thpLabel} [{statusLabel}]
+                                  </option>
+                                );
+                              })
+                            )}
+                          </select>
+                        </div>
+                      </div>
+
+                      {selectedSalaryCalc && (
+                        <div className="p-3 rounded-lg bg-white border border-indigo-200/80 space-y-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-semibold text-slate-900">
+                                {selectedSalaryCalc.employee.name}
+                              </span>{' '}
+                              <span className="text-slate-500">
+                                · {selectedSalaryCalc.employee.department} · Tgl gajian tgl{' '}
+                                {selectedSalaryCalc.paydayDay}
+                              </span>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${
+                                selectedSalaryCalc.status === 'dibayar'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : selectedSalaryCalc.status === 'disetujui'
+                                  ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                              }`}
+                            >
+                              {selectedSalaryCalc.status === 'dibayar'
+                                ? 'Status Slip: Sudah Dibayar'
+                                : selectedSalaryCalc.status === 'disetujui'
+                                ? 'Status Slip: Disetujui'
+                                : 'Status Slip: Draft'}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/80 text-[11px]">
+                            <div>
+                              <div className="text-slate-500">Gaji + Tunj.</div>
+                              <div className="font-mono font-semibold text-slate-800 tabular-nums mt-0.5">
+                                {formatRupiah(
+                                  selectedSalaryCalc.baseSalary +
+                                    selectedSalaryCalc.positionAllowance +
+                                    selectedSalaryCalc.transportMealAllowance +
+                                    selectedSalaryCalc.otherAllowance +
+                                    selectedSalaryCalc.totalExtraAllowance
+                                )}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">Lembur + Bonus</div>
+                              <div className="font-mono font-semibold text-emerald-700 tabular-nums mt-0.5">
+                                +{formatRupiah(selectedSalaryCalc.overtimePay + selectedSalaryCalc.totalBonus)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">Potongan</div>
+                              <div className="font-mono font-semibold text-red-700 tabular-nums mt-0.5">
+                                -{formatRupiah(selectedSalaryCalc.totalDeductions)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-slate-500">Gaji Bersih (THP)</div>
+                              <div className="font-mono font-bold text-indigo-800 tabular-nums mt-0.5">
+                                {formatRupiah(selectedSalaryCalc.netSalary)}
+                              </div>
+                            </div>
+                          </div>
+
+                          {selectedSalaryCalc.status === 'dibayar' && (
+                            <div className="p-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
+                              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
+                              <span>
+                                Gaji periode {formatIndonesianMonth(salaryYearMonth)} untuk karyawan ini sudah berstatus <strong>Dibayar</strong>. Pastikan tidak terjadi pembayaran ganda jika Anda tetap melanjutkan.
+                              </span>
+                            </div>
+                          )}
+
+                          {selectedSalaryCalc.netSalary === 0 && (
+                            <div className="p-2 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
+                              Profil gaji karyawan ini belum diatur atau THP Rp 0. Anda dapat langsung mengisi nominal gaji yang dibayarkan di kolom bawah.
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={salaryMarkPaid}
+                          onChange={(e) => setSalaryMarkPaid(e.target.checked)}
+                          className="mt-0.5 rounded border-indigo-400 text-indigo-700 focus:ring-indigo-600"
+                        />
+                        <span>
+                          Tandai status <strong>Rekap Gaji</strong> karyawan periode{' '}
+                          <strong>{formatIndonesianMonth(salaryYearMonth)}</strong> sebagai{' '}
+                          <strong className="text-emerald-700">Dibayar</strong> secara otomatis
+                        </span>
+                      </label>
+                    </div>
+                  )}
+
+                  {!editingTx && txModalMode === 'kasbon' && (
+                    <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+                      <div>
+                        <span className="block text-[11px] font-semibold text-amber-950 mb-1.5">
+                          Jenis Transaksi Kasbon
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-1 bg-white/90 rounded-lg border border-amber-200/80">
+                          <button
+                            type="button"
+                            onClick={() => handleKasbonDirectionSwitch('cairkan')}
+                            className={`py-1.5 px-2.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                              kasbonDirection === 'cairkan'
+                                ? 'bg-amber-600 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Bayar / Cairkan Kasbon (Keluar)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleKasbonDirectionSwitch('pelunasan')}
+                            className={`py-1.5 px-2.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
+                              kasbonDirection === 'pelunasan'
+                                ? 'bg-emerald-700 text-white'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Terima Cicilan / Pelunasan (Masuk)
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                        <div className="sm:col-span-8">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Pilih Karyawan
+                          </label>
+                          <select
+                            required
+                            value={kasbonEmpId}
+                            onChange={(e) => handleKasbonEmployeeChange(e.target.value)}
+                            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
+                          >
+                            {activeEmployees.length === 0 ? (
+                              <option value="">Tidak ada karyawan aktif</option>
+                            ) : (
+                              activeEmployees.map((emp) => {
+                                const calc = kasbonMonthCalcMap.get(emp.id);
+                                return (
+                                  <option key={emp.id} value={emp.id}>
+                                    {emp.name} ({emp.employeeCode})
+                                    {calc ? ` — THP ${formatRupiah(calc.netSalary)}` : ''}
+                                  </option>
+                                );
+                              })
+                            )}
+                          </select>
+                        </div>
+
+                        <div className="sm:col-span-4">
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            {kasbonDirection === 'cairkan' ? 'Potong Gaji Bulan' : 'Periode Terkait'}
+                          </label>
+                          <input
+                            type="month"
+                            required
+                            value={kasbonPayrollMonth}
+                            onChange={(e) => setKasbonPayrollMonth(e.target.value)}
+                            className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-600"
+                          />
+                        </div>
+                      </div>
+
+                      {selectedKasbonEmployee && selectedKasbonCalc && (
+                        <div className="p-2.5 rounded-lg bg-white border border-amber-200/80 space-y-1.5 text-[11px]">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800">
+                              {selectedKasbonEmployee.name} · {selectedKasbonEmployee.department}
+                            </span>
+                            <span className="font-mono text-slate-600">
+                              THP {formatIndonesianMonth(kasbonPayrollMonth)}:{' '}
+                              <strong className="text-slate-900">
+                                {formatRupiah(selectedKasbonCalc.netSalary)}
+                              </strong>
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-slate-600">
+                            <span>
+                              Total potongan / kasbon bulan ini:{' '}
+                              <strong className="font-mono text-red-700">
+                                {formatRupiah(selectedKasbonCalc.totalOtherDeduction)}
+                              </strong>
+                            </span>
+                            {kasbonDirection === 'cairkan' &&
+                              kasbonSyncPayroll &&
+                              txAmount > 0 && (
+                                <span className="font-mono text-amber-800">
+                                  Estimasi THP setelah kasbon:{' '}
+                                  <strong>
+                                    {formatRupiah(
+                                      Math.max(0, selectedKasbonCalc.netSalary - txAmount)
+                                    )}
+                                  </strong>
+                                </span>
+                              )}
+                          </div>
+                          {selectedKasbonCalc.otherDeductionItems.length > 0 && (
+                            <div className="pt-1 border-t border-slate-100 text-[11px] text-slate-500">
+                              Rincian potongan tercatat:{' '}
+                              {selectedKasbonCalc.otherDeductionItems
+                                .map((item) => `${item.title} (${formatRupiah(item.amount)})`)
+                                .join(', ')}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {kasbonDirection === 'cairkan' && (
+                        <label className="flex items-start gap-2 text-xs text-slate-800 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={kasbonSyncPayroll}
+                            onChange={(e) => setKasbonSyncPayroll(e.target.checked)}
+                            className="mt-0.5 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                          />
+                          <span>
+                            Otomatis potong di <strong>Rekap Gaji</strong> bulan{' '}
+                            <strong>{formatIndonesianMonth(kasbonPayrollMonth)}</strong> (masuk komponen Potongan Kasbon/Lainnya)
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Tanggal Transaksi
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={txDate}
+                        onChange={(e) => setTxDate(e.target.value)}
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs font-semibold text-slate-700">
+                          Kategori {effectiveTxModalType === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openManageModal(
+                              effectiveTxModalType === 'pendapatan'
+                                ? 'kategori-pendapatan'
+                                : 'kategori-pengeluaran'
+                            )
+                          }
+                          className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                        >
+                          + Kelola Kategori
+                        </button>
+                      </div>
+                      <select
+                        required
+                        value={txCategoryId}
+                        onChange={(e) => setTxCategoryId(e.target.value)}
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      >
+                        {!editingTx && txModalMode === 'kasbon' && (
+                          <option value="__auto_kasbon__">
+                            {kasbonDirection === 'pelunasan'
+                              ? 'Otomatis (Pelunasan Kasbon Karyawan)'
+                              : 'Otomatis (Kasbon Karyawan)'}
+                          </option>
+                        )}
+                        {!editingTx &&
+                          txModalMode === 'gaji' &&
+                          !mutationExpenseCategories.some(
+                            (c) =>
+                              c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
+                          ) && (
+                            <option value="__auto_gaji__">
+                              Gaji &amp; Tunjangan Karyawan (Otomatis)
+                            </option>
+                          )}
+                        {modalCategories.map((cat) => (
+                          <option key={cat.id} value={cat.id}>
+                            {cat.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Akun Kas / Rekening Bank Tujuan/Sumber */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-slate-700">
+                        {txMethod === 'cash'
+                          ? effectiveTxModalType === 'pendapatan'
+                            ? 'Masuk ke Kas Tunai'
+                            : 'Keluar dari Kas Tunai'
+                          : effectiveTxModalType === 'pendapatan'
+                          ? 'Masuk ke Rekening Bank (BRI / BCA / Lainnya)'
+                          : 'Keluar dari Rekening Bank'}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => openManageModal('rekening')}
+                        className="text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                      >
+                        + Tambah Rekening
+                      </button>
+                    </div>
+                    <select
+                      required
+                      value={txAccountId}
+                      onChange={(e) => setTxAccountId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    >
+                      {modalAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.kind === 'cash'
+                            ? `${acc.name} (Saldo: ${formatSignedRupiah(
+                                accountBalanceMap.get(acc.id) ?? 0
+                              )})`
+                            : `${acc.bankName} — ${acc.name} (${acc.accountNumber}) · Saldo: ${formatSignedRupiah(
+                                accountBalanceMap.get(acc.id) ?? 0
+                              )}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      {txType === 'pendapatan' ? 'Sumber / Pelanggan' : 'Vendor / Penerima'}
+                      Keterangan / Uraian Transaksi
                     </label>
                     <input
                       type="text"
-                      value={txCounterparty}
-                      onChange={(e) => setTxCounterparty(e.target.value)}
+                      required
+                      value={txTitle}
+                      onChange={(e) => {
+                        setTxTitle(e.target.value);
+                        setTxTitleDirty(true);
+                      }}
                       placeholder={
-                        txType === 'pendapatan'
-                          ? 'Nama klien / sumber dana'
-                          : 'Nama vendor / toko / penerima'
+                        !editingTx && txModalMode === 'gaji'
+                          ? 'Contoh: Pembayaran Gaji November 2026 — Nama Karyawan'
+                          : !editingTx && txModalMode === 'kasbon'
+                          ? kasbonDirection === 'pelunasan'
+                            ? 'Contoh: Pelunasan Kasbon — Nama Karyawan'
+                            : 'Contoh: Kasbon Karyawan — Nama Karyawan'
+                          : txType === 'pendapatan'
+                          ? 'Contoh: Pembayaran Invoice Klien via Transfer BRI'
+                          : 'Contoh: Pembelian Perlengkapan Kantor'
                       }
                       className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                     />
                   </div>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    No. Bukti / Invoice / Kwitansi
-                  </label>
-                  <input
-                    type="text"
-                    value={txReferenceNo}
-                    onChange={(e) => setTxReferenceNo(e.target.value)}
-                    placeholder="Opsional (INV-2026-001)"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Catatan Tambahan
-                  </label>
-                  <input
-                    type="text"
-                    value={txNotes}
-                    onChange={(e) => setTxNotes(e.target.value)}
-                    placeholder="Opsional"
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
-              </div>
+                  <div
+                    className={`grid grid-cols-1 ${
+                      !editingTx && (txModalMode === 'kasbon' || txModalMode === 'gaji')
+                        ? ''
+                        : 'sm:grid-cols-2'
+                    } gap-3`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          {!editingTx && txModalMode === 'gaji'
+                            ? 'Nominal Gaji Dibayar (Rp)'
+                            : !editingTx && txModalMode === 'kasbon'
+                            ? 'Nominal Kasbon (Rp)'
+                            : 'Nominal (Rp)'}
+                        </label>
+                        {!editingTx &&
+                          txModalMode === 'gaji' &&
+                          selectedSalaryCalc &&
+                          selectedSalaryCalc.netSalary > 0 &&
+                          txAmount !== selectedSalaryCalc.netSalary && (
+                            <button
+                              type="button"
+                              onClick={() => setTxAmount(selectedSalaryCalc.netSalary)}
+                              className="text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
+                            >
+                              Isi Sesuai THP
+                            </button>
+                          )}
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={txAmount > 0 ? String(txAmount) : ''}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '');
+                          setTxAmount(digits ? Number(digits) : 0);
+                        }}
+                        placeholder="0"
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      />
+                      {txAmount > 0 && (
+                        <div className="text-[11px] font-mono text-slate-500 mt-1 tabular-nums">
+                          {formatRupiah(txAmount)}
+                        </div>
+                      )}
+                    </div>
+
+                    {(editingTx || (txModalMode !== 'kasbon' && txModalMode !== 'gaji')) && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          {txType === 'pendapatan' ? 'Sumber / Pelanggan' : 'Vendor / Penerima'}
+                        </label>
+                        <input
+                          type="text"
+                          value={txCounterparty}
+                          onChange={(e) => setTxCounterparty(e.target.value)}
+                          placeholder={
+                            txType === 'pendapatan'
+                              ? 'Nama klien / sumber dana'
+                              : 'Nama vendor / toko / penerima'
+                          }
+                          className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {!editingTx && txModalMode === 'gaji'
+                          ? 'No. Bukti / Referensi Slip'
+                          : 'No. Bukti / Invoice / Kwitansi'}
+                      </label>
+                      <input
+                        type="text"
+                        value={txReferenceNo}
+                        onChange={(e) => setTxReferenceNo(e.target.value)}
+                        placeholder={
+                          !editingTx && txModalMode === 'gaji'
+                            ? `Opsional (PAY-${salaryYearMonth.replace('-', '')})`
+                            : 'Opsional (INV-2026-001)'
+                        }
+                        className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {!editingTx && txModalMode === 'gaji'
+                          ? 'Catatan / Rekening Penerima Karyawan'
+                          : 'Catatan Tambahan'}
+                      </label>
+                      <input
+                        type="text"
+                        value={txNotes}
+                        onChange={(e) => setTxNotes(e.target.value)}
+                        placeholder={
+                          !editingTx && txModalMode === 'gaji'
+                            ? 'Rekening tujuan karyawan atau catatan pembayaran'
+                            : 'Opsional'
+                        }
+                        className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
@@ -8615,9 +9087,16 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={savingTx}
-                  className={`px-4 py-2 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:bg-slate-400 ${
-                    !editingTx && txModalMode === 'kasbon'
+                  disabled={
+                    savingTx ||
+                    (!editingTx && !editingObos && txModalMode === 'gaji' && activeEmployees.length === 0)
+                  }
+                  className={`px-4 py-2 text-xs font-semibold text-white rounded-lg cursor-pointer disabled:bg-slate-400 inline-flex items-center gap-1.5 ${
+                    editingObos || (!editingTx && txModalMode === 'obos')
+                      ? 'bg-slate-800 hover:bg-slate-900'
+                      : !editingTx && txModalMode === 'gaji'
+                      ? 'bg-indigo-700 hover:bg-indigo-800'
+                      : !editingTx && txModalMode === 'kasbon'
                       ? kasbonDirection === 'pelunasan'
                         ? 'bg-emerald-700 hover:bg-emerald-800'
                         : 'bg-amber-600 hover:bg-amber-700'
@@ -8626,15 +9105,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       : 'bg-slate-900 hover:bg-slate-800'
                   }`}
                 >
-                  {savingTx
-                    ? 'Menyimpan...'
-                    : editingTx
-                    ? 'Simpan Perubahan'
-                    : txModalMode === 'kasbon'
-                    ? kasbonDirection === 'pelunasan'
-                      ? 'Simpan Pelunasan Kasbon'
-                      : 'Simpan & Bayar Kasbon'
-                    : `Simpan ${txType === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}`}
+                  {!editingTx && !editingObos && txModalMode === 'gaji' && (
+                    <Banknote className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {savingTx
+                      ? 'Menyimpan...'
+                      : editingObos || editingTx
+                      ? 'Simpan Perubahan'
+                      : txModalMode === 'gaji'
+                      ? 'Bayar & Catat Pengeluaran'
+                      : txModalMode === 'obos'
+                      ? 'Simpan Rekapan Obos'
+                      : txModalMode === 'kasbon'
+                      ? kasbonDirection === 'pelunasan'
+                        ? 'Simpan Pelunasan Kasbon'
+                        : 'Simpan & Bayar Kasbon'
+                      : `Simpan ${txType === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}`}
+                  </span>
                 </button>
               </div>
             </form>
@@ -8642,414 +9130,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODAL BAYAR GAJI KARYAWAN (TERHUBUNG KE PENGELUARAN & REKAP GAJI) */}
-      {/* =================================================================== */}
-      {salaryModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
-          <div className="bg-white w-full sm:max-w-xl rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[92dvh] flex flex-col">
-            <div className="bg-slate-950 px-4 sm:px-5 py-4 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-indigo-300 shrink-0">
-                  <Banknote className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-display text-sm font-bold text-white truncate">
-                    Bayar Gaji Karyawan
-                  </h3>
-                  <p className="text-[11px] text-slate-400 truncate">
-                    Tercatat otomatis sebagai pengeluaran keuangan &amp; menandai slip Rekap Gaji Dibayar
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSalaryModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-md cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <form
-              onSubmit={handleSubmitPaySalary}
-              className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe"
-            >
-              {isSuperuser && effectiveWorkspace === 'all' && (
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <span className="block text-[11px] font-semibold text-slate-700">
-                    Bayar Menggunakan Buku Keuangan
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
-                      <button
-                        key={wsId}
-                        type="button"
-                        onClick={() => handleSwitchTargetWorkspaceInModal(wsId)}
-                        className={`py-1.5 px-2 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
-                          targetMutationWorkspace === wsId
-                            ? wsId === 'akun_2'
-                              ? 'bg-indigo-700 text-white border-indigo-700'
-                              : 'bg-emerald-700 text-white border-emerald-700'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {getWorkspaceLabel(wsId)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {salaryModalError && (
-                <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{salaryModalError}</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                <div className="sm:col-span-4">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Periode Bulan Gaji
-                  </label>
-                  <input
-                    type="month"
-                    required
-                    value={salaryYearMonth}
-                    onChange={(e) =>
-                      handleSalaryEmployeeOrMonthChange(salaryEmpId, e.target.value)
-                    }
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                  <div className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
-                    {salaryPaidSummary.unpaid} belum · {salaryPaidSummary.paid} dibayar
-                  </div>
-                </div>
-
-                <div className="sm:col-span-8">
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Pilih Karyawan
-                  </label>
-                  <select
-                    required
-                    value={salaryEmpId}
-                    onChange={(e) =>
-                      handleSalaryEmployeeOrMonthChange(e.target.value, salaryYearMonth)
-                    }
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  >
-                    {activeEmployees.length === 0 ? (
-                      <option value="">Tidak ada karyawan aktif</option>
-                    ) : (
-                      activeEmployees.map((emp) => {
-                        const calc = salaryCalcMap.get(emp.id);
-                        const thpLabel = calc ? formatRupiah(calc.netSalary) : 'Rp 0';
-                        const statusLabel =
-                          calc?.status === 'dibayar'
-                            ? 'Sudah Dibayar'
-                            : calc?.status === 'disetujui'
-                            ? 'Disetujui'
-                            : 'Belum Dibayar';
-                        return (
-                          <option key={emp.id} value={emp.id}>
-                            {emp.name} ({emp.employeeCode}) — THP {thpLabel} [{statusLabel}]
-                          </option>
-                        );
-                      })
-                    )}
-                  </select>
-                </div>
-              </div>
-
-              {selectedSalaryCalc && (
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-semibold text-slate-900">
-                        {selectedSalaryCalc.employee.name}
-                      </span>{' '}
-                      <span className="text-slate-500">
-                        · {selectedSalaryCalc.employee.department} · Tgl gajian tgl{' '}
-                        {selectedSalaryCalc.paydayDay}
-                      </span>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 text-[11px] font-semibold rounded border ${
-                        selectedSalaryCalc.status === 'dibayar'
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                          : selectedSalaryCalc.status === 'disetujui'
-                          ? 'bg-blue-50 text-blue-800 border-blue-200'
-                          : 'bg-amber-50 text-amber-800 border-amber-200'
-                      }`}
-                    >
-                      {selectedSalaryCalc.status === 'dibayar'
-                        ? 'Status Slip: Sudah Dibayar'
-                        : selectedSalaryCalc.status === 'disetujui'
-                        ? 'Status Slip: Disetujui'
-                        : 'Status Slip: Draft'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200/80 text-[11px]">
-                    <div>
-                      <div className="text-slate-500">Gaji + Tunj.</div>
-                      <div className="font-mono font-semibold text-slate-800 tabular-nums mt-0.5">
-                        {formatRupiah(
-                          selectedSalaryCalc.baseSalary +
-                            selectedSalaryCalc.positionAllowance +
-                            selectedSalaryCalc.transportMealAllowance +
-                            selectedSalaryCalc.otherAllowance +
-                            selectedSalaryCalc.totalExtraAllowance
-                        )}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-500">Lembur + Bonus</div>
-                      <div className="font-mono font-semibold text-emerald-700 tabular-nums mt-0.5">
-                        +{formatRupiah(selectedSalaryCalc.overtimePay + selectedSalaryCalc.totalBonus)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-500">Potongan</div>
-                      <div className="font-mono font-semibold text-red-700 tabular-nums mt-0.5">
-                        -{formatRupiah(selectedSalaryCalc.totalDeductions)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-slate-500">Gaji Bersih (THP)</div>
-                      <div className="font-mono font-bold text-indigo-800 tabular-nums mt-0.5">
-                        {formatRupiah(selectedSalaryCalc.netSalary)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {selectedSalaryCalc.status === 'dibayar' && (
-                    <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900 flex items-start gap-2">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" />
-                      <span>
-                        Gaji periode {formatIndonesianMonth(salaryYearMonth)} untuk karyawan ini sudah berstatus <strong>Dibayar</strong>. Pastikan tidak terjadi pembayaran ganda jika Anda tetap melanjutkan.
-                      </span>
-                    </div>
-                  )}
-
-                  {selectedSalaryCalc.netSalary === 0 && (
-                    <div className="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-900">
-                      Profil gaji karyawan ini belum diatur atau THP Rp 0. Anda dapat langsung mengisi nominal gaji yang dibayarkan di kolom bawah.
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Tanggal Pembayaran
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={salaryDate}
-                    onChange={(e) => setSalaryDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
-
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700 mb-1">
-                    Metode Pembayaran
-                  </span>
-                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
-                    <button
-                      type="button"
-                      onClick={() => handleSalaryMethodSwitch('transfer')}
-                      className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                        salaryMethod === 'transfer'
-                          ? 'bg-blue-700 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Transfer Bank
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSalaryMethodSwitch('cash')}
-                      className={`py-1.5 text-xs font-semibold rounded-md cursor-pointer transition-colors ${
-                        salaryMethod === 'cash'
-                          ? 'bg-slate-900 text-white'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Cash (Tunai)
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Sumber Kas / Rekening Perusahaan
-                  </label>
-                  <select
-                    required
-                    value={salaryAccountId}
-                    onChange={(e) => setSalaryAccountId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  >
-                    {(salaryMethod === 'cash' ? mutationCashAccounts : mutationBankAccounts).map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.kind === 'cash'
-                          ? `${acc.name} (Saldo: ${formatSignedRupiah(
-                              accountBalanceMap.get(acc.id) ?? 0
-                            )})`
-                          : `${acc.bankName} — ${acc.name} · Saldo: ${formatSignedRupiah(
-                              accountBalanceMap.get(acc.id) ?? 0
-                            )}`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Kategori Pengeluaran
-                  </label>
-                  <select
-                    value={salaryCategoryId}
-                    onChange={(e) => setSalaryCategoryId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  >
-                    {!mutationExpenseCategories.some(
-                      (c) =>
-                        c.id === 'fcat_exp_gaji' || c.name.toLowerCase().includes('gaji')
-                    ) && (
-                      <option value="__auto_gaji__">
-                        Gaji &amp; Tunjangan Karyawan (Otomatis)
-                      </option>
-                    )}
-                    {mutationExpenseCategories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-slate-700">
-                      Nominal Gaji Dibayar (Rp)
-                    </label>
-                    {selectedSalaryCalc &&
-                      selectedSalaryCalc.netSalary > 0 &&
-                      salaryAmount !== selectedSalaryCalc.netSalary && (
-                        <button
-                          type="button"
-                          onClick={() => setSalaryAmount(selectedSalaryCalc.netSalary)}
-                          className="text-[11px] font-semibold text-indigo-700 hover:underline cursor-pointer"
-                        >
-                          Isi Sesuai THP
-                        </button>
-                      )}
-                  </div>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    value={salaryAmount > 0 ? String(salaryAmount) : ''}
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, '');
-                      setSalaryAmount(digits ? Number(digits) : 0);
-                    }}
-                    placeholder="0"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                  {salaryAmount > 0 && (
-                    <div className="text-[11px] font-mono text-indigo-700 mt-1 tabular-nums">
-                      {formatRupiah(salaryAmount)}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    No. Bukti / Referensi Slip
-                  </label>
-                  <input
-                    type="text"
-                    value={salaryReferenceNo}
-                    onChange={(e) => setSalaryReferenceNo(e.target.value)}
-                    placeholder={`Opsional (PAY-${salaryYearMonth.replace('-', '')})`}
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Keterangan Pengeluaran
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={salaryTitle}
-                  onChange={(e) => setSalaryTitle(e.target.value)}
-                  placeholder="Contoh: Pembayaran Gaji November 2026 — Nama Karyawan"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Catatan / Rekening Penerima Karyawan
-                </label>
-                <input
-                  type="text"
-                  value={salaryNotes}
-                  onChange={(e) => setSalaryNotes(e.target.value)}
-                  placeholder="Rekening tujuan karyawan atau catatan pembayaran"
-                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
-                />
-              </div>
-
-              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={salaryMarkPaid}
-                  onChange={(e) => setSalaryMarkPaid(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
-                />
-                <span className="text-xs text-slate-700 leading-relaxed">
-                  Tandai status Rekap Gaji karyawan untuk periode{' '}
-                  <strong>{formatIndonesianMonth(salaryYearMonth)}</strong> sebagai{' '}
-                  <strong className="text-emerald-700">Dibayar</strong> secara otomatis
-                </span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setSalaryModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSalary || activeEmployees.length === 0}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-indigo-700 hover:bg-indigo-800 disabled:bg-slate-400 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Banknote className="w-3.5 h-3.5" />
-                  <span>{savingSalary ? 'Memproses...' : 'Bayar & Catat Pengeluaran'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* =================================================================== */}
       {/* MODAL PERPINDAHAN DANA (CASH <-> REKENING / ANTAR REKENING) */}
@@ -10037,346 +10118,6 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         </div>
       )}
 
-      {/* =================================================================== */}
-      {/* MODAL INPUT / EDIT REKAPAN OBOS / OWNER */}
-      {/* =================================================================== */}
-      {obosModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
-          <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden max-h-[92dvh] flex flex-col">
-            <div className="bg-slate-950 px-4 sm:px-5 py-4 text-white flex items-center justify-between shrink-0">
-              <div className="min-w-0 pr-2">
-                <h3 className="font-display text-sm font-bold text-white">
-                  {editingObos ? 'Edit Entri Rekapan Obos / Owner' : 'Input Rekapan Obos / Owner'}
-                </h3>
-                <p className="text-[11px] text-slate-400">
-                  Catat pinjaman pokok Obos, pembayaran masuk, atau cicilan / angsuran
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setObosModalOpen(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-md cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveObosEntry} className="p-4 sm:p-5 space-y-4 overflow-y-auto pb-safe">
-              {obosModalError && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
-                  <span>{obosModalError}</span>
-                </div>
-              )}
-
-              {isSuperuser && effectiveWorkspace === 'all' && !editingObos && (
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                  <span className="block text-[11px] font-semibold text-slate-700">
-                    Akun Buku Keuangan Tujuan
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {(['akun_1', 'akun_2'] as const).map((wsId) => (
-                      <button
-                        key={wsId}
-                        type="button"
-                        onClick={() => handleSwitchTargetWorkspaceInModal(wsId)}
-                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer transition-colors ${
-                          targetMutationWorkspace === wsId
-                            ? wsId === 'akun_2'
-                              ? 'bg-indigo-700 text-white border-indigo-700'
-                              : 'bg-emerald-700 text-white border-emerald-700'
-                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                        }`}
-                      >
-                        {getWorkspaceLabel(wsId)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <span className="block text-[11px] font-semibold text-slate-700 mb-1.5">
-                  Jenis Catatan Rekapan Obos
-                </span>
-                <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl">
-                  {(
-                    [
-                      { id: 'pinjaman', label: 'Pinjaman Pokok' },
-                      { id: 'masuk', label: 'Pembayaran Masuk' },
-                      { id: 'cicilan', label: 'Cicilan / Angsuran' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setObosEntryType(opt.id);
-                        applyObosTypeDefaults(
-                          opt.id,
-                          editingObos?.workspaceId || effectiveMutationWorkspace
-                        );
-                      }}
-                      className={`py-2 px-2 text-xs font-semibold rounded-lg cursor-pointer transition-colors ${
-                        obosEntryType === opt.id
-                          ? opt.id === 'masuk'
-                            ? 'bg-emerald-700 text-white shadow-xs'
-                            : opt.id === 'cicilan'
-                            ? 'bg-amber-400 text-slate-950 shadow-xs'
-                            : 'bg-slate-900 text-white shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[11px] text-slate-500 mt-1.5">
-                  {obosEntryType === 'pinjaman'
-                    ? 'Menambah total pokok PINJAMAN OBOS di pojok kanan atas (TOTAL).'
-                    : obosEntryType === 'masuk'
-                    ? 'Masuk ke kolom MASUK beserta tanggal (tgl/bln) dan mengurangi SISA PINJAMAN secara berurutan.'
-                    : 'Masuk ke blok kuning cicilan / angsuran di bagian bawah sesuai bulan transaksi.'}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Tanggal
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={obosDate}
-                    onChange={(e) => setObosDate(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 font-mono focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Nominal (Rp)
-                  </label>
-                  <input
-                    type="number"
-                    required
-                    min={1}
-                    value={obosAmount || ''}
-                    onChange={(e) => setObosAmount(Number(e.target.value || 0))}
-                    placeholder="Contoh: 22800000"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Keterangan (Tampil di Excel &amp; Pratinjau)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={obosTitle}
-                  onChange={(e) => setObosTitle(e.target.value)}
-                  placeholder={
-                    obosEntryType === 'pinjaman'
-                      ? 'Contoh: Pinjaman Awal Obos / Modal Owner'
-                      : obosEntryType === 'masuk'
-                      ? 'Contoh: Setoran Obos Tahap 1'
-                      : 'Contoh: cicilan bjb'
-                  }
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Catatan Tambahan (Opsional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={obosNotes}
-                  onChange={(e) => setObosNotes(e.target.value)}
-                  placeholder="Catatan internal atau nomor referensi..."
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-700/20 focus:border-blue-700"
-                />
-              </div>
-
-              {!editingObos && (
-                <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
-                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={obosRecordInLedger}
-                      onChange={(e) => setObosRecordInLedger(e.target.checked)}
-                      className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
-                    />
-                    <span className="text-xs text-slate-700 leading-snug">
-                      <strong className="text-slate-900 block">
-                        Sekaligus catat ke Buku Kas / Jurnal Rekening
-                      </strong>
-                      <span className="text-[11px] text-slate-500">
-                        Aktifkan jika uang masuk/keluarnya langsung memengaruhi saldo Kas Tunai atau Rekening Bank perusahaan. Data tetap terhitung 1× di Rekapan Obos.
-                      </span>
-                    </span>
-                  </label>
-
-                  {obosRecordInLedger && (
-                    <div className="pt-2 border-t border-slate-200 space-y-2.5">
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                            Jenis Jurnal Kas
-                          </label>
-                          <select
-                            value={obosLedgerTxType}
-                            onChange={(e) => {
-                              const nextT = e.target.value as FinanceTransactionType;
-                              setObosLedgerTxType(nextT);
-                              const wsTarget = effectiveMutationWorkspace;
-                              const wsCats =
-                                effectiveWorkspace === 'all'
-                                  ? categories.filter(
-                                      (c) => (c.workspaceId || 'akun_1') === wsTarget
-                                    )
-                                  : categories;
-                              const matchCats = wsCats.filter((c) => c.type === nextT);
-                              setObosCategoryId(matchCats[0]?.id || '');
-                            }}
-                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                          >
-                            <option value="pendapatan">Pendapatan (+ Saldo)</option>
-                            <option value="pengeluaran">Pengeluaran (− Saldo)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                            Metode Pembayaran
-                          </label>
-                          <select
-                            value={obosMethod}
-                            onChange={(e) => {
-                              const nextM = e.target.value as FinancePaymentMethod;
-                              setObosMethod(nextM);
-                              const wsTarget = effectiveMutationWorkspace;
-                              const wsAccs =
-                                effectiveWorkspace === 'all'
-                                  ? accounts.filter(
-                                      (a) => (a.workspaceId || 'akun_1') === wsTarget
-                                    )
-                                  : accounts;
-                              const list = wsAccs.filter((a) =>
-                                nextM === 'cash' ? a.kind === 'cash' : a.kind === 'rekening'
-                              );
-                              setObosAccountId(list[0]?.id || wsAccs[0]?.id || '');
-                            }}
-                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                          >
-                            <option value="transfer">Transfer Bank</option>
-                            <option value="cash">Cash / Tunai</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                            Akun Kas / Rekening Bank
-                          </label>
-                          <select
-                            value={obosAccountId}
-                            onChange={(e) => setObosAccountId(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                          >
-                            {(effectiveWorkspace === 'all'
-                              ? accounts.filter(
-                                  (a) =>
-                                    (a.workspaceId || 'akun_1') ===
-                                    effectiveMutationWorkspace
-                                )
-                              : accounts
-                            )
-                              .filter((a) =>
-                                obosMethod === 'cash'
-                                  ? a.kind === 'cash'
-                                  : a.kind === 'rekening'
-                              )
-                              .map((acc) => (
-                                <option key={acc.id} value={acc.id}>
-                                  {acc.name}
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                            Kategori Jurnal
-                          </label>
-                          <select
-                            value={obosCategoryId}
-                            onChange={(e) => setObosCategoryId(e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-                          >
-                            <option value="">Otomatis (Rekapan Obos)</option>
-                            {(effectiveWorkspace === 'all'
-                              ? categories.filter(
-                                  (c) =>
-                                    (c.workspaceId || 'akun_1') ===
-                                    effectiveMutationWorkspace
-                                )
-                              : categories
-                            )
-                              .filter((c) => c.type === obosLedgerTxType)
-                              .map((cat) => (
-                                <option key={cat.id} value={cat.id}>
-                                  {cat.name}
-                                </option>
-                              ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                          No. Bukti / Referensi (Opsional)
-                        </label>
-                        <input
-                          type="text"
-                          value={obosReferenceNo}
-                          onChange={(e) => setObosReferenceNo(e.target.value)}
-                          placeholder="Contoh: OBOS-001"
-                          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-mono"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setObosModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingObos}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 rounded-lg cursor-pointer"
-                >
-                  {savingObos
-                    ? 'Menyimpan...'
-                    : editingObos
-                    ? 'Simpan Perubahan'
-                    : 'Simpan Rekapan Obos'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

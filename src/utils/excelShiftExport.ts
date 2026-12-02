@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import {
+  AttendanceRecord,
   Employee,
   formatOffDaysSummary,
   getActiveWeekDates,
@@ -9,16 +10,21 @@ import {
   isEmployeeOffOnShiftDay,
   ShiftConfig,
 } from '../types';
-import { buildDailyScheduleBlocks } from './shiftScheduleLayout';
+import {
+  buildDailyScheduleBlocks,
+  buildSickEmployeeMapByDate,
+} from './shiftScheduleLayout';
 
 export async function exportShiftScheduleToExcel(params: {
   companyName: string;
   shifts: ShiftConfig[];
   employees: Employee[];
   days?: ReadonlyArray<{ index: number; label: string }>;
+  attendanceRecords?: AttendanceRecord[];
 }): Promise<void> {
-  const { companyName, shifts, employees, days } = params;
+  const { companyName, shifts, employees, days, attendanceRecords = [] } = params;
   const activeWeekDates = getActiveWeekDates();
+  const sickByDate = buildSickEmployeeMapByDate(attendanceRecords);
   const targetDays = days && days.length > 0 ? days : HARI_WEEKDAYS;
   const isSingleDayExport = targetDays.length === 1;
   const activeEmployees = employees
@@ -101,6 +107,11 @@ export async function exportShiftScheduleToExcel(params: {
     pattern: 'solid',
     fgColor: { argb: 'FFFF0000' },
   };
+  const sickBannerFill: ExcelJS.Fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFF3E8FF' },
+  };
   const whiteFill: ExcelJS.Fill = {
     type: 'pattern',
     pattern: 'solid',
@@ -111,6 +122,7 @@ export async function exportShiftScheduleToExcel(params: {
     shifts,
     employees: activeEmployees,
     days: targetDays,
+    attendanceRecords,
   });
 
   let dRowIdx = 1;
@@ -236,6 +248,29 @@ export async function exportShiftScheduleToExcel(params: {
       };
     }
 
+    // 5. Separate SAKIT Footer Row directly below OFF Row
+    const sickRowNum = dRowIdx++;
+    if (colCount > 1) {
+      dailySheet.mergeCells(sickRowNum, 1, sickRowNum, colCount);
+    }
+    const sickText = `SAKIT : ${block.sickNames.length > 0 ? block.sickNames.join(', ') : '-'}`;
+    const sickRow = dailySheet.getRow(sickRowNum);
+    const estSickLines = Math.max(1, Math.ceil(sickText.length / Math.max(40, colCount * 25)));
+    sickRow.height = Math.max(21, estSickLines * 16 + 6);
+    sickRow.getCell(1).value = sickText;
+    for (let c = 1; c <= colCount; c++) {
+      const cell = sickRow.getCell(c);
+      cell.fill = sickBannerFill;
+      cell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF6B21A8' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+      cell.border = {
+        top: blackMedium,
+        bottom: blackMedium,
+        left: c === 1 ? blackMedium : undefined,
+        right: c === colCount ? blackMedium : undefined,
+      };
+    }
+
     // Blank separator row before the next day
     dRowIdx += 1;
   }
@@ -294,8 +329,12 @@ export async function exportShiftScheduleToExcel(params: {
   for (const emp of activeEmployees) {
     const r = rosterSheet.getRow(rowIdx++);
     const dayValues = HARI_WEEKDAYS.map((day) => {
-      if (isEmployeeOffOnShiftDay(emp, day.index, activeWeekDates[day.index]).isOff) {
+      const weekDateStr = activeWeekDates[day.index];
+      if (isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff) {
         return 'Libur';
+      }
+      if (weekDateStr && sickByDate.get(weekDateStr)?.has(emp.id)) {
+        return 'Sakit';
       }
       const scheduled = getEmployeeScheduledShiftsForWeekday(emp.id, day.index, shifts)[0];
       return scheduled ? scheduled.name.replace(/^shift\s+/i, '') : '-';
@@ -311,11 +350,20 @@ export async function exportShiftScheduleToExcel(params: {
     r.eachCell((c, colNum) => {
       const val = String(c.value ?? '');
       const isOffCell = colNum >= 5 && colNum <= 11 && val === 'Libur';
+      const isSickCell = colNum >= 5 && colNum <= 11 && val === 'Sakit';
       c.font = {
         name: 'Arial',
         size: 10,
-        bold: isOffCell,
-        color: { argb: isOffCell ? 'FF9F1239' : val === '-' ? 'FF94A3B8' : 'FF0F172A' },
+        bold: isOffCell || isSickCell,
+        color: {
+          argb: isOffCell
+            ? 'FF9F1239'
+            : isSickCell
+              ? 'FF6B21A8'
+              : val === '-'
+                ? 'FF94A3B8'
+                : 'FF0F172A',
+        },
       };
       c.border = thinBorder;
       c.alignment = {
@@ -363,9 +411,12 @@ export async function exportShiftScheduleToExcel(params: {
     let maxLen = 1;
     HARI_WEEKDAYS.forEach((day, dIdx) => {
       const weekDateStr = activeWeekDates[day.index];
+      const sickOnDayMap = weekDateStr ? sickByDate.get(weekDateStr) : undefined;
       const { members } = getShiftMembersForWeekday(shift, day.index, activeEmployees);
       const workingMembers = members.filter(
-        (e) => !isEmployeeOffOnShiftDay(e, day.index, weekDateStr).isOff
+        (e) =>
+          !isEmployeeOffOnShiftDay(e, day.index, weekDateStr).isOff &&
+          !sickOnDayMap?.has(e.id)
       );
       if (workingMembers.length > maxLen) maxLen = workingMembers.length;
       const workingNames = workingMembers.map((e, i) => `${i + 1}. ${e.name}`);
@@ -382,7 +433,7 @@ export async function exportShiftScheduleToExcel(params: {
     row.height = Math.max(36, maxLen * 14 + 10);
   }
 
-  const offRow = weeklySheet.getRow(wRowIdx);
+  const offRow = weeklySheet.getRow(wRowIdx++);
   offRow.getCell(1).value = 'Libur Mingguan';
   offRow.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF92400E' } };
   offRow.getCell(1).fill = {
@@ -407,6 +458,43 @@ export async function exportShiftScheduleToExcel(params: {
     cell.border = thinBorder;
   });
   offRow.height = Math.max(32, maxOffLen * 14 + 10);
+
+  // Separate Sakit Row directly below Libur Mingguan
+  const sickMatrixRow = weeklySheet.getRow(wRowIdx);
+  sickMatrixRow.getCell(1).value = 'Karyawan Sakit';
+  sickMatrixRow.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF6B21A8' } };
+  sickMatrixRow.getCell(1).fill = {
+    type: 'pattern',
+    pattern: 'solid',
+    fgColor: { argb: 'FFF3E8FF' },
+  };
+  sickMatrixRow.getCell(1).alignment = { vertical: 'top', horizontal: 'left' };
+  sickMatrixRow.getCell(1).border = thinBorder;
+
+  let maxSickLen = 1;
+  HARI_WEEKDAYS.forEach((day, dIdx) => {
+    const weekDateStr = activeWeekDates[day.index];
+    const sickOnDayMap = weekDateStr ? sickByDate.get(weekDateStr) : undefined;
+    const sickList = activeEmployees
+      .filter(
+        (e) =>
+          !isEmployeeOffOnShiftDay(e, day.index, weekDateStr).isOff &&
+          Boolean(sickOnDayMap?.has(e.id))
+      )
+      .map((e, i) => {
+        const hasLetter = Boolean(sickOnDayMap?.get(e.id)?.sickNotePhoto);
+        return `${i + 1}. ${e.name} (${e.position || e.department})${
+          hasLetter ? ' [Surat]' : ''
+        }`;
+      });
+    if (sickList.length > maxSickLen) maxSickLen = sickList.length;
+    const cell = sickMatrixRow.getCell(dIdx + 2);
+    cell.value = sickList.length > 0 ? sickList.join('\n') : '(Tidak ada sakit)';
+    cell.font = { name: 'Arial', size: 9, color: { argb: 'FF6B21A8' } };
+    cell.alignment = { vertical: 'top', horizontal: 'left', wrapText: true };
+    cell.border = thinBorder;
+  });
+  sickMatrixRow.height = Math.max(32, maxSickLen * 14 + 10);
   }
 
   const buffer = await workbook.xlsx.writeBuffer();

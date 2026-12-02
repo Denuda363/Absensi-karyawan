@@ -787,7 +787,7 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
   const companyLogo = settings.companyProfile?.logoDataUrl;
 
   return (
-    <div className="space-y-6 print:space-y-0">
+    <div className="space-y-3.5 sm:space-y-6 print:space-y-0">
       <style media="print">{`@page { size: ${activePaperSpec.widthMm}mm ${activePaperSpec.heightMm}mm; margin: 0; }`}</style>
       {!isAttendanceAdmin && (
         <ReadOnlyModeBanner
@@ -797,19 +797,19 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
       )}
 
       {/* Top Action & Status Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 no-print">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
-            <FileWarning className="w-5 h-5" />
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-4 no-print">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+            <FileWarning className="w-4 h-4 sm:w-5 sm:h-5" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Generator &amp; Arsip Surat Peringatan (SP)
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                Surat Peringatan (SP)
               </h2>
               {editingId ? (
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200">
-                  Mode Edit Arsip
+                  Edit Arsip
                 </span>
               ) : (
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
@@ -817,17 +817,17 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
               Buat Surat Peringatan sesuai format resmi perusahaan, tarik pelanggaran otomatis dari log absensi, atur ukuran kertas (A4, F4, atau lainnya), cetak, atau ekspor PDF.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto shrink-0">
           <button
             type="button"
             onClick={handleResetNew}
-            className="btn-3d-secondary min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+            className="btn-3d-secondary min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <FilePlus2 className="w-3.5 h-3.5 text-slate-500" />
             <span>Buat Baru</span>
@@ -836,7 +836,7 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
           <button
             type="button"
             onClick={handlePrint}
-            className="btn-3d-secondary min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+            className="btn-3d-secondary min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5 text-slate-600" />
             <span>Cetak {activePaperSpec.shortLabel}</span>
@@ -846,7 +846,7 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
             type="button"
             onClick={() => void handleExportPdf()}
             disabled={exportingPdf}
-            className="btn-3d-secondary min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+            className="btn-3d-secondary min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 disabled:opacity-60 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             {exportingPdf ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -860,14 +860,14 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
             type="button"
             onClick={() => void handleSave()}
             disabled={saving}
-            className="btn-3d-primary min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+            className="btn-3d-primary min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
             {saving ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Save className="w-3.5 h-3.5" />
             )}
-            <span>{editingId ? 'Perbarui Arsip' : 'Simpan ke Arsip'}</span>
+            <span>{editingId ? 'Perbarui Arsip' : 'Simpan Arsip'}</span>
           </button>
         </div>
       </div>

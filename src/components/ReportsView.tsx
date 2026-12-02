@@ -1210,7 +1210,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     companyProfile?.legalName || settings?.companyName || 'KARYAPRESENSI';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5 sm:space-y-6">
       {/* Print-Only Official Company Letterhead */}
       <div className="hidden print:flex items-center justify-between gap-4 pb-4 border-b-2 border-slate-900">
         <div className="flex items-center gap-4">
@@ -1251,13 +1251,13 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       </div>
 
       {/* Sub-navigation Tabs + Toolbar */}
-      <div className="surface-3d rounded-2xl p-3.5 sm:p-4 space-y-3.5 sm:space-y-4 no-print">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 pb-3 border-b border-slate-100">
+      <div className="surface-3d rounded-2xl p-3 sm:p-4 space-y-3 sm:space-y-4 no-print">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 pb-2.5 sm:pb-3 border-b border-slate-100">
           <div className="grid grid-cols-2 sm:inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200/80 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setActiveTab('kehadiran')}
-              className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 activeTab === 'kehadiran'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1270,7 +1270,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('terlambat')}
-              className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 activeTab === 'terlambat'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1290,8 +1290,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </button>
           </div>
 
-          <div className="text-xs text-slate-500">
-            Periode aktif:{' '}
+          <div className="text-[11px] sm:text-xs text-slate-500">
+            Periode:{' '}
             <span className="font-semibold text-slate-800">
               {formatIndonesianMonth(selectedMonth)}
             </span>

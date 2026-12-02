@@ -388,161 +388,163 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5 sm:space-y-5">
       {/* KPI Summary Grid */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
             <span>Total Tercatat</span>
-            <Activity className="h-4 w-4 text-slate-400" />
+            <Activity className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-400" />
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
             {(stats?.totalAll ?? 0).toLocaleString('id-ID')}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-400">Maks 3.000 entri terakhir</p>
+          <p className="hidden sm:block mt-0.5 text-[11px] text-slate-400">Maks 3.000 entri terakhir</p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Aktivitas Hari Ini</span>
-            <Clock className="h-4 w-4 text-blue-500" />
+        <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
+            <span>Hari Ini</span>
+            <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-blue-500" />
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
             {(stats?.todayCount ?? 0).toLocaleString('id-ID')}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-400">Sejak pukul 00:00</p>
+          <p className="hidden sm:block mt-0.5 text-[11px] text-slate-400">Sejak pukul 00:00</p>
         </div>
 
-        <div className="rounded-xl border border-rose-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-rose-700">
+        <div className="rounded-xl border border-rose-200 bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-rose-700">
             <span>Kejadian Kritis</span>
-            <ShieldAlert className="h-4 w-4 text-rose-600" />
+            <ShieldAlert className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-rose-600" />
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-rose-700 tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-rose-700 tabular-nums">
             {(stats?.criticalCount ?? 0).toLocaleString('id-ID')}
           </p>
-          <p className="mt-0.5 text-[11px] text-rose-500">Hapus / Reset / Pelanggaran</p>
+          <p className="hidden sm:block mt-0.5 text-[11px] text-rose-500">Hapus / Reset / Pelanggaran</p>
         </div>
 
-        <div className="rounded-xl border border-amber-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-amber-800">
+        <div className="rounded-xl border border-amber-200 bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-amber-800">
             <span>Peringatan</span>
-            <AlertTriangle className="h-4 w-4 text-amber-600" />
+            <AlertTriangle className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-600" />
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-amber-800 tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-amber-800 tabular-nums">
             {(stats?.warningCount ?? 0).toLocaleString('id-ID')}
           </p>
-          <p className="mt-0.5 text-[11px] text-amber-600">Ubah PIN / Restore / Edit sensitif</p>
+          <p className="hidden sm:block mt-0.5 text-[11px] text-amber-600">Ubah PIN / Restore / Edit sensitif</p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Gagal PIN / Akses</span>
-            <Lock className="h-4 w-4 text-slate-500" />
+        <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
+            <span>Gagal PIN</span>
+            <Lock className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-500" />
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
             {(stats?.authFailedCount ?? 0).toLocaleString('id-ID')}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-400">Percobaan ditolak</p>
+          <p className="hidden sm:block mt-0.5 text-[11px] text-slate-400">Percobaan ditolak</p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-medium text-slate-500">
             <span>Log Keuangan</span>
-            <Wallet className="h-4 w-4 text-emerald-600" />
+            <Wallet className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-600" />
           </div>
-          <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+          <p className="mt-1 sm:mt-2 text-lg sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
             {(stats?.financeActionCount ?? 0).toLocaleString('id-ID')}
           </p>
-          <p className="mt-0.5 text-[11px] text-slate-400">Akun 1 & Akun 2</p>
+          <p className="hidden sm:block mt-0.5 text-[11px] text-slate-400">Akun 1 &amp; Akun 2</p>
         </div>
       </div>
 
       {/* Filter & Actions Bar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-1 flex-wrap items-center gap-2.5">
-            <div className="relative min-w-[240px] flex-1 max-w-md">
+      <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="flex flex-col gap-2.5 sm:gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-1 flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 sm:gap-2.5">
+            <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Cari ringkasan, aksi, aktor, endpoint, IP, atau entitas..."
-                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                placeholder="Cari ringkasan, aksi, aktor..."
+                className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
 
-            <select
-              value={category}
-              onChange={(e) => {
-                setCategory(e.target.value as ActivityLogCategory | 'all');
-                setPage(0);
-              }}
-              aria-label="Filter kategori"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="all">Semua Kategori</option>
-              {(Object.keys(CATEGORY_LABELS) as ActivityLogCategory[]).map((cat) => (
-                <option key={cat} value={cat}>
-                  {CATEGORY_LABELS[cat]}
-                </option>
-              ))}
-            </select>
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+              <select
+                value={category}
+                onChange={(e) => {
+                  setCategory(e.target.value as ActivityLogCategory | 'all');
+                  setPage(0);
+                }}
+                aria-label="Filter kategori"
+                className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="all">Semua Kategori</option>
+                {(Object.keys(CATEGORY_LABELS) as ActivityLogCategory[]).map((cat) => (
+                  <option key={cat} value={cat}>
+                    {CATEGORY_LABELS[cat]}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={severity}
-              onChange={(e) => {
-                setSeverity(e.target.value as ActivityLogSeverity | 'all');
-                setPage(0);
-              }}
-              aria-label="Filter tingkat keparahan"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="all">Semua Tingkat</option>
-              <option value="info">Info</option>
-              <option value="warning">Peringatan</option>
-              <option value="critical">Kritis</option>
-            </select>
+              <select
+                value={severity}
+                onChange={(e) => {
+                  setSeverity(e.target.value as ActivityLogSeverity | 'all');
+                  setPage(0);
+                }}
+                aria-label="Filter tingkat keparahan"
+                className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="all">Semua Tingkat</option>
+                <option value="info">Info</option>
+                <option value="warning">Peringatan</option>
+                <option value="critical">Kritis</option>
+              </select>
 
-            <select
-              value={actorRole}
-              onChange={(e) => {
-                setActorRole(e.target.value as ActivityLogActorRole | 'all');
-                setPage(0);
-              }}
-              aria-label="Filter peran aktor"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="all">Semua Aktor</option>
-              {(Object.keys(ACTOR_ROLE_LABELS) as ActivityLogActorRole[]).map((role) => (
-                <option key={role} value={role}>
-                  {ACTOR_ROLE_LABELS[role]}
-                </option>
-              ))}
-            </select>
+              <select
+                value={actorRole}
+                onChange={(e) => {
+                  setActorRole(e.target.value as ActivityLogActorRole | 'all');
+                  setPage(0);
+                }}
+                aria-label="Filter peran aktor"
+                className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="all">Semua Aktor</option>
+                {(Object.keys(ACTOR_ROLE_LABELS) as ActivityLogActorRole[]).map((role) => (
+                  <option key={role} value={role}>
+                    {ACTOR_ROLE_LABELS[role]}
+                  </option>
+                ))}
+              </select>
 
-            <select
-              value={financeWorkspaceId}
-              onChange={(e) => {
-                setFinanceWorkspaceId(e.target.value as FinanceWorkspaceId | 'all');
-                setPage(0);
-              }}
-              aria-label="Filter akun keuangan"
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
-            >
-              <option value="all">Semua Akun Keuangan</option>
-              <option value="akun_1">{wsNameMap.akun_1}</option>
-              <option value="akun_2">{wsNameMap.akun_2}</option>
-            </select>
+              <select
+                value={financeWorkspaceId}
+                onChange={(e) => {
+                  setFinanceWorkspaceId(e.target.value as FinanceWorkspaceId | 'all');
+                  setPage(0);
+                }}
+                aria-label="Filter akun keuangan"
+                className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="all">Semua Akun</option>
+                <option value="akun_1">{wsNameMap.akun_1}</option>
+                <option value="akun_2">{wsNameMap.akun_2}</option>
+              </select>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => void loadLogs()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               Segarkan
@@ -550,18 +552,18 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
             <button
               type="button"
               onClick={() => void handleExportCsv()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
-              Ekspor CSV
+              CSV
             </button>
             <button
               type="button"
               onClick={() => void handleExportJson()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <FileJson className="h-3.5 w-3.5" />
-              Ekspor JSON
+              JSON
             </button>
             <button
               type="button"
@@ -570,10 +572,10 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                 setClearPin('');
                 setShowClearModal(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Bersihkan Log
+              Bersihkan
             </button>
           </div>
         </div>

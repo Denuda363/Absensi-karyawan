@@ -820,7 +820,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     employeeId: string,
     nextStatus: PayrollRecordStatus
   ) => {
-    if (!payrollToken) return;
+    if (!payrollToken || nextStatus === 'dibayar') return;
     setUpdatingStatusKey(employeeId);
     try {
       await updatePayrollMonthlyStatus(payrollToken, {
@@ -1144,30 +1144,31 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
       : 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5 sm:space-y-6">
       {/* Main Interactive Workspace (hidden on print if Slip Gaji modal is open) */}
-      <div className={payslipRow ? 'no-print space-y-6' : 'space-y-6'}>
+      <div className={payslipRow ? 'no-print space-y-3.5 sm:space-y-6' : 'space-y-3.5 sm:space-y-6'}>
         {/* Top 3D Security & Command Bar */}
-        <div className="surface-3d-dark text-white rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 relative overflow-hidden">
+        <div className="surface-3d-dark text-white rounded-2xl px-3.5 py-3 sm:px-5 sm:py-4 flex flex-wrap items-center justify-between gap-3 sm:gap-4 relative overflow-hidden">
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-emerald-500/15 blur-3xl"
           />
-          <div className="relative flex items-center gap-3.5">
-            <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-white shrink-0">
-              <CheckCircle2 className="w-5 h-5" />
+          <div className="relative flex items-center gap-3">
+            <div className="icon-cube-3d w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center text-white shrink-0">
+              <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <div className="font-display text-sm sm:text-base font-bold text-white tracking-tight">
-                Akses Penggajian Aktif — Data Gaji Terbuka
+            <div className="min-w-0">
+              <div className="font-display text-sm sm:text-base font-bold text-white tracking-tight truncate">
+                Rekap Gaji Aktif
+                <span className="hidden sm:inline"> — Data Gaji Terbuka</span>
               </div>
-              <div className="text-xs text-slate-400">
+              <div className="hidden sm:block text-xs text-slate-400">
                 Gaji &amp; tanggal gajian diatur fleksibel per karyawan • Terkunci otomatis saat keluar menu
               </div>
             </div>
           </div>
 
-          <div className="relative grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
+          <div className="relative grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto shrink-0">
             <button
               type="button"
               onClick={() => setSettingsModalOpen(true)}
@@ -1197,7 +1198,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
 
         {/* Feedback Banners */}
         {bannerMessage && (
-          <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-medium text-emerald-800 flex items-center justify-between gap-4">
+          <div className="p-3 sm:p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-medium text-emerald-800 flex items-center justify-between gap-3">
             <span className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               {bannerMessage}
@@ -1213,7 +1214,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
         )}
 
         {errorMessage && (
-          <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-800 flex items-center justify-between gap-4">
+          <div className="p-3 sm:p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs font-medium text-red-800 flex items-center justify-between gap-3">
             <span className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               {errorMessage}
@@ -1229,7 +1230,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
         )}
 
         {/* Filter & Export Controls */}
-        <div className="surface-3d rounded-2xl p-4 space-y-3">
+        <div className="surface-3d rounded-2xl p-3 sm:p-4 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
             <div className="lg:col-span-2">
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1498,28 +1499,39 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                           <span className="px-2 py-0.5 text-[10px] font-mono font-semibold bg-slate-100 text-slate-700 border border-slate-200 rounded">
                             Tgl {row.paydayDay}
                           </span>
-                          <select
-                            aria-label={`Status gaji ${row.employee.name}`}
-                            value={row.status}
-                            disabled={updatingStatusKey === row.employee.id}
-                            onChange={(e) =>
-                              handleChangePaymentStatus(
-                                row.employee.id,
-                                e.target.value as PayrollRecordStatus
-                              )
-                            }
-                            className={`px-2 py-1 text-[11px] font-semibold rounded-md border cursor-pointer focus:outline-none ${
-                              row.status === 'dibayar'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : row.status === 'disetujui'
-                                ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            <option value="draft">Draft</option>
-                            <option value="disetujui">Disetujui</option>
-                            <option value="dibayar">Dibayar</option>
-                          </select>
+                          {row.status === 'dibayar' ? (
+                            <span
+                              title="Pembayaran gaji dilakukan melalui form Catat Transaksi Keuangan"
+                              className="px-2 py-1 text-[11px] font-semibold rounded-md border bg-emerald-50 text-emerald-800 border-emerald-200"
+                            >
+                              Dibayar
+                            </span>
+                          ) : (
+                            <div className="flex flex-col items-end gap-0.5">
+                              <select
+                                aria-label={`Status gaji ${row.employee.name}`}
+                                value={row.status}
+                                disabled={updatingStatusKey === row.employee.id}
+                                onChange={(e) =>
+                                  handleChangePaymentStatus(
+                                    row.employee.id,
+                                    e.target.value as PayrollRecordStatus
+                                  )
+                                }
+                                className={`px-2 py-1 text-[11px] font-semibold rounded-md border cursor-pointer focus:outline-none ${
+                                  row.status === 'disetujui'
+                                    ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                <option value="draft">Draft</option>
+                                <option value="disetujui">Disetujui</option>
+                              </select>
+                              <span className="text-[9px] text-slate-400">
+                                Bayar di Catat Transaksi
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </div>
 
@@ -1812,28 +1824,39 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                         </td>
 
                         <td className="py-3.5 px-3">
-                          <select
-                            aria-label={`Status gaji ${row.employee.name}`}
-                            value={row.status}
-                            disabled={updatingStatusKey === row.employee.id}
-                            onChange={(e) =>
-                              handleChangePaymentStatus(
-                                row.employee.id,
-                                e.target.value as PayrollRecordStatus
-                              )
-                            }
-                            className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer focus:outline-none ${
-                              row.status === 'dibayar'
-                                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                : row.status === 'disetujui'
-                                ? 'bg-blue-50 text-blue-800 border-blue-200'
-                                : 'bg-slate-100 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            <option value="draft">Draft</option>
-                            <option value="disetujui">Disetujui</option>
-                            <option value="dibayar">Dibayar</option>
-                          </select>
+                          {row.status === 'dibayar' ? (
+                            <span
+                              title="Pembayaran gaji dilakukan melalui form Catat Transaksi Keuangan"
+                              className="inline-block px-2.5 py-1.5 text-xs font-semibold rounded-lg border bg-emerald-50 text-emerald-800 border-emerald-200"
+                            >
+                              Dibayar
+                            </span>
+                          ) : (
+                            <div className="space-y-0.5">
+                              <select
+                                aria-label={`Status gaji ${row.employee.name}`}
+                                value={row.status}
+                                disabled={updatingStatusKey === row.employee.id}
+                                onChange={(e) =>
+                                  handleChangePaymentStatus(
+                                    row.employee.id,
+                                    e.target.value as PayrollRecordStatus
+                                  )
+                                }
+                                className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border cursor-pointer focus:outline-none ${
+                                  row.status === 'disetujui'
+                                    ? 'bg-blue-50 text-blue-800 border-blue-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                <option value="draft">Draft</option>
+                                <option value="disetujui">Disetujui</option>
+                              </select>
+                              <div className="text-[10px] text-slate-400">
+                                Bayar via Catat Transaksi
+                              </div>
+                            </div>
+                          )}
                         </td>
 
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">

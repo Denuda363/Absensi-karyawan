@@ -530,8 +530,8 @@ function AppWorkspace() {
       <div className="flex-1 min-w-0 flex flex-col workspace-3d-canvas">
         <OfflineIndicator />
 
-        {/* Top Bar (3D elevated translucent header) */}
-        <header className="h-14 sm:h-16 bg-white/85 backdrop-blur-md border-b border-slate-200/90 shadow-[0_4px_20px_-10px_rgba(15,23,42,0.1),0_1px_0_rgba(255,255,255,0.85)_inset] px-3.5 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
+        {/* Top Bar (minimalist on mobile, 3D elevated on desktop) */}
+        <header className="h-13 sm:h-16 bg-white/95 sm:bg-white/85 backdrop-blur-md border-b border-slate-200/90 shadow-xs sm:shadow-[0_4px_20px_-10px_rgba(15,23,42,0.1),0_1px_0_rgba(255,255,255,0.85)_inset] px-3 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -644,7 +644,7 @@ function AppWorkspace() {
         </header>
 
         {/* Main Content (includes bottom safe clearance for mobile bottom nav) */}
-        <main className="flex-1 p-3.5 sm:p-5 lg:p-8 pb-24 lg:pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:pb-0 print:max-w-none print:m-0">
+        <main className="flex-1 p-3 sm:p-5 lg:p-8 pb-[78px] lg:pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:pb-0 print:max-w-none print:m-0">
           {loadError && (
             <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-800 flex items-center justify-between gap-4">
               <span>{loadError}</span>
@@ -688,6 +688,7 @@ function AppWorkspace() {
             {effectiveNav === 'jadwal-shift' && (
               <ShiftScheduleView
                 employees={employees}
+                attendanceRecords={attendanceRecords}
                 settings={settings}
                 loading={loading}
                 onRefresh={loadData}
@@ -700,6 +701,7 @@ function AppWorkspace() {
             {effectiveNav === 'jadwal-libur' && (
               <DayOffScheduleView
                 employees={employees}
+                attendanceRecords={attendanceRecords}
                 shifts={settings.shifts}
                 loading={loading}
                 onRefresh={loadData}
@@ -799,9 +801,9 @@ function AppWorkspace() {
       {/* Mobile Bottom Thumb-Zone Navigation Bar */}
       <nav
         aria-label="Navigasi cepat mobile"
-        className="fixed bottom-0 left-0 right-0 z-40 bg-white/92 backdrop-blur-md border-t border-slate-200 shadow-[0_-8px_24px_-10px_rgba(15,23,42,0.12)] lg:hidden pb-safe no-print"
+        className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_-6px_rgba(15,23,42,0.08)] lg:hidden pb-safe no-print"
       >
-        <div className="grid grid-cols-5 items-center h-[60px]">
+        <div className="grid grid-cols-5 items-center h-[58px]">
           <button
             type="button"
             onClick={() => handleGuardedNavigate('ringkasan')}
@@ -811,7 +813,13 @@ function AppWorkspace() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <LayoutDashboard className="w-5 h-5" />
+            <span
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                effectiveNav === 'ringkasan' ? 'bg-blue-50' : ''
+              }`}
+            >
+              <LayoutDashboard className="w-[18px] h-[18px]" />
+            </span>
             <span className="text-[10px] tracking-tight truncate">Beranda</span>
           </button>
 
@@ -824,14 +832,18 @@ function AppWorkspace() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <div className="relative">
-              <Table2 className="w-5 h-5" />
+            <span
+              className={`relative px-3 py-0.5 rounded-full transition-colors ${
+                effectiveNav === 'matriks' ? 'bg-blue-50' : ''
+              }`}
+            >
+              <Table2 className="w-[18px] h-[18px]" />
               {unloggedTodayCount > 0 && (
-                <span className="absolute -top-1 -right-2 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
+                <span className="absolute -top-0.5 right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-amber-500 text-white font-mono text-[9px] font-bold flex items-center justify-center tabular-nums">
                   {unloggedTodayCount > 9 ? '9+' : unloggedTodayCount}
                 </span>
               )}
-            </div>
+            </span>
             <span className="text-[10px] tracking-tight truncate">Matriks</span>
           </button>
 
@@ -844,7 +856,13 @@ function AppWorkspace() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Clock className="w-5 h-5" />
+            <span
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                effectiveNav === 'jadwal-shift' ? 'bg-blue-50' : ''
+              }`}
+            >
+              <Clock className="w-[18px] h-[18px]" />
+            </span>
             <span className="text-[10px] tracking-tight truncate">Shift</span>
           </button>
 
@@ -857,7 +875,13 @@ function AppWorkspace() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <FileSpreadsheet className="w-5 h-5" />
+            <span
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                effectiveNav === 'rekap' ? 'bg-blue-50' : ''
+              }`}
+            >
+              <FileSpreadsheet className="w-[18px] h-[18px]" />
+            </span>
             <span className="text-[10px] tracking-tight truncate">Rekap</span>
           </button>
 
@@ -877,7 +901,22 @@ function AppWorkspace() {
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Menu className="w-5 h-5" />
+            <span
+              className={`px-3 py-0.5 rounded-full transition-colors ${
+                mobileMenuOpen ||
+                effectiveNav === 'jadwal-libur' ||
+                effectiveNav === 'surat-peringatan' ||
+                effectiveNav === 'panduan' ||
+                effectiveNav === 'log-aktivitas' ||
+                effectiveNav === 'keuangan' ||
+                effectiveNav === 'rekap-gaji' ||
+                effectiveNav === 'pengaturan'
+                  ? 'bg-blue-50'
+                  : ''
+              }`}
+            >
+              <Menu className="w-[18px] h-[18px]" />
+            </span>
             <span className="text-[10px] tracking-tight truncate">Menu</span>
           </button>
         </div>

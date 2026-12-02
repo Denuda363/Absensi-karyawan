@@ -1,4 +1,5 @@
 import {
+  AttendanceRecord,
   Employee,
   getActiveWeekDates,
   getShiftMembersForWeekday,
@@ -25,6 +26,24 @@ export interface DailyScheduleBlock {
   shiftHeaders: string[];
   roleGroups: DailyScheduleRoleGroup[];
   offNames: string[];
+  sickNames: string[];
+  sickDetails: Array<{ name: string; hasLetter: boolean }>;
+}
+
+export function buildSickEmployeeMapByDate(
+  attendanceRecords: AttendanceRecord[] = []
+): Map<string, Map<string, AttendanceRecord>> {
+  const byDate = new Map<string, Map<string, AttendanceRecord>>();
+  for (const rec of attendanceRecords) {
+    if (rec.status !== 'sakit' || !rec.date || !rec.employeeId) continue;
+    let empMap = byDate.get(rec.date);
+    if (!empMap) {
+      empMap = new Map<string, AttendanceRecord>();
+      byDate.set(rec.date, empMap);
+    }
+    empMap.set(rec.employeeId, rec);
+  }
+  return byDate;
 }
 
 interface RoleMeta {
@@ -148,11 +167,13 @@ export function buildDailyScheduleBlocks(params: {
   shifts: ShiftConfig[];
   employees: Employee[];
   days?: ReadonlyArray<{ index: number; label: string }>;
+  attendanceRecords?: AttendanceRecord[];
 }): DailyScheduleBlock[] {
-  const { shifts, employees, days = HARI_WEEKDAYS } = params;
+  const { shifts, employees, days = HARI_WEEKDAYS, attendanceRecords = [] } = params;
   const activeEmployees = employees
     .filter((e) => e.active)
     .sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  const sickByDate = buildSickEmployeeMapByDate(attendanceRecords);
 
   // Collect all role groups present across active employees in consistent canonical order
   const roleMap = new Map<string, RoleMeta>();
@@ -172,16 +193,30 @@ export function buildDailyScheduleBlocks(params: {
 
   return days.map((day) => {
     const weekDateStr = activeWeekDates[day.index];
+    const sickOnDayMap = weekDateStr ? sickByDate.get(weekDateStr) : undefined;
     const offEmployees = activeEmployees.filter(
       (emp) => isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff
     );
     const offNames = offEmployees.map((emp) => emp.name.trim().toUpperCase());
 
-    // Precompute working employees per shift for this weekday (excluding routine & custom OFF)
+    const sickEmployees = activeEmployees.filter(
+      (emp) =>
+        !isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff &&
+        Boolean(sickOnDayMap?.has(emp.id))
+    );
+    const sickDetails = sickEmployees.map((emp) => ({
+      name: emp.name.trim().toUpperCase(),
+      hasLetter: Boolean(sickOnDayMap?.get(emp.id)?.sickNotePhoto),
+    }));
+    const sickNames = sickDetails.map((item) => item.name);
+
+    // Precompute working employees per shift for this weekday (excluding routine/custom OFF and sick employees)
     const workingPerShift: Employee[][] = shifts.map((shift) => {
       const { members } = getShiftMembersForWeekday(shift, day.index, activeEmployees);
       return members.filter(
-        (emp) => !isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff
+        (emp) =>
+          !isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff &&
+          !sickOnDayMap?.has(emp.id)
       );
     });
 
@@ -215,6 +250,8 @@ export function buildDailyScheduleBlocks(params: {
       shiftHeaders,
       roleGroups,
       offNames,
+      sickNames,
+      sickDetails,
     };
   });
 }

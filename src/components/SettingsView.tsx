@@ -1034,9 +1034,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const showDatabase = activeGroup === 'semua' || activeGroup === 'database';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5 sm:space-y-6">
       {/* Executive 3D Settings Command Header */}
-      <div className="surface-3d-dark rounded-2xl p-4 sm:p-5 text-white relative overflow-hidden">
+      <div className="surface-3d-dark rounded-2xl p-3.5 sm:p-5 text-white relative overflow-hidden">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-24 -right-20 w-72 h-72 rounded-full bg-blue-500/15 blur-3xl"
@@ -1046,54 +1046,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           className="pointer-events-none absolute -bottom-24 -left-16 w-64 h-64 rounded-full bg-indigo-500/15 blur-3xl"
         />
 
-        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-            <div className="icon-cube-3d w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shrink-0">
+        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="icon-cube-3d w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shrink-0">
               <Layers className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                <span className="font-semibold text-sky-300">Pusat Konfigurasi Sistem</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] sm:text-xs text-slate-300">
+                <span className="font-semibold text-sky-300">Pusat Konfigurasi</span>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
+                <span className="hidden sm:inline font-mono tabular-nums">
                   {shifts.length} Shift · {employees.length} Karyawan · {attendanceRecords.length} Log
                 </span>
               </div>
-              <h2 className="font-display text-lg sm:text-xl font-bold text-white tracking-tight mt-0.5">
-                Pengaturan Operasional, Matriks &amp; Keamanan
+              <h2 className="font-display text-base sm:text-xl font-bold text-white tracking-tight mt-0.5 truncate">
+                Pengaturan Sistem &amp; Keamanan
               </h2>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
             <span
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 ${
+              className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold border inline-flex items-center justify-center gap-1.5 ${
                 attendanceAccessActive
                   ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
                   : 'bg-slate-800/90 border-slate-700/80 text-slate-300'
               }`}
             >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{attendanceAccessActive ? 'Admin Absensi Aktif' : 'Admin Absensi Terkunci'}</span>
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{attendanceAccessActive ? 'Absensi Aktif' : 'Absensi Terkunci'}</span>
             </span>
             <span
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1.5 ${
+              className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold border inline-flex items-center justify-center gap-1.5 ${
                 financeAccessActive
                   ? 'bg-sky-500/15 border-sky-400/30 text-sky-300'
                   : 'bg-slate-800/90 border-slate-700/80 text-slate-400'
               }`}
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>{financeAccessActive ? 'Admin Keuangan Aktif' : 'Admin Keuangan Terkunci'}</span>
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{financeAccessActive ? 'Keuangan Aktif' : 'Keuangan Terkunci'}</span>
             </span>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-6 items-start">
         {/* Left Grouped Navigation */}
-        <aside className="lg:col-span-3 surface-3d rounded-2xl p-3 lg:sticky lg:top-22">
-          <div className="px-2.5 py-2 border-b border-slate-100 mb-2">
+        <aside className="lg:col-span-3 surface-3d rounded-xl sm:rounded-2xl p-2 sm:p-3 lg:sticky lg:top-22">
+          <div className="hidden lg:block px-2.5 py-2 border-b border-slate-100 mb-2">
             <div className="text-xs font-bold text-slate-900">
               Kelompok Pengaturan
             </div>
@@ -1102,7 +1102,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <nav className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-1.5 lg:gap-1" aria-label="Kategori Pengaturan">
+          <nav
+            className="flex overflow-x-auto no-scrollbar lg:grid lg:grid-cols-1 gap-1.5 lg:gap-1"
+            aria-label="Kategori Pengaturan"
+          >
             {navGroups.map((g) => {
               const Icon = g.icon;
               const isActive = activeGroup === g.id;
@@ -1111,14 +1114,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={g.id}
                   type="button"
                   onClick={() => setActiveGroup(g.id)}
-                  className={`w-full text-left px-2.5 sm:px-3 py-2 sm:py-2.5 rounded-xl flex items-center lg:items-start gap-2 sm:gap-2.5 transition-all cursor-pointer ${
+                  className={`shrink-0 lg:shrink lg:w-full text-left px-2.5 sm:px-3 py-1.5 sm:py-2.5 rounded-xl flex items-center lg:items-start gap-2 sm:gap-2.5 transition-all cursor-pointer ${
                     isActive
                       ? 'bg-gradient-to-b from-blue-50 to-indigo-50/70 text-blue-900 border border-blue-200 shadow-xs'
                       : 'text-slate-700 hover:bg-slate-50 border border-slate-100 lg:border-transparent'
                   }`}
                 >
                   <span
-                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-all ${
+                    className={`w-6 h-6 sm:w-7 sm:h-7 rounded-lg flex items-center justify-center shrink-0 transition-all ${
                       isActive
                         ? 'icon-cube-3d bg-gradient-to-br from-blue-500 to-indigo-700 text-white'
                         : 'bg-slate-100 text-slate-500'
@@ -1127,7 +1130,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <Icon className="w-3.5 h-3.5" />
                   </span>
                   <div className="min-w-0">
-                    <div className="text-[11.5px] sm:text-xs font-semibold truncate">{g.label}</div>
+                    <div className="text-[11.5px] sm:text-xs font-semibold whitespace-nowrap lg:whitespace-normal lg:truncate">
+                      {g.label}
+                    </div>
                     <div className="hidden lg:block text-[11px] text-slate-500 truncate">{g.desc}</div>
                   </div>
                 </button>
@@ -1137,7 +1142,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </aside>
 
         {/* Right Grouped Settings Cards */}
-        <div className="lg:col-span-9 space-y-6">
+        <div className="lg:col-span-9 space-y-3.5 sm:space-y-6">
           {/* KELOMPOK 1: JAM KERJA TIAP SHIFT */}
           {showShift && (
             <section className="surface-3d rounded-2xl overflow-hidden">

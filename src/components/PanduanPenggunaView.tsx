@@ -230,7 +230,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
   };
 
   return (
-    <div className="space-y-5 print:space-y-0">
+    <div className="space-y-3.5 sm:space-y-5 print:space-y-0">
       <style media="print">{`
         @page {
           size: A4 portrait;
@@ -243,48 +243,48 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
       `}</style>
 
       {/* Executive Screen Toolbar */}
-      <section className="surface-3d-dark rounded-2xl p-4 sm:p-5 text-white relative overflow-hidden no-print">
+      <section className="surface-3d-dark rounded-2xl p-3.5 sm:p-5 text-white relative overflow-hidden no-print">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-blue-500/15 blur-3xl"
         />
-        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-            <div className="icon-cube-3d w-11 h-11 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 border border-blue-300/35 text-white flex items-center justify-center shrink-0">
-              <BookOpen className="w-5 h-5" />
+        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="icon-cube-3d w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 border border-blue-300/35 text-white flex items-center justify-center shrink-0">
+              <BookOpen className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
             <div className="min-w-0">
               <div className="text-[11px] font-medium text-sky-300 flex flex-wrap items-center gap-2">
-                <span>Dokumentasi Operasional Resmi</span>
-                <span aria-hidden="true" className="text-slate-600">·</span>
-                <span className="text-slate-300">Penyusun &amp; Developer: Denuda</span>
+                <span>Dokumentasi Operasional</span>
+                <span aria-hidden="true" className="hidden sm:inline text-slate-600">·</span>
+                <span className="hidden sm:inline text-slate-300">Penyusun &amp; Developer: Denuda</span>
               </div>
-              <h2 className="font-display text-base sm:text-lg font-bold text-white mt-0.5 tracking-tight">
-                Buku Panduan Pengguna — {companyName}
+              <h2 className="font-display text-sm sm:text-lg font-bold text-white mt-0.5 tracking-tight truncate">
+                Buku Panduan — {companyName}
               </h2>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto shrink-0">
             <button
               type="button"
               disabled={exportingPdf}
               onClick={() => void handleExportPdf()}
-              className="btn-3d-primary inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 disabled:opacity-70 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-3d-primary inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 disabled:opacity-70 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
             >
               {exportingPdf ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>
                     {exportProgress
-                      ? `Mengekspor PDF (${exportProgress.current}/${exportProgress.total})...`
-                      : 'Menyiapkan PDF...'}
+                      ? `PDF (${exportProgress.current}/${exportProgress.total})...`
+                      : 'Siapkan PDF...'}
                   </span>
                 </>
               ) : (
                 <>
                   <FileDown className="w-4 h-4" />
-                  <span>Export PDF Buku</span>
+                  <span>Export PDF</span>
                 </>
               )}
             </button>
@@ -292,7 +292,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
             <button
               type="button"
               onClick={() => window.print()}
-              className="btn-3d-primary inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-3d-primary inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2.5 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Printer className="w-4 h-4" />
               <span>Cetak Buku</span>
@@ -307,7 +307,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
           </div>
         )}
 
-        <div className="relative mt-4 pt-3.5 border-t border-slate-800 flex items-center gap-1.5 overflow-x-auto pb-1">
+        <div className="relative mt-3 sm:mt-4 pt-2.5 sm:pt-3.5 border-t border-slate-800 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {BOOK_ANCHORS.map((item) => {
             const isSelected = activeAnchor === item.id;
             return (
@@ -316,7 +316,7 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                 type="button"
                 onClick={() => scrollToSection(item.id)}
                 title={item.fullTitle}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[11.5px] sm:text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   isSelected
                     ? 'bg-blue-600 text-white shadow-xs'
                     : 'bg-slate-900/80 text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-800'

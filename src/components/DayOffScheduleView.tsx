@@ -4,14 +4,17 @@ import {
   CalendarDays,
   CalendarOff,
   CalendarPlus,
+  HeartPulse,
   Pencil,
   Plus,
   Search,
   Trash2,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
 import {
+  AttendanceRecord,
   Employee,
   formatEmployeeShiftForDisplay,
   formatIndonesianDate,
@@ -28,14 +31,22 @@ import {
   UNASSIGNED_SHIFT_NAME,
 } from '../types';
 import {
+  createAttendanceRecord,
   createEmployee,
+  deleteAttendanceRecord,
   deleteEmployee,
+  updateAttendanceRecord,
   updateEmployee,
 } from '../services/attendanceService';
+import {
+  compressImageFileToDataUrl,
+  sanitizeProofPhotoDataUrl,
+} from '../utils/imageCompression';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
 
 interface DayOffScheduleViewProps {
   employees: Employee[];
+  attendanceRecords?: AttendanceRecord[];
   shifts?: ShiftConfig[];
   loading: boolean;
   onRefresh: () => Promise<void>;
@@ -45,6 +56,7 @@ interface DayOffScheduleViewProps {
 
 export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   employees,
+  attendanceRecords = [],
   shifts = [],
   loading,
   onRefresh,
@@ -64,6 +76,12 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   const [editOffDays, setEditOffDays] = useState<number[]>([]);
   const [editCustomDates, setEditCustomDates] = useState<string[]>([]);
   const [newCustomDate, setNewCustomDate] = useState<string>(getTodayDateStr());
+  const [editSickDates, setEditSickDates] = useState<
+    Array<{ date: string; sickNotePhoto: string; notes: string }>
+  >([]);
+  const [newSickDate, setNewSickDate] = useState<string>(getTodayDateStr());
+  const [newSickPhoto, setNewSickPhoto] = useState<string>('');
+  const [newSickPhotoBusy, setNewSickPhotoBusy] = useState<boolean>(false);
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
 
@@ -128,19 +146,35 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     return firstDow === 0 ? 6 : firstDow - 1;
   }, [monthDays]);
 
+  const sickRecordMapByKey = useMemo(() => {
+    const map = new Map<string, AttendanceRecord>();
+    for (const rec of attendanceRecords) {
+      if (rec.status === 'sakit' && rec.employeeId && rec.date) {
+        map.set(`${rec.employeeId}__${rec.date}`, rec);
+      }
+    }
+    return map;
+  }, [attendanceRecords]);
+
   const selectedDateBreakdown = useMemo(() => {
     const offList: { emp: Employee; reason: 'mingguan' | 'khusus' }[] = [];
+    const sickList: { emp: Employee; rec: AttendanceRecord }[] = [];
     const workList: Employee[] = [];
     for (const emp of activeEmployees) {
       const info = isEmployeeOffDay(emp, selectedCalendarDate);
       if (info.isOff && info.reason) {
         offList.push({ emp, reason: info.reason });
       } else {
-        workList.push(emp);
+        const sickRec = sickRecordMapByKey.get(`${emp.id}__${selectedCalendarDate}`);
+        if (sickRec) {
+          sickList.push({ emp, rec: sickRec });
+        } else {
+          workList.push(emp);
+        }
       }
     }
-    return { offList, workList };
-  }, [activeEmployees, selectedCalendarDate]);
+    return { offList, sickList, workList };
+  }, [activeEmployees, selectedCalendarDate, sickRecordMapByKey]);
 
   const today = getTodayDateStr();
 
@@ -155,6 +189,17 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     setEditOffDays([...emp.offDays]);
     setEditCustomDates([...(emp.customOffDates || [])]);
     setNewCustomDate(today);
+    const empSickEntries = attendanceRecords
+      .filter((r) => r.employeeId === emp.id && r.status === 'sakit')
+      .map((r) => ({
+        date: r.date,
+        sickNotePhoto: sanitizeProofPhotoDataUrl(r.sickNotePhoto),
+        notes: r.notes || '',
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    setEditSickDates(empSickEntries);
+    setNewSickDate(today);
+    setNewSickPhoto('');
     setScheduleError(null);
   };
 
@@ -180,6 +225,41 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     setEditCustomDates([...editCustomDates, newCustomDate].sort());
   };
 
+  const handleNewSickPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setNewSickPhotoBusy(true);
+    setScheduleError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setNewSickPhoto(compressed);
+    } catch (err) {
+      setScheduleError(
+        err instanceof Error ? err.message : 'Gagal memproses foto surat sakit.'
+      );
+    } finally {
+      setNewSickPhotoBusy(false);
+    }
+  };
+
+  const handleAddSickDate = () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newSickDate)) return;
+    const cleanPhoto = sanitizeProofPhotoDataUrl(newSickPhoto);
+    setEditSickDates((prev) => {
+      const existsIdx = prev.findIndex((item) => item.date === newSickDate);
+      if (existsIdx >= 0) {
+        return prev.map((item, idx) =>
+          idx === existsIdx ? { ...item, sickNotePhoto: cleanPhoto } : item
+        );
+      }
+      return [...prev, { date: newSickDate, sickNotePhoto: cleanPhoto, notes: '' }].sort(
+        (a, b) => a.date.localeCompare(b.date)
+      );
+    });
+    setNewSickPhoto('');
+  };
+
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingScheduleEmp) return;
@@ -190,11 +270,49 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
         offDays: editOffDays,
         customOffDates: editCustomDates,
       });
+
+      const existingSickRecords = attendanceRecords.filter(
+        (r) => r.employeeId === editingScheduleEmp.id && r.status === 'sakit'
+      );
+      const nextSickByDate = new Map(editSickDates.map((item) => [item.date, item]));
+
+      for (const existingRec of existingSickRecords) {
+        if (!nextSickByDate.has(existingRec.date)) {
+          await deleteAttendanceRecord(existingRec.id);
+        }
+      }
+
+      for (const item of editSickDates) {
+        const existingOnDate = attendanceRecords.find(
+          (r) => r.employeeId === editingScheduleEmp.id && r.date === item.date
+        );
+        if (existingOnDate && existingOnDate.status === 'sakit') {
+          if (sanitizeProofPhotoDataUrl(existingOnDate.sickNotePhoto) !== item.sickNotePhoto) {
+            await updateAttendanceRecord(existingOnDate.id, {
+              status: 'sakit',
+              sickNotePhoto: item.sickNotePhoto,
+            });
+          }
+        } else {
+          await createAttendanceRecord({
+            employeeId: editingScheduleEmp.id,
+            date: item.date,
+            status: 'sakit',
+            shiftName: '',
+            checkIn: '',
+            checkOut: '',
+            overtimeHours: 0,
+            notes: item.notes || '',
+            sickNotePhoto: item.sickNotePhoto,
+          });
+        }
+      }
+
       await onRefresh();
       setEditingScheduleEmp(null);
     } catch (err) {
       setScheduleError(
-        err instanceof Error ? err.message : 'Gagal memperbarui jadwal libur.'
+        err instanceof Error ? err.message : 'Gagal memperbarui jadwal libur & sakit.'
       );
     } finally {
       setSavingSchedule(false);
@@ -299,9 +417,9 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5 sm:space-y-6">
       {pageError && (
-        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-3">
+        <div className="p-3 sm:p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{pageError}</span>
@@ -323,37 +441,37 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
         />
       )}
       {/* Executive 3D Daily Coverage Strip (Mon-Sun) */}
-      <section className="surface-3d-dark rounded-2xl p-4 sm:p-6 text-white relative overflow-hidden">
+      <section className="surface-3d-dark rounded-2xl p-3.5 sm:p-6 text-white relative overflow-hidden">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-indigo-500/15 blur-3xl"
         />
-        <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-800/90">
-          <div className="flex items-start sm:items-center gap-3.5">
-            <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 border border-indigo-300/35 text-white flex items-center justify-center shrink-0">
-              <CalendarOff className="w-5 h-5" />
+        <div className="relative flex flex-wrap items-center justify-between gap-2.5 pb-3 sm:pb-4 border-b border-slate-800/90">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="icon-cube-3d w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 border border-indigo-300/35 text-white flex items-center justify-center shrink-0">
+              <CalendarOff className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <h2 className="font-display text-base sm:text-lg font-bold text-white tracking-tight">
-                Sebaran Hari Libur Mingguan Tim
+            <div className="min-w-0">
+              <h2 className="font-display text-sm sm:text-lg font-bold text-white tracking-tight truncate">
+                Sebaran Libur Mingguan
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="hidden sm:block text-xs text-slate-400 mt-0.5">
                 Setiap karyawan memiliki hari libur berbeda agar operasional berjalan penuh setiap hari
               </p>
             </div>
           </div>
-          <span className="font-mono text-xs text-sky-300 font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-800 self-start sm:self-auto">
-            Total {activeEmployees.length} Karyawan Aktif
+          <span className="font-mono text-[11px] sm:text-xs text-sky-300 font-semibold tabular-nums px-2 sm:px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-800 shrink-0">
+            {activeEmployees.length} Staf
           </span>
         </div>
 
-        <div className="relative mt-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
+        <div className="relative mt-3 sm:mt-4 flex overflow-x-auto no-scrollbar sm:grid sm:grid-cols-4 lg:grid-cols-7 gap-2 sm:gap-3 -mx-1 px-1 sm:mx-0 sm:px-0">
           {weekdayCoverage.map((day) => {
             const isTodayWeekday = new Date().getDay() === day.index;
             return (
               <div
                 key={day.index}
-                className={`p-3 rounded-xl border transition-all ${
+                className={`min-w-[122px] sm:min-w-0 shrink-0 p-2.5 sm:p-3 rounded-xl border transition-all ${
                   isTodayWeekday
                     ? 'bg-gradient-to-br from-blue-600/30 to-indigo-600/20 border-blue-400/50 shadow-[0_6px_16px_-6px_rgba(37,99,235,0.45)]'
                     : 'bg-slate-900/75 border-slate-800/90 hover:border-slate-700'
@@ -368,14 +486,14 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                     {day.label}
                   </span>
                   {isTodayWeekday && (
-                    <span className="text-[10px] font-semibold text-sky-200 bg-blue-500/30 border border-blue-400/40 px-1.5 py-0.5 rounded-md">
+                    <span className="text-[9px] sm:text-[10px] font-semibold text-sky-200 bg-blue-500/30 border border-blue-400/40 px-1.5 py-0.5 rounded-md">
                       Hari Ini
                     </span>
                   )}
                 </div>
-                <div className="mt-2 flex items-baseline justify-between font-mono text-xs tabular-nums">
-                  <span className="text-emerald-400 font-semibold">{day.onDutyCount} masuk</span>
-                  <span className="text-slate-400">{day.offCount} libur</span>
+                <div className="mt-1.5 sm:mt-2 flex items-baseline justify-between font-mono text-[11px] sm:text-xs tabular-nums">
+                  <span className="text-emerald-400 font-semibold">{day.onDutyCount} msk</span>
+                  <span className="text-slate-400">{day.offCount} off</span>
                 </div>
               </div>
             );
@@ -902,6 +1020,39 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
             </div>
 
             <div className="pt-3 border-t border-slate-100">
+              <div className="text-xs font-semibold text-purple-800 mb-2 flex items-center gap-1.5">
+                <HeartPulse className="w-3.5 h-3.5 text-purple-700" />
+                <span>Karyawan Sakit ({selectedDateBreakdown.sickList.length})</span>
+              </div>
+              {selectedDateBreakdown.sickList.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Tidak ada karyawan sakit pada tanggal ini.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {selectedDateBreakdown.sickList.map(({ emp, rec }) => (
+                    <div
+                      key={emp.id}
+                      className="p-2.5 bg-purple-50/70 border border-purple-200/80 rounded-lg flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-900 truncate">
+                          {emp.name}
+                        </div>
+                        <div className="text-[11px] text-slate-600 truncate">
+                          {emp.department}
+                        </div>
+                      </div>
+                      <span className="text-[11px] font-medium text-purple-900 whitespace-nowrap shrink-0">
+                        {rec.sickNotePhoto ? 'Dengan Surat' : 'Tanpa Surat'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-3 border-t border-slate-100">
               <div className="text-xs font-semibold text-slate-800 mb-2">
                 Karyawan Bertugas ({selectedDateBreakdown.workList.length})
               </div>
@@ -1022,6 +1173,74 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                           }
                           aria-label={`Hapus tanggal ${dt}`}
                           className="text-slate-500 hover:text-red-700 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-3 border-t border-slate-100">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-purple-900 mb-2">
+                  <HeartPulse className="w-3.5 h-3.5 text-purple-700" />
+                  <span>Tanggal Sakit Karyawan (Otomatis Keluar dari Shift)</span>
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="date"
+                    value={newSickDate}
+                    onChange={(e) => setNewSickDate(e.target.value)}
+                    className="flex-1 min-w-[140px] px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-600/20 focus:border-purple-600"
+                  />
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-purple-900 bg-purple-50 border border-purple-200 rounded-lg hover:bg-purple-100 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {newSickPhotoBusy
+                        ? 'Proses...'
+                        : newSickPhoto
+                          ? 'Surat Siap'
+                          : 'Surat Sakit'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={newSickPhotoBusy}
+                      onChange={handleNewSickPhotoChange}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleAddSickDate}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Tandai Sakit</span>
+                  </button>
+                </div>
+
+                {editSickDates.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {editSickDates.map((item) => (
+                      <div
+                        key={item.date}
+                        className="inline-flex items-center gap-2 px-2.5 py-1 bg-purple-50 border border-purple-200 rounded-md text-xs text-purple-950"
+                      >
+                        <span className="font-mono font-semibold">{item.date}</span>
+                        <span className="text-[10px] font-semibold text-purple-700">
+                          ({item.sickNotePhoto ? 'Dengan Surat' : 'Tanpa Surat'})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditSickDates((prev) =>
+                              prev.filter((d) => d.date !== item.date)
+                            )
+                          }
+                          aria-label={`Hapus tanggal sakit ${item.date}`}
+                          className="text-purple-500 hover:text-red-700 cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
