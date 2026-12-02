@@ -694,3 +694,450 @@
   }
 }
 
+/* ============================================================================
+   MULTI-THEME ENGINE & CURVED GLASS SIDEBAR SYSTEM (Screen Only)
+   ============================================================================ */
+@media screen {
+  /* Curved Floating Glass Sidebar Geometry (matches reference "Curved Sidebar") */
+  [data-sidebar-style="curved"] .app-sidebar-aside {
+    padding: 12px 0 12px 12px;
+  }
+
+  [data-sidebar-style="curved"] .app-sidebar-shell {
+    border-radius: 30px !important;
+    border: 1px solid rgba(255, 255, 255, 0.28) !important;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.36) inset,
+      1px 0 0 rgba(255, 255, 255, 0.16) inset,
+      0 -1px 0 rgba(0, 0, 0, 0.25) inset,
+      0 24px 54px -18px rgba(2, 6, 23, 0.58) !important;
+  }
+
+  [data-sidebar-style="curved"] .app-sidebar-drawer {
+    margin: 10px 0 10px 10px;
+    height: calc(100% - 20px);
+    border-radius: 30px !important;
+  }
+
+  [data-sidebar-style="curved"] .app-sidebar-drawer .app-sidebar-shell {
+    border-radius: 30px !important;
+  }
+
+  /* 1. LUMEN CURVED GLASS (Matching Attached Reference Screenshot) */
+  [data-theme="lumen-glass"].workspace-3d-bg {
+    background-color: #16181f !important;
+    background-image:
+      radial-gradient(ellipse 95% 44% at 15% 12%, rgba(255, 255, 255, 0.16), transparent 58%),
+      radial-gradient(ellipse 80% 36% at 82% 28%, rgba(226, 232, 240, 0.12), transparent 60%),
+      radial-gradient(ellipse 105% 48% at 50% 62%, rgba(148, 163, 184, 0.1), transparent 62%),
+      radial-gradient(ellipse 120% 55% at 40% 94%, rgba(203, 213, 225, 0.12), transparent 64%),
+      linear-gradient(135deg, #101217 0%, #262933 48%, #15171f 100%) !important;
+    background-attachment: fixed;
+  }
+
+  [data-theme="lumen-glass"] .app-sidebar-shell {
+    background: linear-gradient(
+      165deg,
+      rgba(255, 255, 255, 0.17) 0%,
+      rgba(255, 255, 255, 0.06) 44%,
+      rgba(20, 23, 31, 0.56) 100%
+    ) !important;
+    backdrop-filter: blur(28px) saturate(160%) !important;
+    -webkit-backdrop-filter: blur(28px) saturate(160%) !important;
+    border-color: rgba(255, 255, 255, 0.3) !important;
+    color: #e2e8f0 !important;
+  }
+
+  [data-theme="lumen-glass"] .app-sidebar-footer {
+    background: rgba(17, 20, 28, 0.45) !important;
+    border-top-color: rgba(255, 255, 255, 0.16) !important;
+  }
+
+  [data-theme="lumen-glass"] .app-sidebar-active-item {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.08) 100%
+    ) !important;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.28) inset,
+      0 8px 20px -10px rgba(0, 0, 0, 0.45) !important;
+    --tw-ring-color: rgba(255, 255, 255, 0.34) !important;
+  }
+
+  [data-theme="lumen-glass"] .app-topbar,
+  [data-theme="emerald-aurora"] .app-topbar,
+  [data-theme="royal-amethyst"] .app-topbar,
+  [data-theme="cyber-teal"] .app-topbar {
+    background: rgba(15, 19, 29, 0.56) !important;
+    backdrop-filter: blur(22px) saturate(150%) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(150%) !important;
+    border-bottom-color: rgba(255, 255, 255, 0.16) !important;
+    box-shadow: 0 8px 26px -14px rgba(0, 0, 0, 0.5) !important;
+  }
+
+  [data-theme="lumen-glass"] .app-topbar-title,
+  [data-theme="emerald-aurora"] .app-topbar-title,
+  [data-theme="royal-amethyst"] .app-topbar-title,
+  [data-theme="cyber-teal"] .app-topbar-title {
+    color: #f8fafc !important;
+  }
+
+  [data-theme="lumen-glass"] .app-topbar-subtitle,
+  [data-theme="emerald-aurora"] .app-topbar-subtitle,
+  [data-theme="royal-amethyst"] .app-topbar-subtitle,
+  [data-theme="cyber-teal"] .app-topbar-subtitle {
+    color: #cbd5e1 !important;
+  }
+
+  [data-theme="lumen-glass"] .app-topbar-menu-btn,
+  [data-theme="emerald-aurora"] .app-topbar-menu-btn,
+  [data-theme="royal-amethyst"] .app-topbar-menu-btn,
+  [data-theme="cyber-teal"] .app-topbar-menu-btn {
+    color: #f1f5f9 !important;
+  }
+
+  [data-theme="lumen-glass"] .app-topbar-menu-btn:hover,
+  [data-theme="emerald-aurora"] .app-topbar-menu-btn:hover,
+  [data-theme="royal-amethyst"] .app-topbar-menu-btn:hover,
+  [data-theme="cyber-teal"] .app-topbar-menu-btn:hover {
+    background-color: rgba(255, 255, 255, 0.14) !important;
+  }
+
+  [data-theme="lumen-glass"] .surface-3d,
+  [data-theme="emerald-aurora"] .surface-3d,
+  [data-theme="royal-amethyst"] .surface-3d,
+  [data-theme="cyber-teal"] .surface-3d {
+    background: rgba(255, 255, 255, 0.94) !important;
+    backdrop-filter: blur(18px) !important;
+    border-color: rgba(255, 255, 255, 0.55) !important;
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.95) inset,
+      0 18px 42px -18px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  [data-theme="lumen-glass"] .surface-3d-dark {
+    background: linear-gradient(
+      145deg,
+      rgba(255, 255, 255, 0.14) 0%,
+      rgba(28, 32, 42, 0.72) 55%,
+      rgba(15, 18, 26, 0.85) 100%
+    ) !important;
+    backdrop-filter: blur(22px) !important;
+    border: 1px solid rgba(255, 255, 255, 0.25) !important;
+  }
+
+  [data-theme="lumen-glass"] .app-mobile-dock {
+    background: linear-gradient(
+      180deg,
+      rgba(36, 40, 50, 0.82) 0%,
+      rgba(18, 20, 28, 0.9) 100%
+    ) !important;
+    backdrop-filter: blur(24px) saturate(160%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(160%) !important;
+    border-color: rgba(255, 255, 255, 0.28) !important;
+  }
+
+  [data-theme="lumen-glass"] .app-mobile-dock-indicator {
+    background-color: #ffffff !important;
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.9) !important;
+  }
+
+  /* 2. EMERALD AURORA */
+  [data-theme="emerald-aurora"].workspace-3d-bg {
+    background-color: #061613 !important;
+    background-image:
+      radial-gradient(880px 440px at 15% -5%, rgba(16, 185, 129, 0.22), transparent 62%),
+      radial-gradient(760px 420px at 88% 85%, rgba(20, 184, 166, 0.16), transparent 65%),
+      linear-gradient(145deg, #051310 0%, #0b2520 50%, #071916 100%) !important;
+    background-attachment: fixed;
+  }
+
+  [data-theme="emerald-aurora"] .app-sidebar-shell {
+    background: linear-gradient(
+      170deg,
+      rgba(16, 185, 129, 0.16) 0%,
+      rgba(6, 26, 22, 0.84) 52%,
+      rgba(4, 18, 15, 0.92) 100%
+    ) !important;
+    backdrop-filter: blur(24px) saturate(150%) !important;
+    border-color: rgba(52, 211, 153, 0.25) !important;
+  }
+
+  [data-theme="emerald-aurora"] .app-sidebar-footer {
+    background: rgba(5, 20, 17, 0.65) !important;
+    border-top-color: rgba(52, 211, 153, 0.16) !important;
+  }
+
+  [data-theme="emerald-aurora"] .app-sidebar-active-item {
+    background: linear-gradient(90deg, rgba(16, 185, 129, 0.32), rgba(16, 185, 129, 0.08)) !important;
+    --tw-ring-color: rgba(52, 211, 153, 0.45) !important;
+  }
+
+  [data-theme="emerald-aurora"] .surface-3d-dark {
+    background: linear-gradient(145deg, rgba(12, 46, 39, 0.88) 0%, rgba(5, 22, 18, 0.92) 100%) !important;
+    border-color: rgba(52, 211, 153, 0.28) !important;
+  }
+
+  [data-theme="emerald-aurora"] .app-mobile-dock {
+    background: rgba(6, 28, 24, 0.88) !important;
+    border-color: rgba(52, 211, 153, 0.28) !important;
+  }
+
+  [data-theme="emerald-aurora"] .app-mobile-dock-indicator {
+    background-color: #34d399 !important;
+    box-shadow: 0 0 10px rgba(52, 211, 153, 0.9) !important;
+  }
+
+  /* 3. ROYAL AMETHYST */
+  [data-theme="royal-amethyst"].workspace-3d-bg {
+    background-color: #100c1e !important;
+    background-image:
+      radial-gradient(880px 440px at 18% 0%, rgba(139, 92, 246, 0.24), transparent 62%),
+      radial-gradient(760px 420px at 88% 88%, rgba(217, 70, 239, 0.14), transparent 64%),
+      linear-gradient(145deg, #0e0a1b 0%, #1e1538 52%, #120d24 100%) !important;
+    background-attachment: fixed;
+  }
+
+  [data-theme="royal-amethyst"] .app-sidebar-shell {
+    background: linear-gradient(
+      170deg,
+      rgba(139, 92, 246, 0.2) 0%,
+      rgba(24, 17, 46, 0.82) 50%,
+      rgba(15, 11, 30, 0.92) 100%
+    ) !important;
+    backdrop-filter: blur(24px) saturate(155%) !important;
+    border-color: rgba(167, 139, 250, 0.28) !important;
+  }
+
+  [data-theme="royal-amethyst"] .app-sidebar-footer {
+    background: rgba(16, 12, 32, 0.65) !important;
+    border-top-color: rgba(167, 139, 250, 0.16) !important;
+  }
+
+  [data-theme="royal-amethyst"] .app-sidebar-active-item {
+    background: linear-gradient(90deg, rgba(139, 92, 246, 0.34), rgba(139, 92, 246, 0.08)) !important;
+    --tw-ring-color: rgba(167, 139, 250, 0.45) !important;
+  }
+
+  [data-theme="royal-amethyst"] .surface-3d-dark {
+    background: linear-gradient(145deg, rgba(44, 29, 82, 0.86) 0%, rgba(18, 12, 38, 0.92) 100%) !important;
+    border-color: rgba(167, 139, 250, 0.3) !important;
+  }
+
+  [data-theme="royal-amethyst"] .app-mobile-dock {
+    background: rgba(24, 17, 48, 0.88) !important;
+    border-color: rgba(167, 139, 250, 0.3) !important;
+  }
+
+  [data-theme="royal-amethyst"] .app-mobile-dock-indicator {
+    background-color: #c4b5fd !important;
+    box-shadow: 0 0 10px rgba(196, 181, 253, 0.9) !important;
+  }
+
+  /* 4. CYBER OCEAN */
+  [data-theme="cyber-teal"].workspace-3d-bg {
+    background-color: #061420 !important;
+    background-image:
+      radial-gradient(880px 440px at 14% 0%, rgba(6, 182, 212, 0.24), transparent 62%),
+      radial-gradient(760px 420px at 88% 85%, rgba(59, 130, 246, 0.18), transparent 65%),
+      linear-gradient(145deg, #05111b 0%, #0a253a 52%, #061624 100%) !important;
+    background-attachment: fixed;
+  }
+
+  [data-theme="cyber-teal"] .app-sidebar-shell {
+    background: linear-gradient(
+      170deg,
+      rgba(6, 182, 212, 0.18) 0%,
+      rgba(9, 28, 46, 0.82) 52%,
+      rgba(5, 18, 30, 0.92) 100%
+    ) !important;
+    backdrop-filter: blur(24px) saturate(155%) !important;
+    border-color: rgba(34, 211, 238, 0.28) !important;
+  }
+
+  [data-theme="cyber-teal"] .app-sidebar-footer {
+    background: rgba(5, 18, 31, 0.65) !important;
+    border-top-color: rgba(34, 211, 238, 0.16) !important;
+  }
+
+  [data-theme="cyber-teal"] .app-sidebar-active-item {
+    background: linear-gradient(90deg, rgba(6, 182, 212, 0.34), rgba(6, 182, 212, 0.08)) !important;
+    --tw-ring-color: rgba(34, 211, 238, 0.45) !important;
+  }
+
+  [data-theme="cyber-teal"] .surface-3d-dark {
+    background: linear-gradient(145deg, rgba(11, 44, 68, 0.88) 0%, rgba(5, 20, 34, 0.92) 100%) !important;
+    border-color: rgba(34, 211, 238, 0.28) !important;
+  }
+
+  [data-theme="cyber-teal"] .app-mobile-dock {
+    background: rgba(8, 28, 46, 0.88) !important;
+    border-color: rgba(34, 211, 238, 0.28) !important;
+  }
+
+  [data-theme="cyber-teal"] .app-mobile-dock-indicator {
+    background-color: #22d3ee !important;
+    box-shadow: 0 0 10px rgba(34, 211, 238, 0.9) !important;
+  }
+
+  /* 5. COPPER & SAND */
+  [data-theme="sunset-amber"].workspace-3d-bg {
+    background-color: #f8f3eb !important;
+    background-image:
+      radial-gradient(920px 440px at 14% -8%, rgba(217, 119, 6, 0.09), transparent 64%),
+      radial-gradient(760px 400px at 92% 4%, rgba(180, 83, 9, 0.06), transparent 62%) !important;
+  }
+
+  [data-theme="sunset-amber"] .app-sidebar-shell {
+    background: linear-gradient(180deg, #1c1917 0%, #141210 100%) !important;
+    border-color: rgba(120, 113, 108, 0.35) !important;
+  }
+
+  [data-theme="sunset-amber"] .app-sidebar-footer {
+    background: #141210 !important;
+    border-top-color: rgba(120, 113, 108, 0.28) !important;
+  }
+
+  [data-theme="sunset-amber"] .app-sidebar-active-item {
+    background: linear-gradient(90deg, rgba(217, 119, 6, 0.32), rgba(217, 119, 6, 0.08)) !important;
+    --tw-ring-color: rgba(245, 158, 11, 0.45) !important;
+  }
+
+  [data-theme="sunset-amber"] .surface-3d-dark {
+    background: linear-gradient(145deg, #292524 0%, #171412 100%) !important;
+    border-color: rgba(217, 119, 6, 0.3) !important;
+  }
+
+  [data-theme="sunset-amber"] .app-mobile-dock {
+    background: rgba(28, 25, 23, 0.94) !important;
+    border-color: rgba(168, 162, 158, 0.26) !important;
+  }
+
+  [data-theme="sunset-amber"] .app-mobile-dock-indicator {
+    background-color: #fbbf24 !important;
+    box-shadow: 0 0 10px rgba(251, 191, 36, 0.9) !important;
+  }
+
+  /* 6. NORDIC FROST (Light Frosted White Glass Sidebar) */
+  [data-theme="nordic-ice"].workspace-3d-bg {
+    background-color: #eaf2fa !important;
+    background-image:
+      radial-gradient(900px 440px at 14% -5%, rgba(2, 132, 199, 0.11), transparent 64%),
+      radial-gradient(760px 400px at 90% 80%, rgba(56, 189, 248, 0.11), transparent 62%) !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-shell {
+    background: rgba(255, 255, 255, 0.84) !important;
+    backdrop-filter: blur(22px) saturate(140%) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(140%) !important;
+    border-color: rgba(186, 210, 236, 0.85) !important;
+    color: #334155 !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-shell .text-white {
+    color: #0f172a !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-shell .text-slate-300,
+  [data-theme="nordic-ice"] .app-sidebar-shell .text-slate-400 {
+    color: #475569 !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-shell .text-slate-500 {
+    color: #64748b !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-active-item {
+    background: linear-gradient(90deg, rgba(2, 132, 199, 0.16), rgba(2, 132, 199, 0.04)) !important;
+    color: #0369a1 !important;
+    --tw-ring-color: rgba(2, 132, 199, 0.35) !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-footer {
+    background: rgba(241, 245, 249, 0.88) !important;
+    border-top-color: rgba(203, 213, 225, 0.85) !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-footer-card {
+    background: rgba(255, 255, 255, 0.9) !important;
+    border-color: rgba(203, 213, 225, 0.9) !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-theme-btn {
+    background: rgba(255, 255, 255, 0.92) !important;
+    border-color: rgba(148, 163, 184, 0.55) !important;
+    color: #0f172a !important;
+  }
+
+  [data-theme="nordic-ice"] .app-sidebar-nav-icon {
+    background: rgba(241, 245, 249, 0.95) !important;
+    border-color: rgba(203, 213, 225, 0.9) !important;
+    color: #475569 !important;
+  }
+
+  [data-theme="nordic-ice"] .surface-3d-dark {
+    background: linear-gradient(145deg, #0c4a6e 0%, #072f4a 100%) !important;
+    border-color: rgba(56, 189, 248, 0.32) !important;
+  }
+
+  [data-theme="nordic-ice"] .app-mobile-dock {
+    background: rgba(255, 255, 255, 0.92) !important;
+    border-color: rgba(186, 210, 236, 0.9) !important;
+    color: #64748b !important;
+    box-shadow: 0 12px 28px -8px rgba(15, 23, 42, 0.18) !important;
+  }
+
+  [data-theme="nordic-ice"] .app-mobile-dock button.text-white {
+    color: #0369a1 !important;
+  }
+
+  [data-theme="nordic-ice"] .app-mobile-dock button:not(.text-white) {
+    color: #64748b !important;
+  }
+
+  [data-theme="nordic-ice"] .app-mobile-dock-indicator {
+    background-color: #0284c7 !important;
+    box-shadow: 0 0 8px rgba(2, 132, 199, 0.65) !important;
+  }
+
+  /* 7. VELVET ROSE */
+  [data-theme="sakura-rose"].workspace-3d-bg {
+    background-color: #fdf4f6 !important;
+    background-image:
+      radial-gradient(900px 440px at 14% -8%, rgba(225, 29, 72, 0.08), transparent 64%),
+      radial-gradient(760px 400px at 90% 4%, rgba(244, 63, 94, 0.06), transparent 62%) !important;
+  }
+
+  [data-theme="sakura-rose"] .app-sidebar-shell {
+    background: linear-gradient(180deg, #2a101b 0%, #1b0a11 100%) !important;
+    border-color: rgba(244, 63, 94, 0.25) !important;
+  }
+
+  [data-theme="sakura-rose"] .app-sidebar-footer {
+    background: #1a0910 !important;
+    border-top-color: rgba(244, 63, 94, 0.2) !important;
+  }
+
+  [data-theme="sakura-rose"] .app-sidebar-active-item {
+    background: linear-gradient(90deg, rgba(225, 29, 72, 0.34), rgba(225, 29, 72, 0.08)) !important;
+    --tw-ring-color: rgba(251, 113, 133, 0.45) !important;
+  }
+
+  [data-theme="sakura-rose"] .surface-3d-dark {
+    background: linear-gradient(145deg, #3b1325 0%, #220b15 100%) !important;
+    border-color: rgba(251, 113, 133, 0.3) !important;
+  }
+
+  [data-theme="sakura-rose"] .app-mobile-dock {
+    background: rgba(38, 13, 24, 0.94) !important;
+    border-color: rgba(251, 113, 133, 0.28) !important;
+  }
+
+  [data-theme="sakura-rose"] .app-mobile-dock-indicator {
+    background-color: #fb7185 !important;
+    box-shadow: 0 0 10px rgba(251, 113, 133, 0.9) !important;
+  }
+}
+
+

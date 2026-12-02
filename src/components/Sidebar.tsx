@@ -19,6 +19,7 @@ import {
   BookOpen,
   FileWarning,
   ScrollText,
+  Palette,
 } from 'lucide-react';
 import { FinanceWorkspaceAccess, NavSection } from '../types';
 import { PWAInstallButton } from './PWAInstallControls';
@@ -39,6 +40,8 @@ interface SidebarProps {
     scope?: 'auto' | 'attendance' | 'finance' | 'finance_1' | 'finance_2'
   ) => void;
   onExitAdminRole: (role: 'attendance' | 'finance' | 'all') => void;
+  onOpenThemeModal?: () => void;
+  activeThemeName?: string;
 }
 
 const SIDEBAR_COLLAPSED_KEY = 'kp_sidebar_collapsed';
@@ -100,6 +103,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   financeWorkspaceAccess = null,
   onOpenAdminModeModal,
   onExitAdminRole,
+  onOpenThemeModal,
+  activeThemeName = 'Tema',
 }) => {
   const hasAnyAdmin = isAttendanceAdmin || isFinanceAdmin;
   const financeRoleTitle =
@@ -175,7 +180,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const renderSidebarBody = (isCompact: boolean, isMobileDrawer: boolean) => (
     <div
-      className={`relative h-full flex flex-col bg-[#090F1D] text-slate-300 border-r border-slate-800/90 select-none pb-safe overflow-hidden transition-[width] duration-200 ease-out ${
+      className={`app-sidebar-shell relative h-full flex flex-col bg-[#090F1D] text-slate-300 border-r border-slate-800/90 select-none pb-safe overflow-hidden transition-[width,border-radius] duration-200 ease-out ${
         isMobileDrawer ? 'w-72' : isCompact ? 'w-[78px]' : 'w-[264px]'
       }`}
     >
@@ -318,13 +323,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         aria-current={isActive ? 'page' : undefined}
                         className={`relative w-11 h-11 mx-auto rounded-xl flex items-center justify-center transition-all duration-150 cursor-pointer ${
                           isActive
-                            ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white icon-cube-3d ring-1 ring-blue-300/40'
+                            ? 'app-sidebar-active-item bg-gradient-to-br from-blue-500 to-blue-600 text-white icon-cube-3d ring-1 ring-blue-300/40'
                             : 'text-slate-400 hover:text-white hover:bg-slate-800/80 border border-transparent hover:border-slate-700/80'
                         }`}
                       >
                         <Icon className="w-[18px] h-[18px] shrink-0" />
                         {badgeCount !== undefined && (
-                          <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-slate-950 font-mono text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#090F1D]">
+                          <span className="app-sidebar-badge-ring absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-slate-950 font-mono text-[10px] font-bold tabular-nums flex items-center justify-center ring-2 ring-[#090F1D]">
                             {badgeCount > 99 ? '99+' : badgeCount}
                           </span>
                         )}
@@ -340,7 +345,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       aria-current={isActive ? 'page' : undefined}
                       className={`group/nav w-full min-h-[42px] lg:min-h-[38px] flex items-center justify-between gap-2 px-2.5 py-1.5 text-[13px] font-medium rounded-xl transition-all duration-150 whitespace-nowrap cursor-pointer ${
                         isActive
-                          ? 'bg-gradient-to-r from-blue-600/25 via-blue-600/12 to-transparent text-white ring-1 ring-inset ring-blue-500/40 shadow-[0_1px_0_rgba(255,255,255,0.08)_inset,0_6px_14px_-8px_rgba(37,99,235,0.45)]'
+                          ? 'app-sidebar-active-item bg-gradient-to-r from-blue-600/25 via-blue-600/12 to-transparent text-white ring-1 ring-inset ring-blue-500/40 shadow-[0_1px_0_rgba(255,255,255,0.08)_inset,0_6px_14px_-8px_rgba(37,99,235,0.45)]'
                           : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
                       }`}
                     >
@@ -349,7 +354,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border transition-all duration-150 ${
                             isActive
                               ? 'bg-gradient-to-br from-blue-500 to-blue-600 text-white border-blue-300/40 icon-cube-3d'
-                              : 'bg-slate-900/90 text-slate-400 border-slate-800/80 group-hover/nav:text-slate-100 group-hover/nav:bg-slate-800 group-hover/nav:border-slate-700'
+                              : 'app-sidebar-nav-icon bg-slate-900/90 text-slate-400 border-slate-800/80 group-hover/nav:text-slate-100 group-hover/nav:bg-slate-800 group-hover/nav:border-slate-700'
                           }`}
                         >
                           <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -389,7 +394,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Footer Zone */}
       <div
-        className={`relative border-t border-slate-800/80 shrink-0 bg-[#090F1D]/95 ${
+        className={`app-sidebar-footer relative border-t border-slate-800/80 shrink-0 bg-[#090F1D]/95 ${
           isCompact ? 'p-2.5 space-y-2' : 'p-3.5 space-y-2.5'
         }`}
       >
@@ -400,7 +405,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             }
             onMouseLeave={() => setTooltip(null)}
             title={`${adminStatusTitle} — ${adminStatusSub}`}
-            className={`w-11 h-11 mx-auto rounded-xl border flex items-center justify-center ${
+            className={`app-sidebar-footer-card w-11 h-11 mx-auto rounded-xl border flex items-center justify-center ${
               hasAnyAdmin
                 ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-400'
                 : 'bg-slate-900/90 border-slate-800 text-blue-400'
@@ -409,7 +414,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <ShieldCheck className="w-[18px] h-[18px]" />
           </div>
         ) : (
-          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-900/75 border border-slate-800/90">
+          <div className="app-sidebar-footer-card flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-900/75 border border-slate-800/90">
             <div
               className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
                 hasAnyAdmin
@@ -429,6 +434,47 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
           </div>
         )}
+
+        {onOpenThemeModal &&
+          (isCompact ? (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenThemeModal();
+                onCloseMobile();
+              }}
+              onMouseEnter={(e) =>
+                showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`)
+              }
+              onMouseLeave={() => setTooltip(null)}
+              onFocus={(e) =>
+                showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`)
+              }
+              onBlur={() => setTooltip(null)}
+              aria-label="Ganti Tema Tampilan"
+              title={`Ganti Tema (${activeThemeName})`}
+              className="app-sidebar-theme-btn w-11 h-11 mx-auto flex items-center justify-center text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
+            >
+              <Palette className="w-4 h-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenThemeModal();
+                onCloseMobile();
+              }}
+              className="app-sidebar-theme-btn w-full min-h-[38px] flex items-center justify-between gap-2 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <Palette className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span className="truncate">Tema: {activeThemeName}</span>
+              </span>
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/10 text-slate-300 shrink-0">
+                Ganti
+              </span>
+            </button>
+          ))}
 
         <PWAInstallButton
           variant="sidebar"
@@ -608,7 +654,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       <aside
         ref={asideRef}
-        className="hidden lg:block shrink-0 no-print sticky top-0 h-screen z-40"
+        className="app-sidebar-aside hidden lg:block shrink-0 no-print sticky top-0 h-screen z-40"
       >
         {renderSidebarBody(collapsed, false)}
 
@@ -619,7 +665,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           aria-expanded={!collapsed}
           aria-label={collapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
           title={collapsed ? 'Perluas sidebar' : 'Ciutkan sidebar'}
-          className="hidden lg:flex items-center justify-center absolute top-[20px] -right-3.5 z-40 w-7 h-7 rounded-full bg-slate-900 border border-slate-700 text-slate-300 hover:text-white hover:bg-blue-600 hover:border-blue-500 shadow-[0_4px_12px_rgba(2,6,23,0.45),0_1px_0_rgba(255,255,255,0.16)_inset] transition-colors cursor-pointer"
+          className="hidden lg:flex items-center justify-center absolute top-[24px] -right-3.5 z-40 w-7 h-7 rounded-full bg-slate-900 border border-slate-700 text-slate-300 hover:text-white hover:bg-blue-600 hover:border-blue-500 shadow-[0_4px_12px_rgba(2,6,23,0.45),0_1px_0_rgba(255,255,255,0.16)_inset] transition-colors cursor-pointer"
         >
           {collapsed ? (
             <ChevronRight className="w-3.5 h-3.5" />
@@ -655,7 +701,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <div className="relative z-10 h-full animate-mobile-drawer rounded-r-2xl overflow-hidden shadow-[16px_0_40px_rgba(2,6,23,0.5)]">
+          <div className="app-sidebar-drawer relative z-10 h-full animate-mobile-drawer rounded-r-2xl overflow-hidden shadow-[16px_0_40px_rgba(2,6,23,0.5)]">
             {renderSidebarBody(false, true)}
           </div>
         </div>

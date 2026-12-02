@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Palette,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -79,6 +80,16 @@ import {
 import { PageTransitionStage } from './components/PageTransitionStage';
 import { PinLockoutBanner, usePinCooldown } from './components/PinLockoutBanner';
 import { PinVaultScanner } from './components/PinVaultScanner';
+import { ThemeSwitcherModal } from './components/ThemeSwitcherModal';
+import {
+  AppThemeId,
+  getThemeDefinition,
+  loadSavedCurveMode,
+  loadSavedThemeId,
+  saveCurveMode,
+  saveThemeId,
+  SidebarCurveMode,
+} from './utils/themeRegistry';
 
 const NAV_ICONS: Record<NavSection, React.ComponentType<{ className?: string }>> = {
   ringkasan: LayoutDashboard,
@@ -168,6 +179,22 @@ function AppWorkspace() {
   >(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [notificationOpen, setNotificationOpen] = useState<boolean>(false);
+  const [themeId, setThemeId] = useState<AppThemeId>(() => loadSavedThemeId());
+  const [sidebarCurveMode, setSidebarCurveMode] = useState<SidebarCurveMode>(() =>
+    loadSavedCurveMode(loadSavedThemeId())
+  );
+  const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
+  const activeTheme = useMemo(() => getThemeDefinition(themeId), [themeId]);
+
+  useEffect(() => {
+    saveThemeId(themeId);
+    document.documentElement.dataset.theme = themeId;
+  }, [themeId]);
+
+  useEffect(() => {
+    saveCurveMode(sidebarCurveMode);
+    document.documentElement.dataset.sidebarStyle = sidebarCurveMode;
+  }, [sidebarCurveMode]);
   const {
     notifications,
     unreadCount,
@@ -510,7 +537,11 @@ function AppWorkspace() {
   const ActivePageIcon = NAV_ICONS[effectiveNav];
 
   return (
-    <div className="min-h-screen workspace-3d-bg flex print:block print:min-h-0 print:bg-white">
+    <div
+      data-theme={themeId}
+      data-sidebar-style={sidebarCurveMode}
+      className="min-h-screen workspace-3d-bg flex print:block print:min-h-0 print:bg-white"
+    >
       <Sidebar
         activeNav={effectiveNav}
         onSelectNav={handleGuardedNavigate}
@@ -525,19 +556,21 @@ function AppWorkspace() {
         financeWorkspaceAccess={financeWorkspaceAccess}
         onOpenAdminModeModal={handleOpenAdminModeModal}
         onExitAdminRole={handleExitAdminRole}
+        onOpenThemeModal={() => setThemeModalOpen(true)}
+        activeThemeName={activeTheme.name}
       />
 
       <div className="flex-1 min-w-0 flex flex-col workspace-3d-canvas">
         <OfflineIndicator />
 
         {/* Top Bar (sleek compact on mobile, 3D elevated on desktop) */}
-        <header className="h-12 sm:h-16 bg-white/95 sm:bg-white/85 backdrop-blur-md border-b border-slate-200/90 shadow-xs sm:shadow-[0_4px_20px_-10px_rgba(15,23,42,0.1),0_1px_0_rgba(255,255,255,0.85)_inset] px-2.5 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
+        <header className="app-topbar h-12 sm:h-16 bg-white/95 sm:bg-white/85 backdrop-blur-md border-b border-slate-200/90 shadow-xs sm:shadow-[0_4px_20px_-10px_rgba(15,23,42,0.1),0_1px_0_rgba(255,255,255,0.85)_inset] px-2.5 sm:px-5 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30 no-print">
           <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Buka menu navigasi"
-              className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-100 active:scale-95 rounded-xl cursor-pointer transition-transform"
+              className="app-topbar-menu-btn lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center text-slate-700 hover:text-slate-900 hover:bg-slate-100 active:scale-95 rounded-xl cursor-pointer transition-transform"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -546,11 +579,11 @@ function AppWorkspace() {
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <h1 className="font-display text-[13.5px] sm:text-lg font-bold text-slate-900 tracking-tight truncate">
+                <h1 className="app-topbar-title font-display text-[13.5px] sm:text-lg font-bold text-slate-900 tracking-tight truncate">
                   {pageMeta.title}
                 </h1>
-                <span className="hidden xl:inline-block text-slate-300">|</span>
-                <span className="hidden xl:inline-block text-xs text-slate-500 truncate">
+                <span className="app-topbar-subtitle hidden xl:inline-block text-slate-300">|</span>
+                <span className="app-topbar-subtitle hidden xl:inline-block text-xs text-slate-500 truncate">
                   {pageMeta.subtitle}
                 </span>
               </div>
@@ -565,6 +598,17 @@ function AppWorkspace() {
             <div className="hidden sm:inline-flex">
               <PWAInstallButton variant="header" />
             </div>
+
+            <button
+              type="button"
+              onClick={() => setThemeModalOpen(true)}
+              aria-label={`Ganti tema tampilan (aktif: ${activeTheme.name})`}
+              title={`Tema aktif: ${activeTheme.name} — Klik untuk pilih tema & gaya sidebar`}
+              className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl sm:rounded-lg hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Palette className="w-4 h-4 text-blue-600 shrink-0" />
+              <span className="hidden md:inline">Tema</span>
+            </button>
 
             <NotificationBellButton
               unreadCount={unreadCount}
@@ -803,7 +847,7 @@ function AppWorkspace() {
       {/* Mobile Floating Obsidian Glass Dock */}
       <nav
         aria-label="Navigasi cepat mobile"
-        className="fixed bottom-2 inset-x-2.5 sm:inset-x-4 max-w-md mx-auto z-40 rounded-2xl bg-[#0B1222]/95 text-slate-400 backdrop-blur-xl border border-slate-800/90 shadow-[0_14px_32px_-8px_rgba(2,6,23,0.52),0_1px_0_rgba(255,255,255,0.08)_inset] lg:hidden pb-safe no-print animate-mobile-dock"
+        className="app-mobile-dock fixed bottom-2 inset-x-2.5 sm:inset-x-4 max-w-md mx-auto z-40 rounded-2xl bg-[#0B1222]/95 text-slate-400 backdrop-blur-xl border border-slate-800/90 shadow-[0_14px_32px_-8px_rgba(2,6,23,0.52),0_1px_0_rgba(255,255,255,0.08)_inset] lg:hidden pb-safe no-print animate-mobile-dock"
       >
         <div className="grid grid-cols-5 items-center h-[54px] px-1">
           {[
@@ -871,7 +915,7 @@ function AppWorkspace() {
                 {item.active && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
+                    className="app-mobile-dock-indicator absolute top-0.5 left-1/2 -translate-x-1/2 w-5 h-[2.5px] rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]"
                   />
                 )}
                 <span
@@ -1088,6 +1132,15 @@ function AppWorkspace() {
         isFinanceAdmin={isFinanceAdmin}
         onNavigate={handleGuardedNavigate}
         onOpenAdminModeModal={handleOpenAdminModeModal}
+      />
+
+      <ThemeSwitcherModal
+        open={themeModalOpen}
+        onClose={() => setThemeModalOpen(false)}
+        themeId={themeId}
+        onSelectTheme={setThemeId}
+        sidebarCurveMode={sidebarCurveMode}
+        onChangeCurveMode={setSidebarCurveMode}
       />
     </div>
   );
