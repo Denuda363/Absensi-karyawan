@@ -17,7 +17,6 @@ import {
   MessageCircle,
   MessageSquareMore,
   ShieldCheck,
-  ShoppingBag,
   Wallet,
   X,
 } from 'lucide-react';
@@ -94,7 +93,6 @@ import { ThemeSwitcherModal } from './components/ThemeSwitcherModal';
 import { Theme3DIcon } from './components/Theme3DIcon';
 import { SuperuserVaultModal } from './components/SuperuserVaultModal';
 import { FeatureLockGate, VoucherRedeemModal } from './components/FeatureLockGate';
-import { BuyActivationModal } from './components/BuyActivationModal';
 import {
   AppThemeId,
   getThemeDefinition,
@@ -198,7 +196,6 @@ function AppWorkspace() {
   const [redeemSubFeatureKey, setRedeemSubFeatureKey] =
     useState<LockableFeatureKey | null>(null);
   const [genericRedeemModalOpen, setGenericRedeemModalOpen] = useState<boolean>(false);
-  const [buyActivationModalOpen, setBuyActivationModalOpen] = useState<boolean>(false);
   const [copiedPopupContact, setCopiedPopupContact] = useState<'email' | 'wa' | null>(null);
   const [warningPopupModal, setWarningPopupModal] = useState<{
     open: boolean;
@@ -810,11 +807,9 @@ function AppWorkspace() {
           </div>
 
           <div className="shrink-0 flex items-center gap-1.5 sm:gap-2.5">
-            <button
-              type="button"
-              onClick={() => setGenericRedeemModalOpen(true)}
-              title={`${appActiveStatus.detailLabel} — Klik untuk aktivasi atau beli kode`}
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap cursor-pointer hover:opacity-90 transition-opacity ${
+            <div
+              title={appActiveStatus.detailLabel}
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap ${
                 appActiveStatus.tone === 'locked'
                   ? 'bg-rose-50 border-rose-200 text-rose-800'
                   : appActiveStatus.tone === 'voucher'
@@ -828,7 +823,7 @@ function AppWorkspace() {
                 <Clock className="w-3.5 h-3.5 shrink-0" />
               )}
               <span>Masa Aktif: {appActiveStatus.shortLabel}</span>
-            </button>
+            </div>
 
             <div className="hidden sm:block">
               <RealtimeClock variant="compact" />
@@ -990,7 +985,6 @@ function AppWorkspace() {
                 featureKey={effectiveFeatureKey}
                 featureAccess={featureAccess}
                 nowTick={nowTick}
-                defaultCompanyName={settings.companyName}
                 onUnlocked={(next) => {
                   setFeatureAccess(next);
                   setNowTick(Date.now());
@@ -1472,7 +1466,6 @@ function AppWorkspace() {
           featureKey={redeemSubFeatureKey}
           featureAccess={featureAccess}
           nowTick={nowTick}
-          defaultCompanyName={settings.companyName}
           onClose={() => setRedeemSubFeatureKey(null)}
           onUnlocked={(next) => {
             const targetKey = redeemSubFeatureKey;
@@ -1492,11 +1485,6 @@ function AppWorkspace() {
           featureKey={null}
           featureAccess={featureAccess}
           nowTick={nowTick}
-          defaultCompanyName={settings.companyName}
-          onOpenBuyModal={() => {
-            setGenericRedeemModalOpen(false);
-            setBuyActivationModalOpen(true);
-          }}
           onClose={() => setGenericRedeemModalOpen(false)}
           onUnlocked={(next) => {
             setFeatureAccess(next);
@@ -1505,15 +1493,6 @@ function AppWorkspace() {
           }}
         />
       )}
-
-      <BuyActivationModal
-        open={buyActivationModalOpen}
-        onClose={() => setBuyActivationModalOpen(false)}
-        featureAccess={featureAccess}
-        defaultCompanyName={settings.companyName}
-        warningSettings={popupEffectiveSettings}
-        onSwitchToRedeem={() => setGenericRedeemModalOpen(true)}
-      />
 
       {warningPopupModal.open && (
         <div
@@ -1696,7 +1675,7 @@ function AppWorkspace() {
                 </div>
               )}
 
-              <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() =>
@@ -1727,21 +1706,6 @@ function AppWorkspace() {
                     Atur Peringatan
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWarningPopupModal({
-                      open: false,
-                      isPreview: false,
-                      draftWarning: null,
-                    });
-                    setBuyActivationModalOpen(true);
-                  }}
-                  className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <ShoppingBag className="w-3.5 h-3.5" />
-                  <span>Beli Kode Aktivasi</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => {

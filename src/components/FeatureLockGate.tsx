@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  BadgePercent,
   Check,
   CheckCircle2,
   Clock,
@@ -13,29 +12,23 @@ import {
   MessageCircle,
   MessageSquareMore,
   ShieldAlert,
-  ShoppingBag,
   Ticket,
   X,
 } from 'lucide-react';
 import {
   buildWhatsAppChatUrl,
-  calculateActivationPriceQuote,
   FeatureAccessSnapshot,
-  formatIdrCurrency,
   getAppActiveStatusSummary,
   LOCKABLE_FEATURES,
   LockableFeatureKey,
   resolveDeveloperContact,
 } from '../types';
 import { redeemFeatureVoucher } from '../services/featureLockService';
-import { BuyActivationModal } from './BuyActivationModal';
 
 interface FeatureLockGateProps {
   featureKey?: LockableFeatureKey | null;
   featureAccess?: FeatureAccessSnapshot | null;
   nowTick?: number;
-  defaultCompanyName?: string;
-  onOpenBuyModal?: () => void;
   onUnlocked: (nextAccess: FeatureAccessSnapshot) => void;
 }
 
@@ -43,8 +36,6 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
   featureKey = null,
   featureAccess = null,
   nowTick,
-  defaultCompanyName = '',
-  onOpenBuyModal,
   onUnlocked,
 }) => {
   const meta = featureKey
@@ -55,7 +46,6 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copiedContact, setCopiedContact] = useState<'email' | 'wa' | null>(null);
-  const [buyModalOpen, setBuyModalOpen] = useState<boolean>(false);
 
   const appActiveSummary = useMemo(
     () => getAppActiveStatusSummary(featureAccess, featureKey ?? null, nowTick ?? Date.now()),
@@ -67,23 +57,6 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
     [featureAccess]
   );
   const whatsappUrl = buildWhatsAppChatUrl(developerContact.whatsapp);
-
-  const pricingSummary = useMemo(() => {
-    const activePlans = (featureAccess?.pricingPlans || []).filter((p) => p.active);
-    const activePromos = (featureAccess?.promos || []).filter((p) => p.active && p.isPublic);
-    let minPrice: number | null = null;
-    for (const pl of activePlans) {
-      const q = calculateActivationPriceQuote(pl);
-      if (minPrice === null || q.priceAfterPlanDiscount < minPrice) {
-        minPrice = q.priceAfterPlanDiscount;
-      }
-    }
-    return {
-      planCount: activePlans.length,
-      promoCount: activePromos.length,
-      minPrice,
-    };
-  }, [featureAccess?.pricingPlans, featureAccess?.promos]);
 
   const handleCopyContact = async (kind: 'email' | 'wa', value: string) => {
     try {
@@ -304,55 +277,8 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
             <KeyRound className="w-4 h-4" />
             <span>{submitting ? 'Memverifikasi Kode...' : 'Aktifkan Fitur Sekarang'}</span>
           </button>
-
-          {/* Direct Storefront Trigger: Beli Kode Aktivasi dari Develover */}
-          <div className="pt-2 border-t border-slate-100 space-y-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (onOpenBuyModal) {
-                  onOpenBuyModal();
-                } else {
-                  setBuyModalOpen(true);
-                }
-              }}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-            >
-              <ShoppingBag className="w-4 h-4 shrink-0" />
-              <span>Beli Kode Aktivasi dari Develover</span>
-            </button>
-            {(pricingSummary.minPrice !== null || pricingSummary.promoCount > 0) && (
-              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-600">
-                {pricingSummary.minPrice !== null && (
-                  <span>
-                    Mulai{' '}
-                    <strong className="font-mono text-emerald-700">
-                      {formatIdrCurrency(pricingSummary.minPrice)}
-                    </strong>
-                  </span>
-                )}
-                {pricingSummary.promoCount > 0 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 font-bold">
-                    <BadgePercent className="w-3 h-3" />
-                    <span>{pricingSummary.promoCount} Promo Diskon Aktif</span>
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
         </form>
       </div>
-
-      {!onOpenBuyModal && (
-        <BuyActivationModal
-          open={buyModalOpen}
-          onClose={() => setBuyModalOpen(false)}
-          featureKey={featureKey}
-          featureAccess={featureAccess}
-          defaultCompanyName={defaultCompanyName}
-          onSwitchToRedeem={() => setBuyModalOpen(false)}
-        />
-      )}
     </div>
   );
 };
@@ -362,8 +288,6 @@ interface VoucherRedeemModalProps {
   featureKey?: LockableFeatureKey | null;
   featureAccess?: FeatureAccessSnapshot | null;
   nowTick?: number;
-  defaultCompanyName?: string;
-  onOpenBuyModal?: () => void;
   onClose: () => void;
   onUnlocked: (nextAccess: FeatureAccessSnapshot) => void;
 }
@@ -373,8 +297,6 @@ export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
   featureKey = null,
   featureAccess = null,
   nowTick,
-  defaultCompanyName = '',
-  onOpenBuyModal,
   onClose,
   onUnlocked,
 }) => {
@@ -400,8 +322,6 @@ export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
           featureKey={featureKey}
           featureAccess={featureAccess}
           nowTick={nowTick}
-          defaultCompanyName={defaultCompanyName}
-          onOpenBuyModal={onOpenBuyModal}
           onUnlocked={(next) => {
             onUnlocked(next);
             onClose();
