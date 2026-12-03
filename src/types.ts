@@ -280,6 +280,7 @@ export interface AppSettings {
   companyProfile?: CompanyProfile;
   matrixColors?: MatrixColorSettings;
   financeWorkspaces?: FinanceWorkspaceConfig[];
+  activePeriodWarning?: ActivePeriodWarningSettings;
 }
 
 export type LateSettlementMethod = 'tambahan_jam_kerja' | 'potongan_gaji';
@@ -1614,6 +1615,857 @@ export interface ActivityLogListResponse {
   stats: ActivityLogStats;
 }
 
+export type LockableFeatureKey =
+  | 'ringkasan'
+  | 'matriks'
+  | 'jadwal-shift'
+  | 'jadwal-libur'
+  | 'rekap'
+  | 'surat-peringatan'
+  | 'keuangan'
+  | 'rekap-gaji'
+  | 'panduan'
+  | 'pengaturan'
+  | 'ganti-tema'
+  | 'ekspor-jpg-wa';
 
+export type VoucherDurationUnit =
+  | 'detik'
+  | 'menit'
+  | 'jam'
+  | 'hari'
+  | 'minggu'
+  | 'bulan'
+  | 'tahun'
+  | 'permanen';
 
+export type FeatureVoucherStatus = 'active' | 'used' | 'revoked';
+
+export interface FeatureVoucher {
+  id: string;
+  code: string;
+  label: string;
+  targetMode: 'all' | 'selected';
+  featureKeys: LockableFeatureKey[];
+  durationValue: number;
+  durationUnit: VoucherDurationUnit;
+  status: FeatureVoucherStatus;
+  createdAt: string;
+  createdBy: string;
+  usedAt?: string;
+  usedBy?: string;
+  unlockedUntil?: string;
+}
+
+export interface FeatureUnlockGrant {
+  featureKey: LockableFeatureKey | 'all';
+  unlockedUntil: string; // 'permanen' or ISO timestamp
+  voucherCode: string;
+  durationLabel: string;
+  redeemedAt: string;
+}
+
+export interface DeveloperContactConfig {
+  email: string;
+  whatsapp: string;
+  note: string;
+}
+
+export const DEFAULT_DEVELOPER_CONTACT_CONFIG: DeveloperContactConfig = {
+  email: '',
+  whatsapp: '',
+  note: '',
+};
+
+export function normalizeDeveloperContactConfig(
+  raw?: Partial<DeveloperContactConfig> | null
+): DeveloperContactConfig {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const email =
+    typeof src.email === 'string' ? src.email.trim().slice(0, 120) : '';
+  const whatsapp =
+    typeof src.whatsapp === 'string'
+      ? src.whatsapp.replace(/[^\d+\-\s()]/g, '').trim().slice(0, 40)
+      : '';
+  const note =
+    typeof src.note === 'string' ? src.note.trim().slice(0, 140) : '';
+  return { email, whatsapp, note };
+}
+
+export function buildWhatsAppChatUrl(rawWa: string): string | null {
+  const digits = String(rawWa || '').replace(/\D/g, '');
+  if (digits.length < 7) return null;
+  let intl = digits;
+  if (intl.startsWith('0')) {
+    intl = `62${intl.slice(1)}`;
+  }
+  return `https://wa.me/${intl}`;
+}
+
+export type ActivationDiscountType = 'none' | 'percent' | 'nominal';
+export type ActivationPaymentMethod = 'whatsapp_manual' | 'email_manual' | 'transfer_bank';
+export type ActivationOrderStatus = 'pending' | 'issued' | 'cancelled';
+
+export interface ActivationPricingPlan {
+  id: string;
+  name: string;
+  description: string;
+  durationUnit: VoucherDurationUnit;
+  durationValue: number;
+  targetMode: 'all' | 'selected';
+  featureKeys: LockableFeatureKey[];
+  basePrice: number;
+  discountType: ActivationDiscountType;
+  discountValue: number;
+  badge: string;
+  active: boolean;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface ActivationPromo {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  discountType: 'percent' | 'nominal';
+  discountValue: number;
+  minPurchaseAmount: number;
+  maxDiscountAmount: number;
+  applicablePlanIds: string[];
+  validFrom?: string;
+  validUntil?: string;
+  usageLimit: number;
+  usedCount: number;
+  isPublic: boolean;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActivationPurchaseOrder {
+  id: string;
+  orderCode: string;
+  planId: string;
+  planName: string;
+  durationUnit: VoucherDurationUnit;
+  durationValue: number;
+  durationLabel: string;
+  targetMode: 'all' | 'selected';
+  featureKeys: LockableFeatureKey[];
+  basePrice: number;
+  planDiscountAmount: number;
+  promoCode?: string;
+  promoTitle?: string;
+  promoDiscountAmount: number;
+  finalPrice: number;
+  buyerName: string;
+  buyerContact: string;
+  buyerCompany: string;
+  paymentMethod: ActivationPaymentMethod;
+  notes: string;
+  status: ActivationOrderStatus;
+  issuedVoucherCode?: string;
+  issuedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ActivationPriceQuote {
+  basePrice: number;
+  planDiscountAmount: number;
+  priceAfterPlanDiscount: number;
+  promoApplied: boolean;
+  promoError?: string;
+  promoDiscountAmount: number;
+  totalDiscountAmount: number;
+  finalPrice: number;
+}
+
+export function formatIdrCurrency(amount: number): string {
+  const safe = Math.max(0, Math.round(Number(amount) || 0));
+  return `Rp ${safe.toLocaleString('id-ID')}`;
+}
+
+export function isPromoCurrentlyValidForPlan(
+  promo: ActivationPromo,
+  plan: ActivationPricingPlan,
+  priceAfterPlanDiscount: number,
+  nowMs: number = Date.now()
+): { valid: boolean; reason?: string } {
+  if (!promo.active) {
+    return { valid: false, reason: 'Kode promo sedang tidak aktif.' };
+  }
+  if (promo.usageLimit > 0 && promo.usedCount >= promo.usageLimit) {
+    return { valid: false, reason: 'Kuota penggunaan kode promo sudah habis.' };
+  }
+  if (promo.validFrom) {
+    const startMs = Date.parse(
+      promo.validFrom.length === 10 ? `${promo.validFrom}T00:00:00` : promo.validFrom
+    );
+    if (Number.isFinite(startMs) && nowMs < startMs) {
+      return { valid: false, reason: 'Masa berlaku promo belum dimulai.' };
+    }
+  }
+  if (promo.validUntil) {
+    const endMs = Date.parse(
+      promo.validUntil.length === 10 ? `${promo.validUntil}T23:59:59.999` : promo.validUntil
+    );
+    if (Number.isFinite(endMs) && nowMs > endMs) {
+      return { valid: false, reason: 'Masa berlaku promo telah berakhir.' };
+    }
+  }
+  if (
+    Array.isArray(promo.applicablePlanIds) &&
+    promo.applicablePlanIds.length > 0 &&
+    !promo.applicablePlanIds.includes(plan.id)
+  ) {
+    return { valid: false, reason: 'Promo tidak berlaku untuk paket yang dipilih.' };
+  }
+  if (promo.minPurchaseAmount > 0 && priceAfterPlanDiscount < promo.minPurchaseAmount) {
+    return {
+      valid: false,
+      reason: `Minimal pembelian ${formatIdrCurrency(promo.minPurchaseAmount)} untuk memakai promo ini.`,
+    };
+  }
+  return { valid: true };
+}
+
+export function calculateActivationPriceQuote(
+  plan: ActivationPricingPlan,
+  promo?: ActivationPromo | null,
+  nowMs: number = Date.now()
+): ActivationPriceQuote {
+  const basePrice = Math.max(0, Math.round(Number(plan.basePrice) || 0));
+  let planDiscountAmount = 0;
+  if (plan.discountType === 'percent') {
+    const pct = Math.max(0, Math.min(100, Number(plan.discountValue) || 0));
+    planDiscountAmount = Math.round((basePrice * pct) / 100);
+  } else if (plan.discountType === 'nominal') {
+    planDiscountAmount = Math.min(
+      basePrice,
+      Math.max(0, Math.round(Number(plan.discountValue) || 0))
+    );
+  }
+  const priceAfterPlanDiscount = Math.max(0, basePrice - planDiscountAmount);
+
+  if (!promo) {
+    return {
+      basePrice,
+      planDiscountAmount,
+      priceAfterPlanDiscount,
+      promoApplied: false,
+      promoDiscountAmount: 0,
+      totalDiscountAmount: planDiscountAmount,
+      finalPrice: priceAfterPlanDiscount,
+    };
+  }
+
+  const check = isPromoCurrentlyValidForPlan(promo, plan, priceAfterPlanDiscount, nowMs);
+  if (!check.valid) {
+    return {
+      basePrice,
+      planDiscountAmount,
+      priceAfterPlanDiscount,
+      promoApplied: false,
+      promoError: check.reason,
+      promoDiscountAmount: 0,
+      totalDiscountAmount: planDiscountAmount,
+      finalPrice: priceAfterPlanDiscount,
+    };
+  }
+
+  let promoDiscountAmount = 0;
+  if (promo.discountType === 'percent') {
+    const pct = Math.max(0, Math.min(100, Number(promo.discountValue) || 0));
+    promoDiscountAmount = Math.round((priceAfterPlanDiscount * pct) / 100);
+    if (promo.maxDiscountAmount > 0) {
+      promoDiscountAmount = Math.min(promoDiscountAmount, promo.maxDiscountAmount);
+    }
+  } else {
+    promoDiscountAmount = Math.max(0, Math.round(Number(promo.discountValue) || 0));
+  }
+  promoDiscountAmount = Math.min(priceAfterPlanDiscount, promoDiscountAmount);
+  const finalPrice = Math.max(0, priceAfterPlanDiscount - promoDiscountAmount);
+
+  return {
+    basePrice,
+    planDiscountAmount,
+    priceAfterPlanDiscount,
+    promoApplied: true,
+    promoDiscountAmount,
+    totalDiscountAmount: planDiscountAmount + promoDiscountAmount,
+    finalPrice,
+  };
+}
+
+export interface FeatureAccessSnapshot {
+  lockedFeatures: Partial<Record<LockableFeatureKey, boolean>>;
+  activeUnlocks: Record<string, FeatureUnlockGrant>;
+  developerContact?: DeveloperContactConfig;
+  pricingPlans?: ActivationPricingPlan[];
+  promos?: ActivationPromo[];
+  serverNow: string;
+}
+
+export interface SuperuserFeatureControlSnapshot extends FeatureAccessSnapshot {
+  vouchers: FeatureVoucher[];
+  purchaseOrders?: ActivationPurchaseOrder[];
+}
+
+export interface LockableFeatureMeta {
+  key: LockableFeatureKey;
+  label: string;
+  group: 'Operasional Harian' | 'SDM & Pelaporan' | 'Keuangan & Gaji' | 'Kustomisasi & Sistem';
+  description: string;
+}
+
+export const LOCKABLE_FEATURES: LockableFeatureMeta[] = [
+  {
+    key: 'ringkasan',
+    label: 'Dashboard Utama',
+    group: 'Operasional Harian',
+    description: 'Analitik kehadiran 7 hari, performa divisi, dan ringkasan harian',
+  },
+  {
+    key: 'matriks',
+    label: 'Matriks Daftar Hadir',
+    group: 'Operasional Harian',
+    description: 'Tabel kehadiran bulanan, input presensi, warna, dan ekspor matriks',
+  },
+  {
+    key: 'jadwal-shift',
+    label: 'Jadwal Shift & Karyawan Sakit',
+    group: 'Operasional Harian',
+    description: 'Penjadwalan shift harian/mingguan, pindah libur, & atur karyawan sakit',
+  },
+  {
+    key: 'ekspor-jpg-wa',
+    label: 'Ekspor Portrait JPG & Share WhatsApp',
+    group: 'Operasional Harian',
+    description: 'Unduh gambar JPG ultra-tajam & kirim jadwal langsung ke WhatsApp',
+  },
+  {
+    key: 'jadwal-libur',
+    label: 'Jadwal Libur & Data Karyawan',
+    group: 'SDM & Pelaporan',
+    description: 'Master data karyawan, libur mingguan, libur khusus, & kalender bulanan',
+  },
+  {
+    key: 'rekap',
+    label: 'Rekapitulasi Bulanan',
+    group: 'SDM & Pelaporan',
+    description: 'Rekap telat, pulang cepat, cicil kurang jam, lembur, dan laporan',
+  },
+  {
+    key: 'surat-peringatan',
+    label: 'Surat Peringatan (SP)',
+    group: 'SDM & Pelaporan',
+    description: 'Pembuatan surat SP-1/SP-2/SP-3 resmi kop SIPA dan arsip',
+  },
+  {
+    key: 'keuangan',
+    label: 'Keuangan Perusahaan & OBOS',
+    group: 'Keuangan & Gaji',
+    description: 'Kas tunai, bank, Catat Transaksi Keuangan, Rekapan OBOS, & bayar gaji',
+  },
+  {
+    key: 'rekap-gaji',
+    label: 'Rekap Gaji & Slip Gaji',
+    group: 'Keuangan & Gaji',
+    description: 'Perhitungan gaji bulanan, BPJS, potongan, kenaikan gaji, & slip resmi',
+  },
+  {
+    key: 'panduan',
+    label: 'Buku Panduan Pengguna',
+    group: 'Kustomisasi & Sistem',
+    description: 'Panduan interaktif modern dan ekspor PDF/cetak dokumentasi',
+  },
+  {
+    key: 'pengaturan',
+    label: 'Pengaturan Sistem & Profil',
+    group: 'Kustomisasi & Sistem',
+    description: 'Jam shift, tarif uang makan, profil perusahaan, PIN admin, & database',
+  },
+  {
+    key: 'ganti-tema',
+    label: 'Ganti Tema 3D & Ikon Adaptif',
+    group: 'Kustomisasi & Sistem',
+    description: 'Ubah 8 tema visual 3D, sidebar kaca melengkung, & gaya ikon hidup',
+  },
+];
+
+export function formatVoucherDurationLabel(
+  unit: VoucherDurationUnit,
+  value: number
+): string {
+  if (unit === 'permanen') return 'Aktif Selamanya (Permanen)';
+  const qty = Math.max(1, Math.round(Number(value) || 1));
+  switch (unit) {
+    case 'detik':
+      return `${qty} Detik`;
+    case 'menit':
+      return `${qty} Menit`;
+    case 'jam':
+      return `${qty} Jam`;
+    case 'hari':
+      return `${qty} Hari`;
+    case 'minggu':
+      return `${qty} Minggu`;
+    case 'bulan':
+      return `${qty} Bulan`;
+    case 'tahun':
+      return `${qty} Tahun`;
+    default:
+      return `${qty} Hari`;
+  }
+}
+
+export function isUnlockGrantActive(
+  grant: FeatureUnlockGrant | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!grant || !grant.unlockedUntil) return false;
+  if (grant.unlockedUntil === 'permanen') return true;
+  const expMs = Date.parse(grant.unlockedUntil);
+  return Number.isFinite(expMs) && expMs > nowMs;
+}
+
+export function getActiveUnlockGrantForFeature(
+  featureKey: LockableFeatureKey,
+  snapshot: FeatureAccessSnapshot | null | undefined,
+  nowMs: number = Date.now()
+): FeatureUnlockGrant | null {
+  if (!snapshot || !snapshot.activeUnlocks) return null;
+  const specific = snapshot.activeUnlocks[featureKey];
+  const globalGrant = snapshot.activeUnlocks['all'];
+  const validSpecific = isUnlockGrantActive(specific, nowMs) ? specific : null;
+  const validGlobal = isUnlockGrantActive(globalGrant, nowMs) ? globalGrant : null;
+
+  if (!validSpecific && !validGlobal) return null;
+  if (validSpecific?.unlockedUntil === 'permanen') return validSpecific;
+  if (validGlobal?.unlockedUntil === 'permanen') return validGlobal;
+  if (!validSpecific) return validGlobal;
+  if (!validGlobal) return validSpecific;
+
+  const specExp = Date.parse(validSpecific.unlockedUntil);
+  const globExp = Date.parse(validGlobal.unlockedUntil);
+  return specExp >= globExp ? validSpecific : validGlobal;
+}
+
+export function isFeatureCurrentlyLocked(
+  featureKey: LockableFeatureKey,
+  snapshot: FeatureAccessSnapshot | null | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!snapshot?.lockedFeatures?.[featureKey]) return false;
+  return !getActiveUnlockGrantForFeature(featureKey, snapshot, nowMs);
+}
+
+export function formatRemainingUnlockTime(
+  unlockedUntil: string,
+  nowMs: number = Date.now()
+): string {
+  if (unlockedUntil === 'permanen') return 'Aktif Selamanya';
+  const expMs = Date.parse(unlockedUntil);
+  if (!Number.isFinite(expMs) || expMs <= nowMs) return 'Sudah Berakhir';
+  const diffSec = Math.max(1, Math.ceil((expMs - nowMs) / 1000));
+  if (diffSec < 60) {
+    return `Sisa ${diffSec} detik`;
+  }
+  const days = Math.floor(diffSec / 86400);
+  const hours = Math.floor((diffSec % 86400) / 3600);
+  const minutes = Math.floor((diffSec % 3600) / 60);
+  const seconds = diffSec % 60;
+  if (days >= 365) {
+    const years = Math.floor(days / 365);
+    const remDays = days % 365;
+    return remDays > 0 ? `Sisa ${years} thn ${remDays} hr` : `Sisa ${years} tahun`;
+  }
+  if (days > 0) {
+    return hours > 0 ? `Sisa ${days} hr ${hours} jam` : `Sisa ${days} hari`;
+  }
+  if (hours > 0) {
+    return minutes > 0 ? `Sisa ${hours} jam ${minutes} mnt` : `Sisa ${hours} jam`;
+  }
+  return seconds > 0 ? `Sisa ${minutes} mnt ${seconds} dtk` : `Sisa ${minutes} menit`;
+}
+
+export interface AppActiveStatusSummary {
+  tone: 'full' | 'voucher' | 'permanen' | 'locked';
+  shortLabel: string;
+  detailLabel: string;
+  lockedCount: number;
+  activeGrant: FeatureUnlockGrant | null;
+}
+
+export function getAppActiveStatusSummary(
+  snapshot: FeatureAccessSnapshot | null | undefined,
+  currentFeatureKey: LockableFeatureKey | null,
+  nowMs: number = Date.now()
+): AppActiveStatusSummary {
+  const lockedKeys = LOCKABLE_FEATURES.filter((f) =>
+    Boolean(snapshot?.lockedFeatures?.[f.key])
+  ).map((f) => f.key);
+
+  if (lockedKeys.length === 0) {
+    return {
+      tone: 'full',
+      shortLabel: 'Aktif Penuh (Selamanya)',
+      detailLabel: 'Semua fitur aplikasi aktif penuh tanpa batas waktu.',
+      lockedCount: 0,
+      activeGrant: null,
+    };
+  }
+
+  // Prefer active grant on current feature, or global grant, or any active grant across locked features
+  let bestGrant: FeatureUnlockGrant | null = currentFeatureKey
+    ? getActiveUnlockGrantForFeature(currentFeatureKey, snapshot, nowMs)
+    : null;
+
+  if (!bestGrant && snapshot?.activeUnlocks) {
+    const globalGrant = snapshot.activeUnlocks['all'];
+    if (isUnlockGrantActive(globalGrant, nowMs)) {
+      bestGrant = globalGrant;
+    } else {
+      for (const k of lockedKeys) {
+        const g = getActiveUnlockGrantForFeature(k, snapshot, nowMs);
+        if (g) {
+          if (!bestGrant) {
+            bestGrant = g;
+          } else if (g.unlockedUntil === 'permanen') {
+            bestGrant = g;
+            break;
+          } else if (
+            bestGrant.unlockedUntil !== 'permanen' &&
+            Date.parse(g.unlockedUntil) > Date.parse(bestGrant.unlockedUntil)
+          ) {
+            bestGrant = g;
+          }
+        }
+      }
+    }
+  }
+
+  const stillLockedCount = lockedKeys.filter((k) =>
+    isFeatureCurrentlyLocked(k, snapshot, nowMs)
+  ).length;
+
+  if (bestGrant) {
+    if (bestGrant.unlockedUntil === 'permanen') {
+      return {
+        tone: 'permanen',
+        shortLabel:
+          stillLockedCount === 0
+            ? 'Aktif Selamanya (Permanen)'
+            : `Permanen (${stillLockedCount} Fitur Terkunci)`,
+        detailLabel: `Voucher ${bestGrant.voucherCode} aktif selamanya.`,
+        lockedCount: stillLockedCount,
+        activeGrant: bestGrant,
+      };
+    }
+    const remaining = formatRemainingUnlockTime(bestGrant.unlockedUntil, nowMs);
+    return {
+      tone: 'voucher',
+      shortLabel: remaining,
+      detailLabel: `Aktif s/d ${new Date(bestGrant.unlockedUntil).toLocaleString('id-ID')} (${bestGrant.durationLabel}).`,
+      lockedCount: stillLockedCount,
+      activeGrant: bestGrant,
+    };
+  }
+
+  return {
+    tone: 'locked',
+    shortLabel: `${stillLockedCount} Fitur Terkunci`,
+    detailLabel: `${stillLockedCount} dari ${LOCKABLE_FEATURES.length} fitur memerlukan Kode Aktivasi.`,
+    lockedCount: stillLockedCount,
+    activeGrant: null,
+  };
+}
+
+export type ActivePeriodWarningLeadUnit = 'detik' | 'menit' | 'jam' | 'hari';
+
+export interface ActivePeriodWarningSettings {
+  enabled: boolean;
+  leadValue: number;
+  leadUnit: ActivePeriodWarningLeadUnit;
+  showBanner: boolean;
+  showPopupReminder: boolean;
+  pushToNotificationCenter: boolean;
+  warnWhenLockedOrExpired: boolean;
+  customMessage: string;
+  developerEmail: string;
+  developerWhatsApp: string;
+  developerContactNote: string;
+}
+
+export const DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS: ActivePeriodWarningSettings = {
+  enabled: true,
+  leadValue: 3,
+  leadUnit: 'hari',
+  showBanner: false,
+  showPopupReminder: true,
+  pushToNotificationCenter: false,
+  warnWhenLockedOrExpired: true,
+  customMessage:
+    'Masa aktif aplikasi akan segera berakhir. Hubungi Develover untuk mendapatkan Kode Aktivasi.',
+  developerEmail: '',
+  developerWhatsApp: '',
+  developerContactNote: '',
+};
+
+const VALID_WARNING_LEAD_UNITS: readonly ActivePeriodWarningLeadUnit[] = [
+  'detik',
+  'menit',
+  'jam',
+  'hari',
+];
+
+export function normalizeActivePeriodWarningSettings(
+  raw?: Partial<ActivePeriodWarningSettings> | null
+): ActivePeriodWarningSettings {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const leadUnit: ActivePeriodWarningLeadUnit =
+    typeof src.leadUnit === 'string' &&
+    (VALID_WARNING_LEAD_UNITS as readonly string[]).includes(src.leadUnit)
+      ? (src.leadUnit as ActivePeriodWarningLeadUnit)
+      : DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.leadUnit;
+  const maxVal = leadUnit === 'hari' ? 365 : leadUnit === 'jam' ? 720 : 3600;
+  const rawVal = Number(src.leadValue ?? DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.leadValue);
+  const leadValue = Number.isFinite(rawVal)
+    ? Math.max(1, Math.min(maxVal, Math.round(rawVal)))
+    : DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.leadValue;
+  const rawMsg =
+    typeof src.customMessage === 'string'
+      ? src.customMessage.trim().slice(0, 260)
+      : '';
+  const customMessage = rawMsg || DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.customMessage;
+  const developerEmail =
+    typeof src.developerEmail === 'string'
+      ? src.developerEmail.trim().slice(0, 120)
+      : '';
+  const developerWhatsApp =
+    typeof src.developerWhatsApp === 'string'
+      ? src.developerWhatsApp.replace(/[^\d+\-\s()]/g, '').trim().slice(0, 40)
+      : '';
+  const developerContactNote =
+    typeof src.developerContactNote === 'string'
+      ? src.developerContactNote.trim().slice(0, 140)
+      : '';
+
+  return {
+    enabled:
+      typeof src.enabled === 'boolean'
+        ? src.enabled
+        : DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.enabled,
+    leadValue,
+    leadUnit,
+    showBanner: false,
+    showPopupReminder:
+      typeof src.showPopupReminder === 'boolean'
+        ? src.showPopupReminder
+        : DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.showPopupReminder,
+    pushToNotificationCenter: false,
+    warnWhenLockedOrExpired:
+      typeof src.warnWhenLockedOrExpired === 'boolean'
+        ? src.warnWhenLockedOrExpired
+        : DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.warnWhenLockedOrExpired,
+    customMessage,
+    developerEmail,
+    developerWhatsApp,
+    developerContactNote,
+  };
+}
+
+export function resolveDeveloperContact(
+  snapshot?: FeatureAccessSnapshot | null,
+  warningSettings?: Partial<ActivePeriodWarningSettings> | null
+): DeveloperContactConfig {
+  const fromSnap = normalizeDeveloperContactConfig(snapshot?.developerContact);
+  const fromWarn = normalizeDeveloperContactConfig({
+    email: warningSettings?.developerEmail,
+    whatsapp: warningSettings?.developerWhatsApp,
+    note: warningSettings?.developerContactNote,
+  });
+  return {
+    email: fromSnap.email || fromWarn.email,
+    whatsapp: fromSnap.whatsapp || fromWarn.whatsapp,
+    note: fromSnap.note || fromWarn.note,
+  };
+}
+
+export function getActivePeriodWarningLeadMs(
+  unit: ActivePeriodWarningLeadUnit,
+  value: number
+): number {
+  const qty = Math.max(1, Math.round(Number(value) || 1));
+  switch (unit) {
+    case 'detik':
+      return qty * 1000;
+    case 'menit':
+      return qty * 60 * 1000;
+    case 'jam':
+      return qty * 60 * 60 * 1000;
+    case 'hari':
+    default:
+      return qty * 24 * 60 * 60 * 1000;
+  }
+}
+
+export function formatActivePeriodWarningLead(
+  unit: ActivePeriodWarningLeadUnit,
+  value: number
+): string {
+  const qty = Math.max(1, Math.round(Number(value) || 1));
+  switch (unit) {
+    case 'detik':
+      return `${qty} Detik`;
+    case 'menit':
+      return `${qty} Menit`;
+    case 'jam':
+      return `${qty} Jam`;
+    case 'hari':
+    default:
+      return `${qty} Hari`;
+  }
+}
+
+export interface ActivePeriodWarningEvaluation {
+  triggered: boolean;
+  severity: 'none' | 'expiring' | 'expired';
+  warningKey: string;
+  title: string;
+  message: string;
+  remainingLabel: string;
+  expiresAtIso: string | null;
+  remainingMs: number | null;
+  thresholdLabel: string;
+  lockedFeatureLabels: string[];
+  expiringFeatureLabels: string[];
+  hasTimedGrants: boolean;
+  isPermanentOrFull: boolean;
+}
+
+export function evaluateActivePeriodWarning(
+  snapshot: FeatureAccessSnapshot | null | undefined,
+  warningSettings?: Partial<ActivePeriodWarningSettings> | null,
+  nowMs: number = Date.now()
+): ActivePeriodWarningEvaluation {
+  const cfg = normalizeActivePeriodWarningSettings(warningSettings);
+  const thresholdMs = getActivePeriodWarningLeadMs(cfg.leadUnit, cfg.leadValue);
+  const thresholdLabel = formatActivePeriodWarningLead(cfg.leadUnit, cfg.leadValue);
+
+  const lockedMetas = LOCKABLE_FEATURES.filter((f) =>
+    Boolean(snapshot?.lockedFeatures?.[f.key])
+  );
+
+  if (lockedMetas.length === 0) {
+    return {
+      triggered: false,
+      severity: 'none',
+      warningKey: 'full',
+      title: 'Semua Fitur Aktif Penuh',
+      message: 'Aplikasi aktif penuh tanpa fitur terkunci.',
+      remainingLabel: 'Aktif Penuh (Selamanya)',
+      expiresAtIso: null,
+      remainingMs: null,
+      thresholdLabel,
+      lockedFeatureLabels: [],
+      expiringFeatureLabels: [],
+      hasTimedGrants: false,
+      isPermanentOrFull: true,
+    };
+  }
+
+  const expiredMetas: LockableFeatureMeta[] = [];
+  const timedItems: {
+    key: LockableFeatureKey;
+    label: string;
+    expMs: number;
+    iso: string;
+  }[] = [];
+
+  for (const meta of lockedMetas) {
+    const grant = getActiveUnlockGrantForFeature(meta.key, snapshot, nowMs);
+    if (!grant) {
+      expiredMetas.push(meta);
+    } else if (grant.unlockedUntil !== 'permanen') {
+      const expMs = Date.parse(grant.unlockedUntil);
+      if (Number.isFinite(expMs) && expMs > nowMs) {
+        timedItems.push({
+          key: meta.key,
+          label: meta.label,
+          expMs,
+          iso: grant.unlockedUntil,
+        });
+      } else {
+        expiredMetas.push(meta);
+      }
+    }
+  }
+
+  timedItems.sort((a, b) => a.expMs - b.expMs);
+  const soonestItem = timedItems[0] ?? null;
+  const expiringItems = timedItems.filter((item) => item.expMs - nowMs <= thresholdMs);
+  const lockedFeatureLabels = expiredMetas.map((m) => m.label);
+  const expiringFeatureLabels = expiringItems.map((m) => m.label);
+  const hasTimedGrants = timedItems.length > 0;
+  const isPermanentOrFull = expiredMetas.length === 0 && timedItems.length === 0;
+
+  if (expiredMetas.length > 0) {
+    const triggered = cfg.enabled && cfg.warnWhenLockedOrExpired;
+    return {
+      triggered,
+      severity: triggered ? 'expired' : 'none',
+      warningKey: `expired:${expiredMetas.map((m) => m.key).join(',')}`,
+      title: 'Masa Aktif Fitur Berakhir / Terkunci',
+      message: `${expiredMetas.length} fitur memerlukan Kode Aktivasi (${lockedFeatureLabels.slice(0, 3).join(', ')}${lockedFeatureLabels.length > 3 ? `, +${lockedFeatureLabels.length - 3} lainnya` : ''}). Hubungi Develover untuk mendapatkan Kode Aktivasi.`,
+      remainingLabel: `${expiredMetas.length} Fitur Terkunci`,
+      expiresAtIso: soonestItem?.iso ?? null,
+      remainingMs: soonestItem ? Math.max(0, soonestItem.expMs - nowMs) : 0,
+      thresholdLabel,
+      lockedFeatureLabels,
+      expiringFeatureLabels,
+      hasTimedGrants,
+      isPermanentOrFull: false,
+    };
+  }
+
+  if (soonestItem) {
+    const remMs = Math.max(0, soonestItem.expMs - nowMs);
+    const remainingLabel = formatRemainingUnlockTime(soonestItem.iso, nowMs);
+    const triggered = cfg.enabled && remMs <= thresholdMs;
+    return {
+      triggered,
+      severity: triggered ? 'expiring' : 'none',
+      warningKey: `expiring:${soonestItem.iso}:${cfg.leadUnit}:${cfg.leadValue}`,
+      title: 'Peringatan Masa Aktif Aplikasi',
+      message: cfg.customMessage,
+      remainingLabel,
+      expiresAtIso: soonestItem.iso,
+      remainingMs: remMs,
+      thresholdLabel,
+      lockedFeatureLabels: [],
+      expiringFeatureLabels,
+      hasTimedGrants: true,
+      isPermanentOrFull: false,
+    };
+  }
+
+  return {
+    triggered: false,
+    severity: 'none',
+    warningKey: 'permanen',
+    title: 'Masa Aktif Permanen',
+    message: 'Seluruh fitur terkunci memiliki aktivasi permanen.',
+    remainingLabel: 'Aktif Selamanya (Permanen)',
+    expiresAtIso: null,
+    remainingMs: null,
+    thresholdLabel,
+    lockedFeatureLabels: [],
+    expiringFeatureLabels: [],
+    hasTimedGrants: false,
+    isPermanentOrFull: true,
+  };
+}
 

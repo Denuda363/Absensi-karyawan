@@ -1,28 +1,51 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  AlertTriangle,
+  BellRing,
+  Check,
+  Clock,
+  Copy,
   Eye,
   EyeOff,
+  Infinity as InfinityIcon,
   KeyRound,
+  Lock,
   LogOut,
+  Mail,
   Menu,
+  MessageCircle,
+  MessageSquareMore,
   ShieldCheck,
+  ShoppingBag,
   Wallet,
   X,
 } from 'lucide-react';
 import {
+  ActivePeriodWarningSettings,
   AppSettings,
   AttendanceRecord,
+  buildWhatsAppChatUrl,
+  DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS,
   Employee,
+  evaluateActivePeriodWarning,
+  FeatureAccessSnapshot,
   FinanceWorkspaceAccess,
+  getAppActiveStatusSummary,
   getTodayDateStr,
   isEmployeeOffDay,
+  isFeatureCurrentlyLocked,
+  isUnlockGrantActive,
   LateSettlement,
+  LockableFeatureKey,
   NavSection,
+  normalizeActivePeriodWarningSettings,
   normalizeFinanceWorkspaces,
+  resolveDeveloperContact,
   WarningLetter,
 } from './types';
 import { fetchDatabaseState } from './services/attendanceService';
+import { fetchFeatureAccess } from './services/featureLockService';
 import {
   clearAllAdminTokens,
   setActiveFinanceWorkspace,
@@ -69,6 +92,9 @@ import { PinLockoutBanner, usePinCooldown } from './components/PinLockoutBanner'
 import { PinVaultScanner } from './components/PinVaultScanner';
 import { ThemeSwitcherModal } from './components/ThemeSwitcherModal';
 import { Theme3DIcon } from './components/Theme3DIcon';
+import { SuperuserVaultModal } from './components/SuperuserVaultModal';
+import { FeatureLockGate, VoucherRedeemModal } from './components/FeatureLockGate';
+import { BuyActivationModal } from './components/BuyActivationModal';
 import {
   AppThemeId,
   getThemeDefinition,
@@ -78,6 +104,12 @@ import {
   saveThemeId,
   SidebarCurveMode,
 } from './utils/themeRegistry';
+
+function resolveFeatureKeyForNav(nav: NavSection): LockableFeatureKey | null {
+  if (nav === 'profil-perusahaan') return 'pengaturan';
+  if (nav === 'log-aktivitas') return null;
+  return nav;
+}
 
 const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   ringkasan: {
@@ -148,7 +180,7 @@ function AppWorkspace() {
 
   const [activeNav, setActiveNav] = useState<NavSection>('ringkasan');
   const [settingsInitialGroup, setSettingsInitialGroup] = useState<
-    'profil-perusahaan' | undefined
+    'profil-perusahaan' | 'peringatan-masa-aktif' | undefined
   >(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [notificationOpen, setNotificationOpen] = useState<boolean>(false);
@@ -158,6 +190,25 @@ function AppWorkspace() {
   );
   const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
   const activeTheme = useMemo(() => getThemeDefinition(themeId), [themeId]);
+
+  // Hidden Superuser Feature Lock & Timed Voucher state
+  const [featureAccess, setFeatureAccess] = useState<FeatureAccessSnapshot | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [superuserVaultOpen, setSuperuserVaultOpen] = useState<boolean>(false);
+  const [redeemSubFeatureKey, setRedeemSubFeatureKey] =
+    useState<LockableFeatureKey | null>(null);
+  const [genericRedeemModalOpen, setGenericRedeemModalOpen] = useState<boolean>(false);
+  const [buyActivationModalOpen, setBuyActivationModalOpen] = useState<boolean>(false);
+  const [copiedPopupContact, setCopiedPopupContact] = useState<'email' | 'wa' | null>(null);
+  const [warningPopupModal, setWarningPopupModal] = useState<{
+    open: boolean;
+    isPreview: boolean;
+    draftWarning: ActivePeriodWarningSettings | null;
+  }>({
+    open: false,
+    isPreview: false,
+    draftWarning: null,
+  });
 
   useEffect(() => {
     saveThemeId(themeId);
@@ -242,20 +293,86 @@ function AppWorkspace() {
     }
   }, []);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
+  const loadFeatureAccess = useCallback(async () => {
+    try {
+      const snap = await fetchFeatureAccess();
+      setFeatureAccess(snap);
+      setNowTick(Date.now());
+    } catch {
+      // keep existing state when offline
+    }
+  }, []);
 
   useEffect(() => {
-    const unsub = subscribeRealtimeScopes(
+    void loadData();
+    void loadFeatureAccess();
+  }, [loadData, loadFeatureAccess]);
+
+  useEffect(() => {
+    const unsubAttendance = subscribeRealtimeScopes(
       ['attendance'],
       () => {
         void loadData({ silent: true });
       },
       { ignoreImmediateLocalEcho: true }
     );
-    return () => unsub();
-  }, [loadData]);
+    const unsubSecurity = subscribeRealtimeScopes(
+      ['security'],
+      () => {
+        void loadFeatureAccess();
+      },
+      { ignoreImmediateLocalEcho: false }
+    );
+    return () => {
+      unsubAttendance();
+      unsubSecurity();
+    };
+  }, [loadData, loadFeatureAccess]);
+
+  const warningSettings = useMemo(
+    () => normalizeActivePeriodWarningSettings(settings.activePeriodWarning),
+    [settings.activePeriodWarning]
+  );
+
+  const activeWarningEval = useMemo(
+    () => evaluateActivePeriodWarning(featureAccess, warningSettings, nowTick),
+    [featureAccess, warningSettings, nowTick]
+  );
+
+  const hasTimedActiveGrant = useMemo(() => {
+    if (!featureAccess?.activeUnlocks) return false;
+    return Object.values(featureAccess.activeUnlocks).some(
+      (g) => g && g.unlockedUntil !== 'permanen' && isUnlockGrantActive(g, nowTick)
+    );
+  }, [featureAccess, nowTick]);
+
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => {
+        setNowTick(Date.now());
+      },
+      hasTimedActiveGrant || activeWarningEval.triggered ? 1_000 : 15_000
+    );
+    return () => window.clearInterval(timer);
+  }, [hasTimedActiveGrant, activeWarningEval.triggered]);
+
+  useEffect(() => {
+    if (!isSuperuserSession) {
+      setSuperuserVaultOpen(false);
+    }
+  }, [isSuperuserSession]);
+
+  useEffect(() => {
+    if (!isSuperuserSession) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault();
+        setSuperuserVaultOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSuperuserSession]);
 
   useEffect(() => {
     const unsub = subscribeFirebaseAuth((user) => {
@@ -460,6 +577,17 @@ function AppWorkspace() {
     [attendanceToken, financeToken]
   );
 
+  const handleOpenThemeModal = useCallback(() => {
+    if (
+      !isSuperuserSession &&
+      isFeatureCurrentlyLocked('ganti-tema', featureAccess, nowTick)
+    ) {
+      setRedeemSubFeatureKey('ganti-tema');
+      return;
+    }
+    setThemeModalOpen(true);
+  }, [featureAccess, isSuperuserSession, nowTick]);
+
   const handleGuardedNavigate = useCallback(
     (nav: NavSection) => {
       if (nav === 'log-aktivitas') {
@@ -467,6 +595,22 @@ function AppWorkspace() {
         setActiveNav('log-aktivitas');
         return;
       }
+      const featureKey = resolveFeatureKeyForNav(nav);
+      const lockedBySuperuser =
+        !isSuperuserSession &&
+        Boolean(featureKey) &&
+        isFeatureCurrentlyLocked(featureKey as LockableFeatureKey, featureAccess, nowTick);
+
+      if (lockedBySuperuser) {
+        if (nav === 'profil-perusahaan') {
+          setSettingsInitialGroup('profil-perusahaan');
+          setActiveNav('pengaturan');
+        } else {
+          setActiveNav(nav);
+        }
+        return;
+      }
+
       if (nav === 'profil-perusahaan') {
         if (!isAttendanceAdmin) {
           handleOpenAdminModeModal('attendance');
@@ -489,24 +633,121 @@ function AppWorkspace() {
       }
       setActiveNav(nav);
     },
-    [handleOpenAdminModeModal, isAttendanceAdmin, isFinanceAdmin, isSuperuserSession]
+    [
+      featureAccess,
+      handleOpenAdminModeModal,
+      isAttendanceAdmin,
+      isFinanceAdmin,
+      isSuperuserSession,
+      nowTick,
+    ]
   );
+
+  const activeFeatureKey = resolveFeatureKeyForNav(activeNav);
+  const activeRouteFeatureLocked =
+    !isSuperuserSession &&
+    Boolean(activeFeatureKey) &&
+    isFeatureCurrentlyLocked(
+      activeFeatureKey as LockableFeatureKey,
+      featureAccess,
+      nowTick
+    );
 
   const effectiveNav: NavSection =
     activeNav === 'log-aktivitas'
       ? isSuperuserSession
         ? 'log-aktivitas'
         : 'ringkasan'
-      : activeNav === 'profil-perusahaan'
-        ? isAttendanceAdmin
+      : activeRouteFeatureLocked
+        ? activeNav === 'profil-perusahaan'
           ? 'pengaturan'
-          : 'ringkasan'
-        : (activeNav === 'pengaturan' || activeNav === 'surat-peringatan') && !isAttendanceAdmin
-          ? 'ringkasan'
-          : (activeNav === 'rekap-gaji' || activeNav === 'keuangan') && !isFinanceAdmin
+          : activeNav
+        : activeNav === 'profil-perusahaan'
+          ? isAttendanceAdmin
+            ? 'pengaturan'
+            : 'ringkasan'
+          : (activeNav === 'pengaturan' || activeNav === 'surat-peringatan') &&
+              !isAttendanceAdmin
             ? 'ringkasan'
-            : activeNav;
+            : (activeNav === 'rekap-gaji' || activeNav === 'keuangan') &&
+                !isFinanceAdmin
+              ? 'ringkasan'
+              : activeNav;
   const pageMeta = PAGE_TITLES[effectiveNav];
+  const effectiveFeatureKey = resolveFeatureKeyForNav(effectiveNav);
+  const effectiveNavLocked =
+    !isSuperuserSession &&
+    Boolean(effectiveFeatureKey) &&
+    isFeatureCurrentlyLocked(
+      effectiveFeatureKey as LockableFeatureKey,
+      featureAccess,
+      nowTick
+    );
+  const isCurrentLockedForUsers =
+    isSuperuserSession &&
+    Boolean(effectiveFeatureKey) &&
+    Boolean(featureAccess?.lockedFeatures?.[effectiveFeatureKey as LockableFeatureKey]);
+
+  const appActiveStatus = useMemo(
+    () => getAppActiveStatusSummary(featureAccess, effectiveFeatureKey, nowTick),
+    [featureAccess, effectiveFeatureKey, nowTick]
+  );
+
+  useEffect(() => {
+    if (!activeWarningEval.triggered || effectiveNavLocked) {
+      return;
+    }
+    try {
+      const storageKey = 'kp_warn_popup_seen_v1';
+      if (window.sessionStorage.getItem(storageKey) === activeWarningEval.warningKey) {
+        return;
+      }
+      window.sessionStorage.setItem(storageKey, activeWarningEval.warningKey);
+    } catch {
+      // ignore storage errors
+    }
+    setWarningPopupModal({
+      open: true,
+      isPreview: false,
+      draftWarning: null,
+    });
+  }, [
+    activeWarningEval.triggered,
+    activeWarningEval.warningKey,
+    effectiveNavLocked,
+  ]);
+
+  const popupEffectiveSettings = useMemo(
+    () =>
+      normalizeActivePeriodWarningSettings(
+        warningPopupModal.draftWarning ?? warningSettings
+      ),
+    [warningPopupModal.draftWarning, warningSettings]
+  );
+
+  const popupEval = useMemo(
+    () => evaluateActivePeriodWarning(featureAccess, popupEffectiveSettings, nowTick),
+    [featureAccess, popupEffectiveSettings, nowTick]
+  );
+
+  const popupDeveloperContact = useMemo(
+    () => resolveDeveloperContact(featureAccess, popupEffectiveSettings),
+    [featureAccess, popupEffectiveSettings]
+  );
+
+  const popupWhatsAppUrl = buildWhatsAppChatUrl(popupDeveloperContact.whatsapp);
+
+  const handleCopyPopupContact = async (kind: 'email' | 'wa', value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedPopupContact(kind);
+      window.setTimeout(() => {
+        setCopiedPopupContact((prev) => (prev === kind ? null : prev));
+      }, 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
     <div
@@ -528,9 +769,14 @@ function AppWorkspace() {
         financeWorkspaceAccess={financeWorkspaceAccess}
         onOpenAdminModeModal={handleOpenAdminModeModal}
         onExitAdminRole={handleExitAdminRole}
-        onOpenThemeModal={() => setThemeModalOpen(true)}
+        onOpenThemeModal={handleOpenThemeModal}
         activeThemeName={activeTheme.name}
         themeId={themeId}
+        featureAccess={featureAccess}
+        appActiveSummary={appActiveStatus}
+        onOpenSuperuserVault={
+          isSuperuserSession ? () => setSuperuserVaultOpen(true) : undefined
+        }
       />
 
       <div className="flex-1 min-w-0 flex flex-col workspace-3d-canvas">
@@ -564,6 +810,26 @@ function AppWorkspace() {
           </div>
 
           <div className="shrink-0 flex items-center gap-1.5 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={() => setGenericRedeemModalOpen(true)}
+              title={`${appActiveStatus.detailLabel} — Klik untuk aktivasi atau beli kode`}
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap cursor-pointer hover:opacity-90 transition-opacity ${
+                appActiveStatus.tone === 'locked'
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : appActiveStatus.tone === 'voucher'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              }`}
+            >
+              {appActiveStatus.tone === 'full' || appActiveStatus.tone === 'permanen' ? (
+                <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>Masa Aktif: {appActiveStatus.shortLabel}</span>
+            </button>
+
             <div className="hidden sm:block">
               <RealtimeClock variant="compact" />
             </div>
@@ -574,7 +840,7 @@ function AppWorkspace() {
 
             <button
               type="button"
-              onClick={() => setThemeModalOpen(true)}
+              onClick={handleOpenThemeModal}
               aria-label={`Ganti tema tampilan (aktif: ${activeTheme.name})`}
               title={`Tema aktif: ${activeTheme.name} — Klik untuk pilih tema & ikon 3D`}
               className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2 sm:px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl sm:rounded-lg hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
@@ -662,6 +928,29 @@ function AppWorkspace() {
           </div>
         </header>
 
+        {/* Compact Mobile / Small Tablet App Active Status Bar */}
+        <div
+          className={`md:hidden px-3 py-1.5 border-b text-[11px] font-semibold flex items-center justify-between gap-2 no-print ${
+            appActiveStatus.tone === 'locked'
+              ? 'bg-rose-50/95 border-rose-200 text-rose-900'
+              : appActiveStatus.tone === 'voucher'
+                ? 'bg-amber-50/95 border-amber-200 text-amber-950'
+                : 'bg-emerald-50/95 border-emerald-200 text-emerald-900'
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            {appActiveStatus.tone === 'full' || appActiveStatus.tone === 'permanen' ? (
+              <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>Masa Aktif Aplikasi</span>
+          </span>
+          <span className="font-mono font-bold tabular-nums truncate">
+            {appActiveStatus.shortLabel}
+          </span>
+        </div>
+
         {/* Main Content (includes generous safe clearance for mobile floating dock) */}
         <main className="flex-1 p-3 sm:p-5 lg:p-8 pb-[86px] lg:pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:pb-0 print:max-w-none print:m-0">
           {loadError && (
@@ -677,142 +966,206 @@ function AppWorkspace() {
             </div>
           )}
 
+          {isCurrentLockedForUsers && (
+            <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2 no-print">
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>
+                  Halaman ini sedang dikunci untuk pengguna non-Superuser.
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSuperuserVaultOpen(true)}
+                className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-[11px] cursor-pointer"
+              >
+                Kelola Kunci &amp; Voucher
+              </button>
+            </div>
+          )}
+
           <PageTransitionStage pageKey={effectiveNav}>
-            {effectiveNav === 'ringkasan' && (
-              <OverviewView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                shifts={settings.shifts}
-                settings={settings}
-                loading={loading}
-                onNavigate={handleGuardedNavigate}
-                isAttendanceAdmin={isAttendanceAdmin}
-                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
-                themeId={themeId}
+            {effectiveNavLocked && effectiveFeatureKey ? (
+              <FeatureLockGate
+                featureKey={effectiveFeatureKey}
+                featureAccess={featureAccess}
+                nowTick={nowTick}
+                defaultCompanyName={settings.companyName}
+                onUnlocked={(next) => {
+                  setFeatureAccess(next);
+                  setNowTick(Date.now());
+                  if (
+                    (effectiveNav === 'pengaturan' ||
+                      effectiveNav === 'surat-peringatan') &&
+                    !isAttendanceAdmin
+                  ) {
+                    handleOpenAdminModeModal('attendance');
+                  } else if (
+                    (effectiveNav === 'keuangan' || effectiveNav === 'rekap-gaji') &&
+                    !isFinanceAdmin
+                  ) {
+                    handleOpenAdminModeModal('finance');
+                  }
+                }}
               />
-            )}
+            ) : (
+              <>
+                {effectiveNav === 'ringkasan' && (
+                  <OverviewView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    shifts={settings.shifts}
+                    settings={settings}
+                    loading={loading}
+                    onNavigate={handleGuardedNavigate}
+                    isAttendanceAdmin={isAttendanceAdmin}
+                    onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                    themeId={themeId}
+                  />
+                )}
 
-            {effectiveNav === 'matriks' && (
-              <AttendanceMatrixView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                lateSettlements={lateSettlements}
-                settings={settings}
-                loading={loading}
-                onRefresh={loadData}
-                isAttendanceAdmin={isAttendanceAdmin}
-                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
-              />
-            )}
+                {effectiveNav === 'matriks' && (
+                  <AttendanceMatrixView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    lateSettlements={lateSettlements}
+                    settings={settings}
+                    loading={loading}
+                    onRefresh={loadData}
+                    isAttendanceAdmin={isAttendanceAdmin}
+                    onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                  />
+                )}
 
-            {effectiveNav === 'jadwal-shift' && (
-              <ShiftScheduleView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                settings={settings}
-                loading={loading}
-                onRefresh={loadData}
-                onNavigate={handleGuardedNavigate}
-                isAttendanceAdmin={isAttendanceAdmin}
-                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
-              />
-            )}
+                {effectiveNav === 'jadwal-shift' && (
+                  <ShiftScheduleView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    settings={settings}
+                    loading={loading}
+                    onRefresh={loadData}
+                    onNavigate={handleGuardedNavigate}
+                    isAttendanceAdmin={isAttendanceAdmin}
+                    onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                    canExportJpgWa={
+                      isSuperuserSession ||
+                      !isFeatureCurrentlyLocked('ekspor-jpg-wa', featureAccess, nowTick)
+                    }
+                    onRequestExportJpgWaUnlock={() =>
+                      setRedeemSubFeatureKey('ekspor-jpg-wa')
+                    }
+                  />
+                )}
 
-            {effectiveNav === 'jadwal-libur' && (
-              <DayOffScheduleView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                shifts={settings.shifts}
-                loading={loading}
-                onRefresh={loadData}
-                isAttendanceAdmin={isAttendanceAdmin}
-                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
-              />
-            )}
+                {effectiveNav === 'jadwal-libur' && (
+                  <DayOffScheduleView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    shifts={settings.shifts}
+                    loading={loading}
+                    onRefresh={loadData}
+                    isAttendanceAdmin={isAttendanceAdmin}
+                    onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                  />
+                )}
 
-            {effectiveNav === 'rekap' && (
-              <ReportsView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                lateSettlements={lateSettlements}
-                settings={settings}
-                loading={loading}
-                onRefresh={loadData}
-                onNavigate={handleGuardedNavigate}
-                isAttendanceAdmin={isAttendanceAdmin}
-                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
-              />
-            )}
+                {effectiveNav === 'rekap' && (
+                  <ReportsView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    lateSettlements={lateSettlements}
+                    settings={settings}
+                    loading={loading}
+                    onRefresh={loadData}
+                    onNavigate={handleGuardedNavigate}
+                    isAttendanceAdmin={isAttendanceAdmin}
+                    onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                  />
+                )}
 
-            {effectiveNav === 'surat-peringatan' && isAttendanceAdmin && (
-              <SuratPeringatanView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                warningLetters={warningLetters}
-                settings={settings}
-                loading={loading}
-                onRefresh={loadData}
-                isAttendanceAdmin={isAttendanceAdmin}
-                onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
-              />
-            )}
+                {effectiveNav === 'surat-peringatan' && isAttendanceAdmin && (
+                  <SuratPeringatanView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    warningLetters={warningLetters}
+                    settings={settings}
+                    loading={loading}
+                    onRefresh={loadData}
+                    isAttendanceAdmin={isAttendanceAdmin}
+                    onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                  />
+                )}
 
-            {effectiveNav === 'keuangan' && isFinanceAdmin && financeToken && (
-              <FinanceView
-                adminToken={financeToken}
-                settings={settings}
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                lateSettlements={lateSettlements}
-                financeWorkspaceAccess={financeWorkspaceAccess ?? undefined}
-                isSuperuser={isSuperuserSession}
-                onExitAdminMode={() => void handleExitAdminRole('finance')}
-              />
-            )}
+                {effectiveNav === 'keuangan' && isFinanceAdmin && financeToken && (
+                  <FinanceView
+                    adminToken={financeToken}
+                    settings={settings}
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    lateSettlements={lateSettlements}
+                    financeWorkspaceAccess={financeWorkspaceAccess ?? undefined}
+                    isSuperuser={isSuperuserSession}
+                    onExitAdminMode={() => void handleExitAdminRole('finance')}
+                  />
+                )}
 
-            {effectiveNav === 'rekap-gaji' && isFinanceAdmin && (
-              <PayrollRecapView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                lateSettlements={lateSettlements}
-                settings={settings}
-                adminToken={financeToken}
-                isSuperuser={isSuperuserSession}
-              />
-            )}
+                {effectiveNav === 'rekap-gaji' && isFinanceAdmin && (
+                  <PayrollRecapView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    lateSettlements={lateSettlements}
+                    settings={settings}
+                    adminToken={financeToken}
+                    isSuperuser={isSuperuserSession}
+                  />
+                )}
 
-            {effectiveNav === 'panduan' && (
-              <PanduanPenggunaView settings={settings} />
-            )}
+                {effectiveNav === 'panduan' && (
+                  <PanduanPenggunaView settings={settings} />
+                )}
 
-            {effectiveNav === 'log-aktivitas' &&
-              isSuperuserSession &&
-              (attendanceToken || financeToken) && (
-                <ActivityLogView
-                  adminToken={(attendanceToken || financeToken)!}
-                  financeWorkspaces={settings.financeWorkspaces}
-                />
-              )}
+                {effectiveNav === 'log-aktivitas' &&
+                  isSuperuserSession &&
+                  (attendanceToken || financeToken) && (
+                    <ActivityLogView
+                      adminToken={(attendanceToken || financeToken)!}
+                      financeWorkspaces={settings.financeWorkspaces}
+                    />
+                  )}
 
-            {effectiveNav === 'pengaturan' && isAttendanceAdmin && (
-              <SettingsView
-                employees={employees}
-                attendanceRecords={attendanceRecords}
-                lateSettlements={lateSettlements}
-                settings={settings}
-                onRefresh={loadData}
-                onNavigate={handleGuardedNavigate}
-                isAdminMode={isAttendanceAdmin || isFinanceAdmin}
-                adminToken={attendanceToken}
-                isAttendanceAdmin={isAttendanceAdmin}
-                isFinanceAdmin={isFinanceAdmin}
-                attendanceToken={attendanceToken}
-                financeToken={financeToken}
-                isSuperuser={isSuperuserSession}
-                onOpenAdminModeModal={handleOpenAdminModeModal}
-                initialGroup={settingsInitialGroup}
-                onConsumeInitialGroup={() => setSettingsInitialGroup(undefined)}
-              />
+                {effectiveNav === 'pengaturan' && isAttendanceAdmin && (
+                  <SettingsView
+                    employees={employees}
+                    attendanceRecords={attendanceRecords}
+                    lateSettlements={lateSettlements}
+                    settings={settings}
+                    onRefresh={loadData}
+                    onNavigate={handleGuardedNavigate}
+                    isAdminMode={isAttendanceAdmin || isFinanceAdmin}
+                    adminToken={attendanceToken}
+                    isAttendanceAdmin={isAttendanceAdmin}
+                    isFinanceAdmin={isFinanceAdmin}
+                    attendanceToken={attendanceToken}
+                    financeToken={financeToken}
+                    isSuperuser={isSuperuserSession}
+                    onOpenAdminModeModal={handleOpenAdminModeModal}
+                    onOpenSuperuserVault={
+                      isSuperuserSession ? () => setSuperuserVaultOpen(true) : undefined
+                    }
+                    featureAccess={featureAccess}
+                    nowTick={nowTick}
+                    onTestActivePeriodWarning={(draftWarning) =>
+                      setWarningPopupModal({
+                        open: true,
+                        isPreview: true,
+                        draftWarning,
+                      })
+                    }
+                    initialGroup={settingsInitialGroup}
+                    onConsumeInitialGroup={() => setSettingsInitialGroup(undefined)}
+                  />
+                )}
+              </>
             )}
           </PageTransitionStage>
         </main>
@@ -1112,6 +1465,315 @@ function AppWorkspace() {
         sidebarCurveMode={sidebarCurveMode}
         onChangeCurveMode={setSidebarCurveMode}
       />
+
+      {redeemSubFeatureKey && (
+        <VoucherRedeemModal
+          open={Boolean(redeemSubFeatureKey)}
+          featureKey={redeemSubFeatureKey}
+          featureAccess={featureAccess}
+          nowTick={nowTick}
+          defaultCompanyName={settings.companyName}
+          onClose={() => setRedeemSubFeatureKey(null)}
+          onUnlocked={(next) => {
+            const targetKey = redeemSubFeatureKey;
+            setFeatureAccess(next);
+            setNowTick(Date.now());
+            setRedeemSubFeatureKey(null);
+            if (targetKey === 'ganti-tema') {
+              setThemeModalOpen(true);
+            }
+          }}
+        />
+      )}
+
+      {genericRedeemModalOpen && (
+        <VoucherRedeemModal
+          open={genericRedeemModalOpen}
+          featureKey={null}
+          featureAccess={featureAccess}
+          nowTick={nowTick}
+          defaultCompanyName={settings.companyName}
+          onOpenBuyModal={() => {
+            setGenericRedeemModalOpen(false);
+            setBuyActivationModalOpen(true);
+          }}
+          onClose={() => setGenericRedeemModalOpen(false)}
+          onUnlocked={(next) => {
+            setFeatureAccess(next);
+            setNowTick(Date.now());
+            setGenericRedeemModalOpen(false);
+          }}
+        />
+      )}
+
+      <BuyActivationModal
+        open={buyActivationModalOpen}
+        onClose={() => setBuyActivationModalOpen(false)}
+        featureAccess={featureAccess}
+        defaultCompanyName={settings.companyName}
+        warningSettings={popupEffectiveSettings}
+        onSwitchToRedeem={() => setGenericRedeemModalOpen(true)}
+      />
+
+      {warningPopupModal.open && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 no-print"
+          onClick={() =>
+            setWarningPopupModal({ open: false, isPreview: false, draftWarning: null })
+          }
+        >
+          <div
+            className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-2xl overflow-hidden pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-slate-950">
+              <div className="w-10 h-1 bg-slate-700 rounded-full" />
+            </div>
+            <div className="bg-gradient-to-r from-[#090F1D] via-[#172038] to-[#2B1B0E] px-5 py-4 text-white flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                    popupEval.severity === 'expired'
+                      ? 'bg-rose-500 text-white'
+                      : 'bg-amber-400 text-slate-950'
+                  }`}
+                >
+                  {popupEval.severity === 'expired' ? (
+                    <AlertTriangle className="w-5 h-5" />
+                  ) : (
+                    <BellRing className="w-5 h-5" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] font-mono uppercase tracking-widest text-amber-300 font-bold">
+                    {warningPopupModal.isPreview
+                      ? 'Pratinjau Uji Peringatan Masa Aktif'
+                      : 'Pengingat Otomatis Masa Aktif'}
+                  </div>
+                  <h3 className="font-display text-sm sm:text-base font-bold text-white truncate">
+                    {popupEval.severity === 'expired'
+                      ? popupEval.title
+                      : 'Peringatan Masa Aktif Aplikasi'}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setWarningPopupModal({
+                    open: false,
+                    isPreview: false,
+                    draftWarning: null,
+                  })
+                }
+                aria-label="Tutup jendela peringatan masa aktif"
+                className="min-h-[38px] min-w-[38px] rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <div className="p-3.5 rounded-xl bg-slate-900 text-white flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-slate-300">
+                  <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>Status / Sisa Masa Aktif:</span>
+                </div>
+                <span className="font-mono text-xs font-bold text-amber-300 tabular-nums text-right">
+                  {popupEval.remainingLabel}
+                </span>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-xs text-amber-950">
+                <p className="leading-relaxed font-medium text-slate-800">
+                  {popupEval.severity === 'expired'
+                    ? popupEval.message
+                    : popupEffectiveSettings.customMessage ||
+                      DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.customMessage}
+                </p>
+                <div className="pt-2 border-t border-amber-200/80 flex items-start gap-2 font-bold text-amber-950">
+                  <MessageSquareMore className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-2 min-w-0 flex-1">
+                    <div>Hubungi Develover untuk mendapatkan Kode Aktivasi.</div>
+                    {(popupWhatsAppUrl ||
+                      popupDeveloperContact.whatsapp ||
+                      popupDeveloperContact.email) && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {popupDeveloperContact.whatsapp && (
+                          <div className="inline-flex items-center rounded-lg overflow-hidden border border-emerald-600/20 bg-emerald-600 text-white">
+                            {popupWhatsAppUrl ? (
+                              <a
+                                href={popupWhatsAppUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold hover:bg-emerald-700 transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>WA: {popupDeveloperContact.whatsapp}</span>
+                              </a>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold">
+                                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                <span>WA: {popupDeveloperContact.whatsapp}</span>
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyPopupContact(
+                                  'wa',
+                                  popupDeveloperContact.whatsapp
+                                )
+                              }
+                              aria-label="Salin nomor WhatsApp Develover"
+                              className="px-2 py-1.5 bg-emerald-700/80 hover:bg-emerald-800 text-white cursor-pointer"
+                            >
+                              {copiedPopupContact === 'wa' ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        )}
+
+                        {popupDeveloperContact.email && (
+                          <div className="inline-flex items-center rounded-lg overflow-hidden border border-indigo-600/20 bg-indigo-600 text-white">
+                            <a
+                              href={`mailto:${popupDeveloperContact.email}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold hover:bg-indigo-700 transition-colors"
+                            >
+                              <Mail className="w-3.5 h-3.5 shrink-0" />
+                              <span>{popupDeveloperContact.email}</span>
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleCopyPopupContact(
+                                  'email',
+                                  popupDeveloperContact.email
+                                )
+                              }
+                              aria-label="Salin email Develover"
+                              className="px-2 py-1.5 bg-indigo-700/80 hover:bg-indigo-800 text-white cursor-pointer"
+                            >
+                              {copiedPopupContact === 'email' ? (
+                                <Check className="w-3.5 h-3.5" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {popupDeveloperContact.note && (
+                      <div className="text-[11px] font-semibold text-amber-800">
+                        {popupDeveloperContact.note}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {(popupEval.expiringFeatureLabels.length > 0 ||
+                popupEval.lockedFeatureLabels.length > 0) && (
+                <div className="text-[11px] text-slate-600 space-y-1">
+                  <div className="font-bold text-slate-700">Fitur Terkait:</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(popupEval.lockedFeatureLabels.length > 0
+                      ? popupEval.lockedFeatureLabels
+                      : popupEval.expiringFeatureLabels
+                    ).map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-slate-800 font-medium"
+                      >
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setWarningPopupModal({
+                      open: false,
+                      isPreview: false,
+                      draftWarning: null,
+                    })
+                  }
+                  className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer"
+                >
+                  Tutup
+                </button>
+                {isAttendanceAdmin && !warningPopupModal.isPreview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWarningPopupModal({
+                        open: false,
+                        isPreview: false,
+                        draftWarning: null,
+                      });
+                      setSettingsInitialGroup('peringatan-masa-aktif');
+                      setActiveNav('pengaturan');
+                    }}
+                    className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl cursor-pointer"
+                  >
+                    Atur Peringatan
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWarningPopupModal({
+                      open: false,
+                      isPreview: false,
+                      draftWarning: null,
+                    });
+                    setBuyActivationModalOpen(true);
+                  }}
+                  className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>Beli Kode Aktivasi</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWarningPopupModal({
+                      open: false,
+                      isPreview: false,
+                      draftWarning: null,
+                    });
+                    setGenericRedeemModalOpen(true);
+                  }}
+                  className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-500 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Masukkan Kode Aktivasi</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isSuperuserSession && (
+        <SuperuserVaultModal
+          open={superuserVaultOpen}
+          onClose={() => setSuperuserVaultOpen(false)}
+          adminToken={attendanceToken || financeToken}
+          onAccessChanged={() => {
+            void loadFeatureAccess();
+            void loadData({ silent: true });
+          }}
+        />
+      )}
     </div>
   );
 }

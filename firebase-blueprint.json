@@ -107,6 +107,10 @@
           "type": "object",
           "description": "Optional color configuration for attendance matrix cells and headers."
         },
+        "activePeriodWarning": {
+          "type": "object",
+          "description": "Optional popup-only active period expiry warning settings (threshold, popup reminder, developerEmail, developerWhatsApp, developerContactNote, and custom message)."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

@@ -21,9 +21,17 @@ export async function exportShiftScheduleToExcel(params: {
   employees: Employee[];
   days?: ReadonlyArray<{ index: number; label: string }>;
   attendanceRecords?: AttendanceRecord[];
+  referenceDateStr?: string;
 }): Promise<void> {
-  const { companyName, shifts, employees, days, attendanceRecords = [] } = params;
-  const activeWeekDates = getActiveWeekDates();
+  const {
+    companyName,
+    shifts,
+    employees,
+    days,
+    attendanceRecords = [],
+    referenceDateStr,
+  } = params;
+  const activeWeekDates = getActiveWeekDates(referenceDateStr);
   const sickByDate = buildSickEmployeeMapByDate(attendanceRecords);
   const targetDays = days && days.length > 0 ? days : HARI_WEEKDAYS;
   const isSingleDayExport = targetDays.length === 1;
@@ -123,6 +131,7 @@ export async function exportShiftScheduleToExcel(params: {
     employees: activeEmployees,
     days: targetDays,
     attendanceRecords,
+    referenceDateStr,
   });
 
   let dRowIdx = 1;

@@ -7,6 +7,8 @@ import {
   Calendar,
   CalendarOff,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -18,6 +20,7 @@ import {
   FileText,
   HeartPulse,
   Layers,
+  Lock,
   MessageCircle,
   Moon,
   Plus,
@@ -91,6 +94,8 @@ interface ShiftScheduleViewProps {
   onNavigate?: (nav: NavSection) => void;
   isAttendanceAdmin?: boolean;
   onRequestAttendanceAdmin?: () => void;
+  canExportJpgWa?: boolean;
+  onRequestExportJpgWaUnlock?: () => void;
 }
 
 type ShiftSubTab = 'harian' | 'roster' | 'mingguan' | 'preview';
@@ -189,6 +194,17 @@ function renderShiftIcon(icon: ShiftVisualStyle['icon'], className = 'w-4 h-4') 
   }
 }
 
+function shiftDateByDays(dateStr: string, deltaDays: number): string {
+  const parts = dateStr.split('-').map(Number);
+  const base =
+    parts.length === 3 && !parts.some(isNaN)
+      ? new Date(parts[0], parts[1] - 1, parts[2] + deltaDays)
+      : new Date();
+  return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(
+    base.getDate()
+  ).padStart(2, '0')}`;
+}
+
 export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   employees,
   attendanceRecords = [],
@@ -198,9 +214,17 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   onNavigate,
   isAttendanceAdmin = false,
   onRequestAttendanceAdmin,
+  canExportJpgWa = true,
+  onRequestExportJpgWaUnlock,
 }) => {
   const today = getTodayDateStr();
-  const activeWeekDates = useMemo(() => getActiveWeekDates(today), [today]);
+  const [selectedWeekRefDate, setSelectedWeekRefDate] = useState<string>(() => getTodayDateStr());
+  const activeWeekDates = useMemo(
+    () => getActiveWeekDates(selectedWeekRefDate),
+    [selectedWeekRefDate]
+  );
+  const currentCalendarWeekDates = useMemo(() => getActiveWeekDates(today), [today]);
+  const isViewingCurrentWeek = activeWeekDates[1] === currentCalendarWeekDates[1];
   const sickMapByDate = useMemo(
     () => buildSickEmployeeMapByDate(attendanceRecords),
     [attendanceRecords]
@@ -316,6 +340,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   >({});
   const [savingSickModal, setSavingSickModal] = useState<boolean>(false);
   const [sickModalError, setSickModalError] = useState<string | null>(null);
+  const [sickModalFeedback, setSickModalFeedback] = useState<string | null>(null);
   const [quickTogglingSickEmpId, setQuickTogglingSickEmpId] = useState<string | null>(null);
 
   const shifts = settings.shifts;
@@ -411,8 +436,16 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
       employees: activeEmployees,
       days: targetDays,
       attendanceRecords,
+      referenceDateStr: selectedWeekRefDate,
     });
-  }, [shifts, activeEmployees, visibleWeekdays, printOverrideDayIndex, attendanceRecords]);
+  }, [
+    shifts,
+    activeEmployees,
+    visibleWeekdays,
+    printOverrideDayIndex,
+    attendanceRecords,
+    selectedWeekRefDate,
+  ]);
 
   const previewQaStats = useMemo(() => {
     let totalAssignedSlots = 0;
@@ -754,6 +787,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     setSickModalDate(resolvedDate);
     setSickModalSearch('');
     setSickModalError(null);
+    setSickModalFeedback(null);
     initSickModalDraftForDate(resolvedDate);
   };
 
@@ -761,6 +795,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
     setSickModalDate(nextDate);
     setSickModalError(null);
+    setSickModalFeedback(null);
     initSickModalDraftForDate(nextDate);
   };
 
@@ -805,12 +840,12 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     }
   };
 
-  const handleSaveSickModal = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const persistSickModalDate = async (advanceToNextDay: boolean) => {
     if (!sickModalDate) return;
 
     setSavingSickModal(true);
     setSickModalError(null);
+    setSickModalFeedback(null);
     setErrorMessage(null);
     try {
       let createdOrUpdatedCount = 0;
@@ -844,6 +879,17 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
               });
               createdOrUpdatedCount += 1;
             }
+          } else if (existingRec) {
+            await updateAttendanceRecord(existingRec.id, {
+              status: 'sakit',
+              shiftName: '',
+              checkIn: '',
+              checkOut: '',
+              overtimeHours: 0,
+              sickNotePhoto: cleanPhoto,
+              notes: cleanNotes,
+            });
+            createdOrUpdatedCount += 1;
           } else {
             await createAttendanceRecord({
               employeeId: emp.id,
@@ -874,15 +920,36 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
       await onRefresh();
       const savedDate = sickModalDate;
-      setSickModalDate(null);
       const totalSickSelected = selectedSickIds.size;
-      showToast(
-        totalSickSelected > 0
-          ? `Jadwal sakit ${formatIndonesianDate(savedDate)} disimpan: ${totalSickSelected} karyawan (${withLetterCount} dengan surat, ${withoutLetterCount} tanpa surat).`
-          : createdOrUpdatedCount === 0 && removedCount === 0
-            ? `Tidak ada perubahan data sakit pada ${formatIndonesianDate(savedDate)}.`
-            : `Status sakit pada ${formatIndonesianDate(savedDate)} dibersihkan (${removedCount} karyawan kembali masuk jadwal).`
-      );
+
+      if (advanceToNextDay) {
+        const nextDate = shiftDateByDays(savedDate, 1);
+        setSickModalDate(nextDate);
+        // Build draft directly from latest selected state + existing sickMap for nextDate
+        const nextSickMap = sickMapByDate.get(nextDate);
+        const nextDraft: typeof sickModalDraftMap = {};
+        for (const emp of activeEmployees) {
+          const rec = nextSickMap?.get(emp.id);
+          nextDraft[emp.id] = {
+            selected: Boolean(rec),
+            sickNotePhoto: rec?.sickNotePhoto ? sanitizeProofPhotoDataUrl(rec.sickNotePhoto) : '',
+            notes: rec?.notes || '',
+          };
+        }
+        setSickModalDraftMap(nextDraft);
+        setSickModalFeedback(
+          `Jadwal sakit ${formatIndonesianDate(savedDate)} tersimpan (${totalSickSelected} karyawan). Sekarang mengatur ${formatIndonesianDate(nextDate)}.`
+        );
+      } else {
+        setSickModalDate(null);
+        showToast(
+          totalSickSelected > 0
+            ? `Jadwal sakit ${formatIndonesianDate(savedDate)} disimpan: ${totalSickSelected} karyawan (${withLetterCount} dengan surat, ${withoutLetterCount} tanpa surat).`
+            : createdOrUpdatedCount === 0 && removedCount === 0
+              ? `Tidak ada perubahan data sakit pada ${formatIndonesianDate(savedDate)}.`
+              : `Status sakit pada ${formatIndonesianDate(savedDate)} dibersihkan (${removedCount} karyawan kembali masuk jadwal).`
+        );
+      }
     } catch (err) {
       setSickModalError(
         err instanceof Error ? err.message : 'Gagal menyimpan daftar karyawan sakit.'
@@ -892,10 +959,16 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     }
   };
 
+  const handleSaveSickModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await persistSickModalDate(false);
+  };
+
   const handleQuickToggleSick = async (
     emp: Employee,
     dateStr: string,
-    makeSick: boolean
+    makeSick: boolean,
+    initialNotes = ''
   ) => {
     if (!isAttendanceAdmin || !dateStr) return;
     setQuickTogglingSickEmpId(emp.id);
@@ -906,17 +979,30 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
         (r) => r.employeeId === emp.id && r.date === dateStr
       );
       if (makeSick) {
-        await createAttendanceRecord({
-          employeeId: emp.id,
-          date: dateStr,
-          status: 'sakit',
-          shiftName: '',
-          checkIn: '',
-          checkOut: '',
-          overtimeHours: 0,
-          notes: '',
-          sickNotePhoto: '',
-        });
+        const cleanNotes = initialNotes.trim().slice(0, 300);
+        if (existingRec) {
+          await updateAttendanceRecord(existingRec.id, {
+            status: 'sakit',
+            shiftName: '',
+            checkIn: '',
+            checkOut: '',
+            overtimeHours: 0,
+            notes: cleanNotes || existingRec.notes || '',
+            sickNotePhoto: existingRec.sickNotePhoto || '',
+          });
+        } else {
+          await createAttendanceRecord({
+            employeeId: emp.id,
+            date: dateStr,
+            status: 'sakit',
+            shiftName: '',
+            checkIn: '',
+            checkOut: '',
+            overtimeHours: 0,
+            notes: cleanNotes,
+            sickNotePhoto: '',
+          });
+        }
         if (dailyModal && activeWeekDates[dailyModal.dayIndex] === dateStr) {
           setDailyModalSelectedIds((prev) => {
             const next = new Set(prev);
@@ -926,7 +1012,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
         }
         await onRefresh();
         showToast(
-          `${emp.name} ditandai sakit pada ${formatIndonesianDate(dateStr)} dan dikeluarkan dari jadwal shift.`
+          `${emp.name} ditandai sakit pada ${formatIndonesianDate(dateStr)} dan dikeluarkan dari jadwal shift hari tersebut.`
         );
       } else if (existingRec && existingRec.status === 'sakit') {
         await deleteAttendanceRecord(existingRec.id);
@@ -1546,6 +1632,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
         employees: activeEmployees,
         days: targetDays,
         attendanceRecords,
+        referenceDateStr: selectedWeekRefDate,
       });
 
       recordExportPrintActivity({
@@ -1581,6 +1668,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     dayIndex?: number,
     formatOverride?: 'cetak' | 'karyawan'
   ) => {
+    if (!canExportJpgWa) {
+      onRequestExportJpgWaUnlock?.();
+      return;
+    }
     setExportingJpg(true);
     setErrorMessage(null);
     try {
@@ -1603,6 +1694,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
         days: targetDays,
         attendanceRecords,
         format: resolvedFormat,
+        referenceDateStr: selectedWeekRefDate,
       });
 
       recordExportPrintActivity({
@@ -1647,6 +1739,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     dayIndex?: number,
     formatOverride?: 'cetak' | 'karyawan'
   ) => {
+    if (!canExportJpgWa) {
+      onRequestExportJpgWaUnlock?.();
+      return;
+    }
     if (activeWaPreviewUrlRef.current) {
       URL.revokeObjectURL(activeWaPreviewUrlRef.current);
       activeWaPreviewUrlRef.current = null;
@@ -1685,6 +1781,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
         days: targetDays,
         attendanceRecords,
         format: resolvedFormat,
+        referenceDateStr: selectedWeekRefDate,
       });
 
       activeWaPreviewUrlRef.current = generated.previewUrl;
@@ -2144,7 +2241,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
               disabled={exportingJpg || exportingExcel || loading}
               className="px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
             >
-              <FileImage className="w-3.5 h-3.5" />
+              {!canExportJpgWa ? (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <FileImage className="w-3.5 h-3.5" />
+              )}
               <span>
                 {exportingJpg
                   ? 'Menyiapkan...'
@@ -2159,7 +2260,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
               disabled={exportingJpg || exportingExcel || loading}
               className="px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
             >
-              <MessageCircle className="w-3.5 h-3.5" />
+              {!canExportJpgWa ? (
+                <Lock className="w-3.5 h-3.5 text-amber-200" />
+              ) : (
+                <MessageCircle className="w-3.5 h-3.5" />
+              )}
               <span>
                 {selectedWeekdayFilter === 'ALL'
                   ? 'Share WA'
@@ -2332,66 +2437,148 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
       {/* TAB 1: Jadwal Harian (Senin -> Shift Pagi: a, b, c; Shift Sela: a, b, c; dst.) */}
       {subTab === 'harian' && (
         <div className="space-y-4 sm:space-y-5 no-print">
-          {/* Day Filter Pill Bar */}
-          <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-3.5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 no-print">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
-              <button
-                type="button"
-                onClick={() => setSelectedWeekdayFilter('ALL')}
-                className={`px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedWeekdayFilter === 'ALL'
-                    ? 'bg-slate-900 text-white border-slate-900'
-                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
-              >
-                Semua Hari
-              </button>
-              {HARI_WEEKDAYS.map((day) => {
-                const isActive = selectedWeekdayFilter === day.index;
-                const isToday = day.index === todayWeekday;
-                return (
-                  <button
-                    key={day.index}
-                    type="button"
-                    onClick={() => setSelectedWeekdayFilter(day.index)}
-                    className={`px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
-                      isActive
-                        ? 'bg-blue-700 text-white border-blue-700'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{day.label}</span>
-                    {isToday && (
-                      <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
-                          isActive
-                            ? 'bg-white/20 text-white'
-                            : 'bg-blue-50 text-blue-700'
-                        }`}
-                      >
-                        Hari Ini
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+          {/* Day Filter Pill Bar + Week Switcher */}
+          <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-3.5 shadow-xs space-y-2.5 no-print">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
+                <button
+                  type="button"
+                  onClick={() => setSelectedWeekdayFilter('ALL')}
+                  className={`px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    selectedWeekdayFilter === 'ALL'
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  Semua Hari
+                </button>
+                {HARI_WEEKDAYS.map((day) => {
+                  const isActive = selectedWeekdayFilter === day.index;
+                  const wkDate = activeWeekDates[day.index];
+                  const isToday = wkDate === today;
+                  const sickCnt = wkDate ? sickMapByDate.get(wkDate)?.size ?? 0 : 0;
+                  return (
+                    <button
+                      key={day.index}
+                      type="button"
+                      onClick={() => setSelectedWeekdayFilter(day.index)}
+                      className={`px-3 py-2 sm:py-1.5 text-xs font-semibold rounded-lg border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                        isActive
+                          ? 'bg-blue-700 text-white border-blue-700'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{day.label}</span>
+                      {wkDate && (
+                        <span
+                          className={`text-[10px] font-mono ${
+                            isActive ? 'text-blue-100' : 'text-slate-400'
+                          }`}
+                        >
+                          {wkDate.slice(8, 10)}/{wkDate.slice(5, 7)}
+                        </span>
+                      )}
+                      {isToday && (
+                        <span
+                          className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                            isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-blue-50 text-blue-700'
+                          }`}
+                        >
+                          Hari Ini
+                        </span>
+                      )}
+                      {sickCnt > 0 && (
+                        <span
+                          className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${
+                            isActive
+                              ? 'bg-purple-500/40 text-white'
+                              : 'bg-purple-50 text-purple-800 border border-purple-200'
+                          }`}
+                        >
+                          {sickCnt}S
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('jadwal-libur')}
+                  className="text-xs font-semibold text-blue-700 hover:underline shrink-0 self-start sm:self-auto py-1 cursor-pointer"
+                >
+                  {isAttendanceAdmin ? 'Atur Jadwal Libur →' : 'Lihat Jadwal Libur →'}
+                </button>
+              )}
             </div>
-            {onNavigate && (
-              <button
-                type="button"
-                onClick={() => onNavigate('jadwal-libur')}
-                className="text-xs font-semibold text-blue-700 hover:underline shrink-0 self-start sm:self-auto py-1 cursor-pointer"
-              >
-                {isAttendanceAdmin ? 'Atur Jadwal Libur →' : 'Lihat Jadwal Libur →'}
-              </button>
-            )}
+
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 text-slate-600">
+                <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span>
+                  Periode Minggu:{' '}
+                  <strong className="text-slate-900 font-mono">
+                    {activeWeekDates[1] ? formatIndonesianDate(activeWeekDates[1]) : ''}
+                  </strong>{' '}
+                  s/d{' '}
+                  <strong className="text-slate-900 font-mono">
+                    {activeWeekDates[0] ? formatIndonesianDate(activeWeekDates[0]) : ''}
+                  </strong>
+                </span>
+                {isViewingCurrentWeek && (
+                  <span className="px-2 py-0.5 text-[10px] font-bold rounded bg-blue-50 text-blue-700 border border-blue-200">
+                    Minggu Ini
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedWeekRefDate((prev) => shiftDateByDays(prev, -7))
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Minggu Lalu</span>
+                </button>
+                {!isViewingCurrentWeek && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedWeekRefDate(today)}
+                    className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg cursor-pointer"
+                  >
+                    Minggu Ini
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedWeekRefDate((prev) => shiftDateByDays(prev, 7))
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg cursor-pointer"
+                >
+                  <span>Minggu Depan</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Stacked Day Cards: Senin -> Shift Pagi (a, b, c) / Shift Sela (a, b, c) ... */}
           <div className="space-y-4 sm:space-y-5">
             {visibleWeekdays.map((day) => {
-              const isTodayDay = day.index === todayWeekday;
               const weekDateStr = activeWeekDates[day.index];
+              const isTodayDay = weekDateStr === today;
+              const prevDateStr = weekDateStr ? shiftDateByDays(weekDateStr, -1) : '';
+              const prevSickMap = prevDateStr ? sickMapByDate.get(prevDateStr) : undefined;
+              const prevDayLabel = prevDateStr
+                ? HARI_MAP[getDayOfWeekFromDateStr(prevDateStr)]?.label ?? 'Kemarin'
+                : 'Kemarin';
               const sickOnDayMap = weekDateStr ? sickMapByDate.get(weekDateStr) : undefined;
               const offEmployeesOnDay = filteredEmployees.filter(
                 (emp) => isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff
@@ -2401,6 +2588,19 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                   !isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff &&
                   Boolean(sickOnDayMap?.has(emp.id))
               );
+              const previousDaySickCandidates = weekDateStr && prevSickMap
+                ? filteredEmployees
+                    .filter(
+                      (emp) =>
+                        prevSickMap.has(emp.id) &&
+                        !sickOnDayMap?.has(emp.id) &&
+                        !isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff
+                    )
+                    .map((emp) => ({
+                      emp,
+                      prevRec: prevSickMap.get(emp.id)!,
+                    }))
+                : [];
               const assignedIdsOnDay = new Set<string>();
               for (const s of shifts) {
                 const { members } = getShiftMembersForWeekday(s, day.index, activeEmployees);
@@ -2438,6 +2638,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                       <span className="font-display text-sm sm:text-base font-bold text-slate-900 uppercase tracking-wide">
                         {day.label}
                       </span>
+                      {weekDateStr && (
+                        <span className="font-mono text-[11px] font-semibold text-slate-600 bg-white px-2 py-0.5 rounded border border-slate-200">
+                          {formatIndonesianDate(weekDateStr)}
+                        </span>
+                      )}
                       {isTodayDay && (
                         <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-blue-700 text-white">
                           Hari Ini
@@ -2458,6 +2663,17 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     </div>
 
                     <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto no-print">
+                      {isAttendanceAdmin && weekDateStr && (
+                        <button
+                          type="button"
+                          onClick={() => openSickModal(weekDateStr)}
+                          title={`Atur karyawan yang sakit khusus hari ${day.label} (${weekDateStr})`}
+                          className="px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-purple-900 bg-purple-50 border border-purple-300 hover:bg-purple-100 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <HeartPulse className="w-3.5 h-3.5 text-purple-700" />
+                          <span>Atur Sakit {day.short}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => openPreviewForDay(day.index)}
@@ -2775,7 +2991,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     )}
                   </div>
 
-                  {/* Karyawan Sakit / Tidak Masuk Jadwal (Terpisah di bawah Libur) */}
+                  {/* Karyawan Sakit / Tidak Masuk Jadwal (Terpisah di bawah Libur, per hari) */}
                   <div className="px-4 sm:px-5 py-3 bg-purple-50/70 border-t border-purple-200/80 flex flex-col gap-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-900 shrink-0">
@@ -2786,11 +3002,9 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 no-print">
-                        {sickEmployeesOnDay.length > 0 && (
-                          <span className="text-[11px] text-purple-800/90">
-                            Otomatis dikeluarkan dari jadwal shift hari ini
-                          </span>
-                        )}
+                        <span className="text-[11px] text-purple-800/90">
+                          Berlaku per hari — atur lagi di hari berikutnya jika masih sakit
+                        </span>
                         {isAttendanceAdmin && weekDateStr && (
                           <button
                             type="button"
@@ -2847,6 +3061,38 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                                 </button>
                               )}
                             </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Helper 1-klik bila ada karyawan sakit kemarin yang masih sakit hari ini */}
+                    {isAttendanceAdmin && weekDateStr && previousDaySickCandidates.length > 0 && (
+                      <div className="pt-2 mt-0.5 border-t border-purple-200/70 flex flex-wrap items-center gap-1.5 no-print">
+                        <span className="text-[11px] font-semibold text-purple-900">
+                          Sakit kemarin ({prevDayLabel}):
+                        </span>
+                        {previousDaySickCandidates.map(({ emp, prevRec }) => {
+                          const isBusy = quickTogglingSickEmpId === emp.id;
+                          return (
+                            <button
+                              key={emp.id}
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleQuickToggleSick(
+                                  emp,
+                                  weekDateStr,
+                                  true,
+                                  prevRec.notes || ''
+                                )
+                              }
+                              title={`Tandai ${emp.name} masih sakit pada hari ${day.label} (${weekDateStr})`}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-purple-100 border border-dashed border-purple-400 text-[11px] font-semibold text-purple-900 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3 text-purple-700" />
+                              <span>{emp.name} (Masih Sakit {day.short})</span>
+                            </button>
                           );
                         })}
                       </div>
@@ -3305,8 +3551,8 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                 </div>
                 <div className="space-y-1.5">
                   {mobileDays.map((day) => {
-                    const isTodayCol = day.index === todayWeekday;
                     const weekDateStr = activeWeekDates[day.index];
+                    const isTodayCol = weekDateStr === today;
                     const filteredIds = new Set(filteredEmployees.map((e) => e.id));
                     const { members } = getShiftMembersForWeekday(
                       shift,
@@ -3485,7 +3731,8 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     Shift / Jam Kerja
                   </th>
                   {HARI_WEEKDAYS.map((day) => {
-                    const isTodayCol = day.index === todayWeekday;
+                    const weekDateStr = activeWeekDates[day.index];
+                    const isTodayCol = weekDateStr === today;
                     return (
                       <th
                         key={day.index}
@@ -3494,7 +3741,14 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span>{day.label}</span>
+                          <span>
+                            {day.label}{' '}
+                            {weekDateStr && (
+                              <span className="font-mono text-[10px] opacity-80">
+                                ({weekDateStr.slice(8, 10)}/{weekDateStr.slice(5, 7)})
+                              </span>
+                            )}
+                          </span>
                           {isTodayCol && (
                             <span className="text-[10px] font-bold bg-white/20 px-1.5 py-0.5 rounded">
                               Hari Ini
@@ -3519,8 +3773,8 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     </td>
 
                     {HARI_WEEKDAYS.map((day) => {
-                      const isTodayCol = day.index === todayWeekday;
                       const weekDateStr = activeWeekDates[day.index];
+                      const isTodayCol = weekDateStr === today;
                       const filteredIds = new Set(filteredEmployees.map((e) => e.id));
                       const { members } = getShiftMembersForWeekday(
                         shift,
@@ -3589,8 +3843,8 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     </div>
                   </td>
                   {HARI_WEEKDAYS.map((day) => {
-                    const isTodayCol = day.index === todayWeekday;
                     const weekDateStr = activeWeekDates[day.index];
+                    const isTodayCol = weekDateStr === today;
                     const offEmployees = filteredEmployees.filter(
                       (emp) => isEmployeeOffOnShiftDay(emp, day.index, weekDateStr).isOff
                     );
@@ -3657,8 +3911,8 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     )}
                   </td>
                   {HARI_WEEKDAYS.map((day) => {
-                    const isTodayCol = day.index === todayWeekday;
                     const weekDateStr = activeWeekDates[day.index];
+                    const isTodayCol = weekDateStr === today;
                     const sickOnDayMap = weekDateStr ? sickMapByDate.get(weekDateStr) : undefined;
                     const sickEmployees = filteredEmployees.filter(
                       (emp) =>
@@ -3972,6 +4226,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                   employees: activeEmployees,
                   days: visibleWeekdays,
                   attendanceRecords,
+                  referenceDateStr: selectedWeekRefDate,
                 }).map((block) => {
                   const colCount = Math.max(1, block.shiftHeaders.length);
                   const offText = `OFF : ${block.offNames.length > 0 ? block.offNames.join(', ') : '-'}`;
@@ -5416,7 +5671,23 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
       )}
 
       {/* MODAL 5: Atur Karyawan Sakit per Tanggal */}
-      {sickModalDate && (
+      {sickModalDate && (() => {
+        const sickModalWeekDates = getActiveWeekDates(sickModalDate);
+        const sickModalPrevDate = shiftDateByDays(sickModalDate, -1);
+        const sickModalNextDate = shiftDateByDays(sickModalDate, 1);
+        const sickModalPrevMap = sickMapByDate.get(sickModalPrevDate);
+        const sickModalPrevDow = getDayOfWeekFromDateStr(sickModalPrevDate);
+        const sickModalNextDow = getDayOfWeekFromDateStr(sickModalNextDate);
+        const prevDayShort = HARI_MAP[sickModalPrevDow]?.short ?? 'Kemarin';
+        const nextDayShort = HARI_MAP[sickModalNextDow]?.short ?? 'Besok';
+        const prevSickUnselected = sickModalPrevMap
+          ? activeEmployees.filter(
+              (emp) =>
+                sickModalPrevMap.has(emp.id) && !sickModalDraftMap[emp.id]?.selected
+            )
+          : [];
+
+        return (
         <div className="fixed inset-0 z-[60] bg-slate-950/60 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
           <div className="bg-white w-full max-w-2xl rounded-t-3xl sm:rounded-2xl border border-slate-200 shadow-xl overflow-hidden flex flex-col max-h-[92dvh] sm:max-h-[90vh]">
             <div className="bg-slate-950 px-5 py-4 text-white flex items-center justify-between shrink-0">
@@ -5426,10 +5697,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-display text-sm font-bold truncate">
-                    Atur Karyawan yang Sakit
+                    Atur Karyawan Sakit Per Hari
                   </h3>
                   <p className="text-[11px] text-slate-400 truncate">
-                    {formatIndonesianDate(sickModalDate)} • Karyawan sakit otomatis dikeluarkan dari jadwal shift &amp; tampil di bawah Libur
+                    {formatIndonesianDate(sickModalDate)} • Berlaku khusus hari ini (atur lagi di hari berikutnya jika masih sakit)
                   </p>
                 </div>
               </div>
@@ -5448,14 +5719,32 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                   <div className="sm:col-span-5">
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                      Tanggal Sakit
+                      Tanggal Sakit (Per Hari)
                     </label>
-                    <input
-                      type="date"
-                      value={sickModalDate}
-                      onChange={(e) => handleChangeSickModalDate(e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-purple-600/20 focus:border-purple-600"
-                    />
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleChangeSickModalDate(sickModalPrevDate)}
+                        title={`Hari sebelumnya (${formatIndonesianDate(sickModalPrevDate)})`}
+                        className="p-2 border border-slate-300 rounded-lg bg-white hover:bg-slate-100 text-slate-700 shrink-0 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <input
+                        type="date"
+                        value={sickModalDate}
+                        onChange={(e) => handleChangeSickModalDate(e.target.value)}
+                        className="flex-1 min-w-0 px-2.5 py-2 text-xs font-mono border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-purple-600/20 focus:border-purple-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleChangeSickModalDate(sickModalNextDate)}
+                        title={`Hari berikutnya (${formatIndonesianDate(sickModalNextDate)})`}
+                        className="p-2 border border-slate-300 rounded-lg bg-white hover:bg-slate-100 text-slate-700 shrink-0 cursor-pointer"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div className="sm:col-span-7 relative">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -5471,7 +5760,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
                   {HARI_WEEKDAYS.map((day) => {
-                    const wkDate = activeWeekDates[day.index];
+                    const wkDate = sickModalWeekDates[day.index];
                     if (!wkDate) return null;
                     const isActiveDate = sickModalDate === wkDate;
                     const countOnDay = sickMapByDate.get(wkDate)?.size ?? 0;
@@ -5492,6 +5781,44 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     );
                   })}
                 </div>
+
+                {prevSickUnselected.length > 0 && (
+                  <div className="p-2.5 rounded-lg bg-purple-50 border border-purple-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 flex-1 text-purple-950">
+                      <span className="font-bold">
+                        Sakit kemarin ({prevDayShort} {sickModalPrevDate.slice(8, 10)}/{sickModalPrevDate.slice(5, 7)}):
+                      </span>{' '}
+                      <span className="text-purple-900">
+                        {prevSickUnselected.map((e) => e.name).join(', ')}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSickModalDraftMap((prev) => {
+                          const next = { ...prev };
+                          for (const emp of prevSickUnselected) {
+                            const prevRec = sickModalPrevMap?.get(emp.id);
+                            const cur = next[emp.id] || {
+                              selected: false,
+                              sickNotePhoto: '',
+                              notes: '',
+                            };
+                            next[emp.id] = {
+                              ...cur,
+                              selected: true,
+                              notes: cur.notes || prevRec?.notes || '',
+                            };
+                          }
+                          return next;
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded-md bg-purple-700 hover:bg-purple-800 text-white font-semibold text-[11px] shrink-0 cursor-pointer"
+                    >
+                      Tandai Masih Sakit Hari Ini (+{prevSickUnselected.length})
+                    </button>
+                  </div>
+                )}
 
                 {(() => {
                   const selectedCount = activeEmployees.filter(
@@ -5538,6 +5865,13 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                     </div>
                   );
                 })()}
+
+                {sickModalFeedback && (
+                  <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-900 flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                    <span>{sickModalFeedback}</span>
+                  </div>
+                )}
 
                 {sickModalError && (
                   <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-800 flex items-start gap-2">
@@ -5747,29 +6081,41 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                 })()}
               </div>
 
-              <div className="p-4 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 shrink-0 pb-safe">
+              <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 shrink-0 pb-safe">
                 <button
                   type="button"
                   onClick={() => setSickModalDate(null)}
-                  className="flex-1 sm:flex-initial px-4 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
                 >
-                  Batal
+                  Tutup
+                </button>
+                <button
+                  type="button"
+                  disabled={savingSickModal}
+                  onClick={() => void persistSickModalDate(true)}
+                  className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-purple-900 bg-purple-100 hover:bg-purple-200 border border-purple-300 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <span>
+                    Simpan &amp; Atur {nextDayShort} ({sickModalNextDate.slice(8, 10)}/{sickModalNextDate.slice(5, 7)})
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="submit"
                   disabled={savingSickModal}
-                  className="flex-1 sm:flex-initial px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 disabled:bg-slate-400 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 disabled:bg-slate-400 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <HeartPulse className="w-3.5 h-3.5" />
                   <span>
-                    {savingSickModal ? 'Menyimpan...' : 'Simpan Karyawan Sakit'}
+                    {savingSickModal ? 'Menyimpan...' : 'Simpan & Selesai'}
                   </span>
                 </button>
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Modal 6: Share Jadwal JPG ke WhatsApp */}
       {waShareModal && (

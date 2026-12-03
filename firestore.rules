@@ -88,7 +88,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'companyName', 'companySubtitle', 'lateDeductionPerMinute',
           'mealAllowancePerDay', 'shiftCount', 'shifts', 'companyProfile',
-          'matrixColors', 'updatedAt'
+          'matrixColors', 'activePeriodWarning', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
@@ -102,6 +102,21 @@ service cloud.firestore {
         && (!('branches' in data.companyProfile) || (data.companyProfile.branches is list && data.companyProfile.branches.size() <= 30 && (data.companyProfile.branches.size() == 0 || data.companyProfile.branches[0] is map)))
         && (!('logoDataUrl' in data.companyProfile) || (data.companyProfile.logoDataUrl is string && data.companyProfile.logoDataUrl.size() <= 300000))
         && (!('matrixColors' in data) || (data.matrixColors is map && data.matrixColors.keys().size() <= 20))
+        && (!('activePeriodWarning' in data) || (
+          data.activePeriodWarning is map
+          && data.activePeriodWarning.keys().size() <= 16
+          && (!('enabled' in data.activePeriodWarning) || data.activePeriodWarning.enabled is bool)
+          && (!('leadValue' in data.activePeriodWarning) || ((data.activePeriodWarning.leadValue is int || data.activePeriodWarning.leadValue is float) && data.activePeriodWarning.leadValue >= 1 && data.activePeriodWarning.leadValue <= 3600))
+          && (!('leadUnit' in data.activePeriodWarning) || data.activePeriodWarning.leadUnit in ['detik', 'menit', 'jam', 'hari'])
+          && (!('showBanner' in data.activePeriodWarning) || data.activePeriodWarning.showBanner is bool)
+          && (!('showPopupReminder' in data.activePeriodWarning) || data.activePeriodWarning.showPopupReminder is bool)
+          && (!('pushToNotificationCenter' in data.activePeriodWarning) || data.activePeriodWarning.pushToNotificationCenter is bool)
+          && (!('warnWhenLockedOrExpired' in data.activePeriodWarning) || data.activePeriodWarning.warnWhenLockedOrExpired is bool)
+          && (!('customMessage' in data.activePeriodWarning) || (data.activePeriodWarning.customMessage is string && data.activePeriodWarning.customMessage.size() <= 300))
+          && (!('developerEmail' in data.activePeriodWarning) || (data.activePeriodWarning.developerEmail is string && data.activePeriodWarning.developerEmail.size() <= 140))
+          && (!('developerWhatsApp' in data.activePeriodWarning) || (data.activePeriodWarning.developerWhatsApp is string && data.activePeriodWarning.developerWhatsApp.size() <= 50))
+          && (!('developerContactNote' in data.activePeriodWarning) || (data.activePeriodWarning.developerContactNote is string && data.activePeriodWarning.developerContactNote.size() <= 160))
+        ))
         && data.updatedAt is timestamp;
     }
 
@@ -563,7 +578,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'companyName', 'companySubtitle', 'lateDeductionPerMinute',
           'mealAllowancePerDay', 'shiftCount', 'shifts', 'companyProfile',
-          'matrixColors', 'updatedAt'
+          'matrixColors', 'activePeriodWarning', 'updatedAt'
         ]);
       allow delete: if false;
     }

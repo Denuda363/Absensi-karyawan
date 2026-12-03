@@ -22,6 +22,7 @@ export interface ExportShiftScheduleJpgParams {
   days?: ReadonlyArray<{ index: number; label: string }>;
   attendanceRecords?: AttendanceRecord[];
   format?: 'cetak' | 'karyawan';
+  referenceDateStr?: string;
 }
 
 export interface GeneratedScheduleJpg {
@@ -158,12 +159,13 @@ export async function generateShiftScheduleJpg(
     days = HARI_WEEKDAYS,
     attendanceRecords = [],
     format = 'cetak',
+    referenceDateStr,
   } = params;
 
   const activeEmployees = employees
     .filter((e) => e.active)
     .sort((a, b) => a.name.localeCompare(b.name, 'id'));
-  const activeWeekDates = getActiveWeekDates();
+  const activeWeekDates = getActiveWeekDates(referenceDateStr);
 
   // Strict Portrait width: sleek 760px vertical layout for daily / 1-day sheets,
   // 860px for 7-day per-karyawan matrix so all 7 weekday columns remain razor-sharp.
@@ -580,6 +582,7 @@ export async function generateShiftScheduleJpg(
       employees: activeEmployees,
       days,
       attendanceRecords,
+      referenceDateStr,
     });
 
     const blocksWrap = createEl('div', {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BellRing,
   Building2,
   CheckCircle2,
   Clock,
@@ -8,10 +9,16 @@ import {
   Download,
   Eye,
   EyeOff,
+  FlaskConical,
   HardDrive,
+  Infinity as InfinityIcon,
   KeyRound,
   Landmark,
   Layers,
+  Lock,
+  Mail,
+  MessageCircle,
+  MessageSquareMore,
   Palette,
   Plus,
   RotateCcw,
@@ -26,23 +33,33 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ActivePeriodWarningLeadUnit,
+  ActivePeriodWarningSettings,
   AppSettings,
   AttendanceRecord,
+  buildWhatsAppChatUrl,
   calculateDurationHours,
+  DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS,
   DEFAULT_MATRIX_COLORS,
   Employee,
+  evaluateActivePeriodWarning,
+  FeatureAccessSnapshot,
   FinanceWorkspaceColorTheme,
   FinanceWorkspaceConfig,
+  formatActivePeriodWarningLead,
+  getAppActiveStatusSummary,
   getShiftMembersForWeekday,
   HARI_WEEKDAYS,
   LateSettlement,
   MATRIX_COLOR_PRESETS,
   MatrixColorSettings,
   NavSection,
+  normalizeActivePeriodWarningSettings,
   normalizeFinanceWorkspaces,
   normalizeMatrixColors,
   pickContrastTextColor,
   ResetDataMode,
+  resolveDeveloperContact,
   ShiftConfig,
 } from '../types';
 import {
@@ -51,6 +68,7 @@ import {
   restoreDatabaseBackup,
   updateAppSettings,
 } from '../services/attendanceService';
+import { updateSuperuserDeveloperContacts } from '../services/featureLockService';
 import { changeAdminModePin, resetAdminModePinToDefault } from '../services/payrollService';
 import { lockDatabaseSession } from '../services/databaseService';
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
@@ -64,6 +82,7 @@ export type SettingsGroup =
   | 'profil-perusahaan'
   | 'keuangan-akun'
   | 'warna-matriks'
+  | 'peringatan-masa-aktif'
   | 'backup'
   | 'reset'
   | 'keamanan'
@@ -84,6 +103,10 @@ interface SettingsViewProps {
   financeToken?: string | null;
   isSuperuser?: boolean;
   onOpenAdminModeModal?: (scope?: 'auto' | 'attendance' | 'finance') => void;
+  onOpenSuperuserVault?: () => void;
+  featureAccess?: FeatureAccessSnapshot | null;
+  nowTick?: number;
+  onTestActivePeriodWarning?: (draftWarning: ActivePeriodWarningSettings) => void;
   initialGroup?: SettingsGroup;
   onConsumeInitialGroup?: () => void;
 }
@@ -112,6 +135,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   financeToken = null,
   isSuperuser = false,
   onOpenAdminModeModal,
+  onOpenSuperuserVault,
+  featureAccess = null,
+  nowTick,
+  onTestActivePeriodWarning,
   initialGroup,
   onConsumeInitialGroup,
 }) => {
@@ -170,6 +197,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [savingMatrixColors, setSavingMatrixColors] = useState<boolean>(false);
   const [matrixColorsNotice, setMatrixColorsNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Active Period Warning state
+  const [activePeriodWarning, setActivePeriodWarning] = useState<ActivePeriodWarningSettings>(
+    () => normalizeActivePeriodWarningSettings(settings.activePeriodWarning)
+  );
+  const [savingWarning, setSavingWarning] = useState<boolean>(false);
+  const [warningNotice, setWarningNotice] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
@@ -274,7 +311,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setCompanySubtitle(settings.companySubtitle || 'HRIS PERUSAHAAN');
     setFinanceWorkspaces(normalizeFinanceWorkspaces(settings.financeWorkspaces));
     setMatrixColors(normalizeMatrixColors(settings.matrixColors));
-  }, [settings]);
+    const baseWarn = normalizeActivePeriodWarningSettings(settings.activePeriodWarning);
+    const faContact = featureAccess?.developerContact;
+    setActivePeriodWarning({
+      ...baseWarn,
+      developerEmail: baseWarn.developerEmail || faContact?.email || '',
+      developerWhatsApp: baseWarn.developerWhatsApp || faContact?.whatsapp || '',
+      developerContactNote: baseWarn.developerContactNote || faContact?.note || '',
+    });
+  }, [settings, featureAccess?.developerContact]);
 
   const shiftUsageCount = useMemo(() => {
     const counts = new Map<string, number>();
@@ -495,6 +540,100 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       });
     } finally {
       setSavingMatrixColors(false);
+    }
+  };
+
+  const liveActiveSummary = useMemo(
+    () => getAppActiveStatusSummary(featureAccess, null, nowTick ?? Date.now()),
+    [featureAccess, nowTick]
+  );
+
+  const resolvedDevContact = useMemo(
+    () => resolveDeveloperContact(featureAccess, activePeriodWarning),
+    [featureAccess, activePeriodWarning]
+  );
+
+  const liveWarningPreview = useMemo(
+    () =>
+      evaluateActivePeriodWarning(
+        featureAccess,
+        activePeriodWarning,
+        nowTick ?? Date.now()
+      ),
+    [featureAccess, activePeriodWarning, nowTick]
+  );
+
+  const handleUpdateWarningField = <K extends keyof ActivePeriodWarningSettings>(
+    field: K,
+    value: ActivePeriodWarningSettings[K]
+  ) => {
+    setActivePeriodWarning((prev) => ({
+      ...prev,
+      [field]: value,
+    }));
+    setWarningNotice(null);
+  };
+
+  const handleApplyWarningPreset = (
+    leadValue: number,
+    leadUnit: ActivePeriodWarningLeadUnit
+  ) => {
+    setActivePeriodWarning((prev) => ({
+      ...prev,
+      leadValue,
+      leadUnit,
+    }));
+    setWarningNotice(null);
+  };
+
+  const handleResetActivePeriodWarning = () => {
+    setActivePeriodWarning((prev) => ({
+      ...DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS,
+      developerEmail: isSuperuser ? '' : prev.developerEmail,
+      developerWhatsApp: isSuperuser ? '' : prev.developerWhatsApp,
+      developerContactNote: isSuperuser ? '' : prev.developerContactNote,
+    }));
+    setWarningNotice(null);
+  };
+
+  const handleSaveActivePeriodWarning = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWarningNotice(null);
+    setSavingWarning(true);
+    try {
+      const normalized = normalizeActivePeriodWarningSettings({
+        ...activePeriodWarning,
+        showBanner: false,
+        showPopupReminder: true,
+        pushToNotificationCenter: false,
+      });
+      await updateAppSettings({ activePeriodWarning: normalized });
+      if (isSuperuser) {
+        await updateSuperuserDeveloperContacts(
+          {
+            email: normalized.developerEmail,
+            whatsapp: normalized.developerWhatsApp,
+            note: normalized.developerContactNote,
+          },
+          adminToken || attendanceToken || financeToken
+        );
+      }
+      setActivePeriodWarning(normalized);
+      await onRefresh();
+      setWarningNotice({
+        type: 'success',
+        text: `Pengaturan Pop-up Peringatan Masa Aktif berhasil disimpan (Ambang batas: ${formatActivePeriodWarningLead(normalized.leadUnit, normalized.leadValue)} sebelum berakhir).`,
+      });
+    } catch (err) {
+      setWarningNotice({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan pengaturan peringatan masa aktif.',
+      });
+    } finally {
+      setSavingWarning(false);
     }
   };
 
@@ -997,6 +1136,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       icon: Palette,
     },
     {
+      id: 'peringatan-masa-aktif',
+      label: 'Peringatan Masa Aktif',
+      desc: 'Atur pengingat masa aktif, ambang waktu & pesan',
+      icon: BellRing,
+    },
+    {
       id: 'backup',
       label: 'Backup & Restore',
       desc: 'Cadangkan & pulihkan database',
@@ -1028,6 +1173,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const showProfilLauncherInAll = activeGroup === 'semua';
   const showKeuanganAkun = activeGroup === 'semua' || activeGroup === 'keuangan-akun';
   const showWarnaMatriks = activeGroup === 'semua' || activeGroup === 'warna-matriks';
+  const showPeringatanMasaAktif =
+    activeGroup === 'semua' || activeGroup === 'peringatan-masa-aktif';
   const showBackup = activeGroup === 'semua' || activeGroup === 'backup';
   const showReset = activeGroup === 'semua' || activeGroup === 'reset';
   const showKeamanan = activeGroup === 'semua' || activeGroup === 'keamanan';
@@ -2617,6 +2764,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onOpenSuperuserVault && (
+                        <button
+                          type="button"
+                          onClick={onOpenSuperuserVault}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-300 hover:bg-amber-400 rounded-xl shadow-xs cursor-pointer"
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>Kunci Fitur &amp; Voucher</span>
+                        </button>
+                      )}
                       {confirmResetPinTarget === 'all' ? (
                         <>
                           <button
@@ -3128,6 +3285,538 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </form>
               </div>
             </div>
+          </section>
+        )}
+
+        {/* KELOMPOK 6: PERINGATAN MASA AKTIF APLIKASI */}
+        {showPeringatanMasaAktif && (
+          <section className="surface-3d rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 bg-gradient-to-r from-amber-50/90 via-orange-50/70 to-white border-b border-amber-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    6. Peringatan Masa Aktif Aplikasi (Pop-up)
+                  </h2>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    Peringatan masa aktif tampil <strong>hanya berbentuk Pop-up</strong>. Atur ambang waktu, pesan kustom, dan kontak Develover (khusus Superuser).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isSuperuser && onOpenSuperuserVault && (
+                  <button
+                    type="button"
+                    onClick={onOpenSuperuserVault}
+                    className="btn-3d-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-100/90 border border-amber-300 rounded-xl hover:bg-amber-200 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Kelola Kunci &amp; Kontak</span>
+                  </button>
+                )}
+                {onTestActivePeriodWarning && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onTestActivePeriodWarning(
+                        normalizeActivePeriodWarningSettings(activePeriodWarning)
+                      )
+                    }
+                    className="btn-3d-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5 text-amber-600" />
+                    <span>Uji Pop-up Peringatan</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveActivePeriodWarning} className="p-4 sm:p-6 space-y-5">
+              {/* Ringkasan Status Masa Aktif Saat Ini */}
+              <div className="p-4 rounded-xl bg-slate-950 text-white flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      liveActiveSummary.tone === 'locked'
+                        ? 'bg-rose-500/20 text-rose-300 border border-rose-400/30'
+                        : liveActiveSummary.tone === 'voucher'
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                          : 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                    }`}
+                  >
+                    {liveActiveSummary.tone === 'full' ||
+                    liveActiveSummary.tone === 'permanen' ? (
+                      <InfinityIcon className="w-5 h-5" />
+                    ) : (
+                      <Clock className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+                      Status Masa Aktif Aplikasi Saat Ini
+                    </div>
+                    <div className="font-mono text-sm font-bold text-amber-300 tabular-nums">
+                      {liveActiveSummary.shortLabel}
+                    </div>
+                    <p className="text-xs text-slate-300">{liveActiveSummary.detailLabel}</p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                      liveWarningPreview.triggered
+                        ? 'bg-amber-500/20 border-amber-400/40 text-amber-200'
+                        : activePeriodWarning.enabled
+                          ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                          : 'bg-slate-800 border-slate-700 text-slate-400'
+                    }`}
+                  >
+                    {liveWarningPreview.triggered
+                      ? 'Peringatan Sedang Aktif'
+                      : activePeriodWarning.enabled
+                        ? 'Siaga Memantau'
+                        : 'Peringatan Nonaktif'}
+                  </span>
+                  <span className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-slate-900 border border-slate-700 text-slate-200">
+                    Ambang: {formatActivePeriodWarningLead(activePeriodWarning.leadUnit, activePeriodWarning.leadValue)}
+                  </span>
+                </div>
+              </div>
+
+              {warningNotice && (
+                <div
+                  className={`p-3.5 rounded-lg border text-xs flex items-center gap-2 ${
+                    warningNotice.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-red-50 border-red-200 text-red-800'
+                  }`}
+                >
+                  {warningNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{warningNotice.text}</span>
+                </div>
+              )}
+
+              {/* Master Toggle */}
+              <label className="flex items-start justify-between gap-4 p-4 rounded-xl border border-slate-200 bg-slate-50/70 cursor-pointer hover:border-amber-300 transition-colors">
+                <div className="space-y-1">
+                  <div className="text-sm font-bold text-slate-900">
+                    Aktifkan Pop-up Peringatan Masa Aktif Otomatis
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Sistem akan memantau sisa masa berlaku kode aktivasi secara real-time dan memunculkan <strong>pop-up pengingat</strong> saat mendekati batas waktu yang ditentukan.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={activePeriodWarning.enabled}
+                  onChange={(e) => handleUpdateWarningField('enabled', e.target.checked)}
+                  className="mt-1 h-5 w-5 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
+                />
+              </label>
+
+              {/* Ambang Batas Waktu & Preset */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-4">
+                <div>
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                    Ambang Batas Waktu Peringatan (Hitung Mundur Sebelum Berakhir)
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Pilih kapan peringatan mulai muncul sebelum masa berlaku voucher berjangka habis (mendukung detik, menit, jam, atau hari).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="warning-lead-value"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Nilai Ambang Batas
+                    </label>
+                    <input
+                      id="warning-lead-value"
+                      type="number"
+                      min={1}
+                      max={
+                        activePeriodWarning.leadUnit === 'hari'
+                          ? 365
+                          : activePeriodWarning.leadUnit === 'jam'
+                            ? 720
+                            : 3600
+                      }
+                      value={activePeriodWarning.leadValue}
+                      onChange={(e) => {
+                        const maxVal =
+                          activePeriodWarning.leadUnit === 'hari'
+                            ? 365
+                            : activePeriodWarning.leadUnit === 'jam'
+                              ? 720
+                              : 3600;
+                        const num = Math.max(
+                          1,
+                          Math.min(maxVal, Math.round(Number(e.target.value) || 1))
+                        );
+                        handleUpdateWarningField('leadValue', num);
+                      }}
+                      className="w-full min-h-[42px] px-3.5 py-2 text-sm font-mono font-bold border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="warning-lead-unit"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
+                    >
+                      Satuan Waktu
+                    </label>
+                    <select
+                      id="warning-lead-unit"
+                      value={activePeriodWarning.leadUnit}
+                      onChange={(e) =>
+                        handleUpdateWarningField(
+                          'leadUnit',
+                          e.target.value as ActivePeriodWarningLeadUnit
+                        )
+                      }
+                      className="w-full min-h-[42px] px-3.5 py-2 text-sm font-semibold border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500"
+                    >
+                      <option value="detik">Detik</option>
+                      <option value="menit">Menit</option>
+                      <option value="jam">Jam</option>
+                      <option value="hari">Hari</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-500 mb-2">
+                    Preset Cepat:
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { label: '15 Detik', value: 15, unit: 'detik' as const },
+                      { label: '1 Menit', value: 1, unit: 'menit' as const },
+                      { label: '5 Menit', value: 5, unit: 'menit' as const },
+                      { label: '1 Jam', value: 1, unit: 'jam' as const },
+                      { label: '1 Hari', value: 1, unit: 'hari' as const },
+                      { label: '3 Hari', value: 3, unit: 'hari' as const },
+                      { label: '7 Hari', value: 7, unit: 'hari' as const },
+                    ].map((preset) => {
+                      const active =
+                        activePeriodWarning.leadValue === preset.value &&
+                        activePeriodWarning.leadUnit === preset.unit;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() =>
+                            handleApplyWarningPreset(preset.value, preset.unit)
+                          }
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-xs'
+                              : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50 hover:border-amber-300'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Perilaku Pop-up Peringatan */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex items-start gap-3 p-3.5 rounded-xl border border-amber-200 bg-amber-50/70">
+                  <BellRing className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-bold text-amber-950">
+                      Bentuk Tampilan: Hanya Pop-up Dialog
+                    </div>
+                    <p className="text-[11px] text-amber-900/90 leading-relaxed">
+                      Peringatan hanya muncul sebagai pop-up modal sekali per sesi saat ambang batas tercapai — tanpa banner atas maupun notifikasi lonceng.
+                    </p>
+                  </div>
+                </div>
+
+                <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 hover:border-amber-300 cursor-pointer transition-colors">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-bold text-slate-900">
+                      Munculkan Pop-up Saat Fitur Terkunci / Habis
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      Tetap tampilkan pop-up peringatan bila ada fitur yang dikunci atau masa aktif voucher telah habis.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={activePeriodWarning.warnWhenLockedOrExpired}
+                    onChange={(e) =>
+                      handleUpdateWarningField('warnWhenLockedOrExpired', e.target.checked)
+                    }
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
+                  />
+                </label>
+              </div>
+
+              {/* Pesan Kustom & Kontak Developer (Email & No. WhatsApp) */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="warning-custom-message"
+                    className="block text-xs font-semibold text-slate-700 mb-1.5"
+                  >
+                    Pesan Peringatan Kustom di Pop-up (maks. 260 karakter)
+                  </label>
+                  <textarea
+                    id="warning-custom-message"
+                    rows={4}
+                    maxLength={260}
+                    value={activePeriodWarning.customMessage}
+                    onChange={(e) =>
+                      handleUpdateWarningField('customMessage', e.target.value)
+                    }
+                    placeholder="Masa aktif aplikasi akan segera berakhir. Hubungi Develover untuk mendapatkan Kode Aktivasi."
+                    className="w-full px-3.5 py-2.5 text-xs sm:text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500"
+                  />
+                  <div className="text-[11px] text-slate-500 mt-1">
+                    {activePeriodWarning.customMessage.length}/260 karakter
+                  </div>
+                </div>
+
+                {isSuperuser ? (
+                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900">
+                        Kontak Develover yang Dapat Dihubungi (Khusus Superuser)
+                      </span>
+                      {onOpenSuperuserVault && (
+                        <button
+                          type="button"
+                          onClick={onOpenSuperuserVault}
+                          className="text-[11px] font-semibold text-amber-800 hover:text-amber-950 underline cursor-pointer"
+                        >
+                          Atur di Brankas
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="warning-developer-email"
+                          className="block text-[11px] font-semibold text-slate-700 mb-1"
+                        >
+                          Email Develover
+                        </label>
+                        <div className="relative">
+                          <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            id="warning-developer-email"
+                            type="email"
+                            maxLength={120}
+                            value={activePeriodWarning.developerEmail}
+                            onChange={(e) =>
+                              handleUpdateWarningField('developerEmail', e.target.value)
+                            }
+                            placeholder="develover@perusahaan.com"
+                            className="w-full min-h-[40px] pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="warning-developer-wa"
+                          className="block text-[11px] font-semibold text-slate-700 mb-1"
+                        >
+                          No. WhatsApp Develover
+                        </label>
+                        <div className="relative">
+                          <MessageCircle className="w-3.5 h-3.5 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            id="warning-developer-wa"
+                            type="tel"
+                            maxLength={40}
+                            value={activePeriodWarning.developerWhatsApp}
+                            onChange={(e) =>
+                              handleUpdateWarningField('developerWhatsApp', e.target.value)
+                            }
+                            placeholder="081234567890"
+                            className="w-full min-h-[40px] pl-8 pr-3 py-1.5 text-xs font-mono border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="warning-developer-contact"
+                        className="block text-[11px] font-semibold text-slate-700 mb-1"
+                      >
+                        Catatan Tambahan Kontak (Opsional, maks. 140 karakter)
+                      </label>
+                      <input
+                        id="warning-developer-contact"
+                        type="text"
+                        maxLength={140}
+                        value={activePeriodWarning.developerContactNote}
+                        onChange={(e) =>
+                          handleUpdateWarningField('developerContactNote', e.target.value)
+                        }
+                        placeholder="Contoh: Jam layanan 08:00 - 21:00 WIB (Develover Denuda)"
+                        className="w-full min-h-[40px] px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-slate-900">
+                        Kontak Resmi Develover
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
+                        Diatur oleh Superuser
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      Kontak Email &amp; No. WhatsApp Develover hanya dapat diubah oleh{' '}
+                      <strong>Superuser</strong>.
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {resolvedDevContact.whatsapp ? (
+                        <a
+                          href={buildWhatsAppChatUrl(resolvedDevContact.whatsapp) || '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          <span>WA: {resolvedDevContact.whatsapp}</span>
+                        </a>
+                      ) : null}
+                      {resolvedDevContact.email ? (
+                        <a
+                          href={`mailto:${resolvedDevContact.email}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>{resolvedDevContact.email}</span>
+                        </a>
+                      ) : null}
+                      {!resolvedDevContact.whatsapp && !resolvedDevContact.email && (
+                        <span className="text-[11px] text-slate-500 italic">
+                          Superuser belum menambahkan Email atau No. WhatsApp Develover.
+                        </span>
+                      )}
+                    </div>
+                    {resolvedDevContact.note && (
+                      <div className="text-[11px] text-slate-600">{resolvedDevContact.note}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Pratinjau Visual Pop-up */}
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                  <MessageSquareMore className="w-3.5 h-3.5" />
+                  <span>Pratinjau Tampilan Pop-up Peringatan</span>
+                </div>
+                <div className="p-4 rounded-xl bg-white border border-amber-200 shadow-xs space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-amber-950">
+                      Pop-up Peringatan Masa Aktif (
+                      {formatActivePeriodWarningLead(
+                        activePeriodWarning.leadUnit,
+                        activePeriodWarning.leadValue
+                      )}
+                      )
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold text-[11px]">
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Masukkan Kode Aktivasi</span>
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700">
+                    {activePeriodWarning.customMessage.trim() ||
+                      DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS.customMessage}
+                  </p>
+                  <div className="p-2.5 rounded-lg bg-amber-50/70 border border-amber-200 space-y-1.5">
+                    <div className="text-[11px] font-bold text-amber-900">
+                      Hubungi Develover untuk mendapatkan Kode Aktivasi.
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      {resolvedDevContact.whatsapp ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-semibold">
+                          <MessageCircle className="w-3 h-3" />
+                          <span>WA: {resolvedDevContact.whatsapp}</span>
+                        </span>
+                      ) : null}
+                      {resolvedDevContact.email ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-100 text-indigo-900 font-semibold">
+                          <Mail className="w-3 h-3" />
+                          <span>Email: {resolvedDevContact.email}</span>
+                        </span>
+                      ) : null}
+                      {resolvedDevContact.note ? (
+                        <span className="text-slate-600">{resolvedDevContact.note}</span>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleResetActivePeriodWarning}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Kembalikan Default</span>
+                </button>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {onTestActivePeriodWarning && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onTestActivePeriodWarning(
+                          normalizeActivePeriodWarningSettings(activePeriodWarning)
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg cursor-pointer"
+                    >
+                      <FlaskConical className="w-3.5 h-3.5" />
+                      <span>Uji Pop-up Peringatan</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={savingWarning}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 rounded-lg cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>
+                      {savingWarning
+                        ? 'Menyimpan...'
+                        : 'Simpan Pengaturan Peringatan'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </form>
           </section>
         )}
 

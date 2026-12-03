@@ -168,8 +168,15 @@ export function buildDailyScheduleBlocks(params: {
   employees: Employee[];
   days?: ReadonlyArray<{ index: number; label: string }>;
   attendanceRecords?: AttendanceRecord[];
+  referenceDateStr?: string;
 }): DailyScheduleBlock[] {
-  const { shifts, employees, days = HARI_WEEKDAYS, attendanceRecords = [] } = params;
+  const {
+    shifts,
+    employees,
+    days = HARI_WEEKDAYS,
+    attendanceRecords = [],
+    referenceDateStr,
+  } = params;
   const activeEmployees = employees
     .filter((e) => e.active)
     .sort((a, b) => a.name.localeCompare(b.name, 'id'));
@@ -189,7 +196,7 @@ export function buildDailyScheduleBlocks(params: {
   });
 
   const shiftHeaders = shifts.map(formatShiftColumnHeader);
-  const activeWeekDates = getActiveWeekDates();
+  const activeWeekDates = getActiveWeekDates(referenceDateStr);
 
   return days.map((day) => {
     const weekDateStr = activeWeekDates[day.index];

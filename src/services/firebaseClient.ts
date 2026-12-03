@@ -39,6 +39,7 @@ import {
   FinanceTransaction,
   FinanceTransfer,
   LateSettlement,
+  normalizeActivePeriodWarningSettings,
   packNotesWithShift,
   PayrollAdjustment,
   PayrollMonthlyStatus,
@@ -417,6 +418,7 @@ function buildAppSettingsDocData(settings: AppSettings) {
     shifts,
     companyProfile,
     ...(settings.matrixColors ? { matrixColors: settings.matrixColors } : {}),
+    activePeriodWarning: normalizeActivePeriodWarningSettings(settings.activePeriodWarning),
     updatedAt: serverTimestamp(),
   };
 }
@@ -1323,6 +1325,13 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
         shifts: Array.isArray(d.shifts) ? (d.shifts as ShiftConfig[]) : [],
         companyProfile: d.companyProfile ? (d.companyProfile as CompanyProfile) : undefined,
         ...(d.matrixColors ? { matrixColors: d.matrixColors as AppSettings['matrixColors'] } : {}),
+        ...(d.activePeriodWarning
+          ? {
+              activePeriodWarning: normalizeActivePeriodWarningSettings(
+                d.activePeriodWarning as AppSettings['activePeriodWarning']
+              ),
+            }
+          : {}),
       };
     }
   } catch (error) {
@@ -2146,6 +2155,13 @@ export function subscribeFirestoreRealtime(
                 ? (d.companyProfile as CompanyProfile)
                 : undefined,
               ...(d.matrixColors ? { matrixColors: d.matrixColors as AppSettings['matrixColors'] } : {}),
+              ...(d.activePeriodWarning
+                ? {
+                    activePeriodWarning: normalizeActivePeriodWarningSettings(
+                      d.activePeriodWarning as AppSettings['activePeriodWarning']
+                    ),
+                  }
+                : {}),
             },
             { isInitial }
           );

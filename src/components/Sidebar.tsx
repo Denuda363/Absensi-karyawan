@@ -7,7 +7,14 @@ import {
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
-import { FinanceWorkspaceAccess, NavSection } from '../types';
+import {
+  AppActiveStatusSummary,
+  FeatureAccessSnapshot,
+  FinanceWorkspaceAccess,
+  isFeatureCurrentlyLocked,
+  LockableFeatureKey,
+  NavSection,
+} from '../types';
 import { PWAInstallButton } from './PWAInstallControls';
 import { Theme3DIcon } from './Theme3DIcon';
 import { AppThemeId } from '../utils/themeRegistry';
@@ -31,6 +38,9 @@ interface SidebarProps {
   onOpenThemeModal?: () => void;
   activeThemeName?: string;
   themeId?: AppThemeId;
+  featureAccess?: FeatureAccessSnapshot | null;
+  appActiveSummary?: AppActiveStatusSummary;
+  onOpenSuperuserVault?: () => void;
 }
 
 const SIDEBAR_COLLAPSED_KEY = 'kp_sidebar_collapsed';
@@ -94,6 +104,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenThemeModal,
   activeThemeName = 'Tema',
   themeId = 'executive-light',
+  featureAccess = null,
+  appActiveSummary,
+  onOpenSuperuserVault,
 }) => {
   const hasAnyAdmin = isAttendanceAdmin || isFinanceAdmin;
   const financeRoleTitle =
@@ -283,6 +296,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     item.id === 'surat-peringatan' ||
                     item.id === 'log-aktivitas' ||
                     item.id === 'pengaturan';
+                  const isSuperuserLocked =
+                    !isSuperuser &&
+                    item.id !== 'log-aktivitas' &&
+                    item.id !== 'profil-perusahaan' &&
+                    isFeatureCurrentlyLocked(item.id as LockableFeatureKey, featureAccess);
+                  const showLockBadge = isAdminGated || isSuperuserLocked;
                   const badgeCount =
                     item.id === 'matriks' && unloggedTodayCount > 0
                       ? unloggedTodayCount
@@ -297,13 +316,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         onMouseEnter={(e) =>
                           showFloatingTooltip(e.currentTarget, item.label, {
                             badge: badgeCount,
-                            locked: isAdminGated,
+                            locked: showLockBadge,
                           })
                         }
                         onFocus={(e) =>
                           showFloatingTooltip(e.currentTarget, item.label, {
                             badge: badgeCount,
-                            locked: isAdminGated,
+                            locked: showLockBadge,
                           })
                         }
                         onBlur={() => setTooltip(null)}
@@ -367,10 +386,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             {badgeCount}
                           </span>
                         )}
-                        {isAdminGated && (
+                        {showLockBadge && (
                           <Lock
                             className={`w-3.5 h-3.5 shrink-0 ${
-                              isActive ? 'text-blue-200' : 'text-amber-400/80'
+                              isActive ? 'text-blue-200' : 'text-amber-400/85'
                             }`}
                           />
                         )}
@@ -396,8 +415,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
               showFloatingTooltip(e.currentTarget, adminStatusTitle)
             }
             onMouseLeave={() => setTooltip(null)}
+            onClick={(e) => {
+              if (isSuperuser && e.detail >= 3 && onOpenSuperuserVault) {
+                onOpenSuperuserVault();
+                onCloseMobile();
+              }
+            }}
             title={`${adminStatusTitle} — ${adminStatusSub}`}
-            className="app-sidebar-footer-card w-11 h-11 mx-auto rounded-xl border border-slate-800/80 bg-slate-900/50 flex items-center justify-center"
+            className="app-sidebar-footer-card w-11 h-11 mx-auto rounded-xl border border-slate-800/80 bg-slate-900/50 flex items-center justify-center relative"
           >
             <Theme3DIcon
               name="shield"
@@ -408,65 +433,122 @@ export const Sidebar: React.FC<SidebarProps> = ({
             />
           </div>
         ) : (
-          <div className="app-sidebar-footer-card flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-900/75 border border-slate-800/90">
-            <Theme3DIcon
-              name="shield"
-              themeId={themeId}
-              size="sm"
-              active={hasAnyAdmin}
-              tone={hasAnyAdmin ? 'vivid' : 'muted'}
-            />
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-white truncate">
-                {adminStatusTitle}
+          <div className="space-y-1.5">
+            <div
+              onClick={(e) => {
+                if (isSuperuser && e.detail >= 3 && onOpenSuperuserVault) {
+                  onOpenSuperuserVault();
+                  onCloseMobile();
+                }
+              }}
+              className="app-sidebar-footer-card flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-slate-900/75 border border-slate-800/90"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Theme3DIcon
+                  name="shield"
+                  themeId={themeId}
+                  size="sm"
+                  active={hasAnyAdmin}
+                  tone={hasAnyAdmin ? 'vivid' : 'muted'}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white truncate">
+                    {adminStatusTitle}
+                  </div>
+                  <div className="text-[11px] text-slate-400 truncate">
+                    {adminStatusSub}
+                  </div>
+                </div>
               </div>
-              <div className="text-[11px] text-slate-400 truncate">
-                {adminStatusSub}
-              </div>
+              {isSuperuser && onOpenSuperuserVault && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenSuperuserVault();
+                    onCloseMobile();
+                  }}
+                  title="Brankas Kunci Fitur & Voucher (Ctrl+Shift+L)"
+                  aria-label="Brankas Kunci Fitur & Voucher"
+                  className="w-7 h-7 rounded-lg bg-slate-800/80 hover:bg-amber-500/20 text-amber-300 border border-slate-700/80 hover:border-amber-400/50 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
+            {appActiveSummary && (
+              <div
+                title={appActiveSummary.detailLabel}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-900/55 border border-slate-800/80 flex items-center justify-between gap-2 text-[10.5px]"
+              >
+                <span className="text-slate-400 truncate">Masa Aktif</span>
+                <span
+                  className={`font-mono font-bold tabular-nums truncate ${
+                    appActiveSummary.tone === 'locked'
+                      ? 'text-rose-300'
+                      : appActiveSummary.tone === 'voucher'
+                        ? 'text-amber-300'
+                        : 'text-emerald-300'
+                  }`}
+                >
+                  {appActiveSummary.shortLabel}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
         {onOpenThemeModal &&
-          (isCompact ? (
-            <button
-              type="button"
-              onClick={() => {
-                onOpenThemeModal();
-                onCloseMobile();
-              }}
-              onMouseEnter={(e) =>
-                showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`)
-              }
-              onMouseLeave={() => setTooltip(null)}
-              onFocus={(e) =>
-                showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`)
-              }
-              onBlur={() => setTooltip(null)}
-              aria-label="Ganti Tema Tampilan"
-              title={`Ganti Tema (${activeThemeName})`}
-              className="app-sidebar-theme-btn w-11 h-11 mx-auto flex items-center justify-center text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
-            >
-              <Theme3DIcon name="theme" themeId={themeId} size="sm" active />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                onOpenThemeModal();
-                onCloseMobile();
-              }}
-              className="app-sidebar-theme-btn w-full min-h-[40px] flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <Theme3DIcon name="theme" themeId={themeId} size="xs" active />
-                <span className="truncate">Tema: {activeThemeName}</span>
-              </span>
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/10 text-slate-300 shrink-0">
-                Ganti
-              </span>
-            </button>
-          ))}
+          (() => {
+            const themeLocked =
+              !isSuperuser && isFeatureCurrentlyLocked('ganti-tema', featureAccess);
+            return isCompact ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenThemeModal();
+                  onCloseMobile();
+                }}
+                onMouseEnter={(e) =>
+                  showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`, {
+                    locked: themeLocked,
+                  })
+                }
+                onMouseLeave={() => setTooltip(null)}
+                onFocus={(e) =>
+                  showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`, {
+                    locked: themeLocked,
+                  })
+                }
+                onBlur={() => setTooltip(null)}
+                aria-label="Ganti Tema Tampilan"
+                title={`Ganti Tema (${activeThemeName})`}
+                className="app-sidebar-theme-btn relative w-11 h-11 mx-auto flex items-center justify-center text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
+              >
+                <Theme3DIcon name="theme" themeId={themeId} size="sm" active />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenThemeModal();
+                  onCloseMobile();
+                }}
+                className="app-sidebar-theme-btn w-full min-h-[40px] flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800/90 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Theme3DIcon name="theme" themeId={themeId} size="xs" active />
+                  <span className="truncate">Tema: {activeThemeName}</span>
+                </span>
+                <span className="flex items-center gap-1 shrink-0">
+                  {themeLocked && <Lock className="w-3 h-3 text-amber-400" />}
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
+                    Ganti
+                  </span>
+                </span>
+              </button>
+            );
+          })()}
 
         <PWAInstallButton
           variant="sidebar"

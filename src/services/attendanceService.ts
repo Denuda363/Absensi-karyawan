@@ -1,4 +1,5 @@
 import {
+  ActivePeriodWarningSettings,
   AppSettings,
   ATTENDANCE_STATUS_META,
   AttendanceRecord,
@@ -525,6 +526,7 @@ export async function updateAppSettings(payload: {
   companyProfile?: Partial<CompanyProfile>;
   matrixColors?: Partial<MatrixColorSettings>;
   financeWorkspaces?: FinanceWorkspaceConfig[];
+  activePeriodWarning?: Partial<ActivePeriodWarningSettings>;
   syncEmployees?: boolean;
 }): Promise<AppSettings> {
   const updated = await executeApiWithFallback(
@@ -574,6 +576,15 @@ export async function updateAppSettings(payload: {
       severity: 'success',
       actionType: 'update_matrix_colors',
       targetNav: 'matriks',
+    });
+  } else if (payload.activePeriodWarning) {
+    emitAppNotification({
+      title: 'Peringatan Masa Aktif Disimpan',
+      message: `Konfigurasi pengingat masa aktif aplikasi untuk ${updated.companyName} telah diperbarui.`,
+      module: 'sistem',
+      severity: 'success',
+      actionType: 'update_active_period_warning',
+      targetNav: 'pengaturan',
     });
   } else if (payload.companyProfile) {
     emitAppNotification({

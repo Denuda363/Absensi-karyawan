@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
+  CalendarDays,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -72,15 +73,28 @@ interface EmployeeMonthlySummary {
   pulangCepatCount: number;
   izinTerlambatCount: number;
   izinCount: number;
+  izinRecords: AttendanceRecord[];
   sakitCount: number;
   sakitWithNoteCount: number;
   sakitWithoutNoteCount: number;
   sakitRecords: { record: AttendanceRecord; hasNote: boolean }[];
   izinSakitCount: number;
   alphaCount: number;
+  alphaRecords: AttendanceRecord[];
+  absenceTotalCount: number;
   totalWorkHours: number;
   manualOvertimeHours: number;
   attendancePct: number;
+}
+
+type AbsenceStatusFilter = 'all' | 'sakit' | 'izin' | 'alpha';
+
+interface AbsenceLogDetail {
+  record: AttendanceRecord;
+  employee: Employee;
+  status: 'sakit' | 'izin' | 'alpha';
+  hasSickNote: boolean;
+  shiftLabel: string;
 }
 
 interface LateLogDetail {
@@ -173,6 +187,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [lateEmpFilter, setLateEmpFilter] = useState<string>('all');
   const [lateShiftFilter, setLateShiftFilter] = useState<string>('all');
   const [expandedLateEmpIds, setExpandedLateEmpIds] = useState<Set<string>>(new Set());
+  const [expandedAbsenceEmpIds, setExpandedAbsenceEmpIds] = useState<Set<string>>(new Set());
+  const [absenceStatusFilter, setAbsenceStatusFilter] = useState<AbsenceStatusFilter>('all');
+  const [absenceEmpFilter, setAbsenceEmpFilter] = useState<string>('all');
+  const [absenceSearch, setAbsenceSearch] = useState<string>('');
   const [exportingExcel, setExportingExcel] = useState<boolean>(false);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -225,7 +243,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         const izinTerlambatCount = monthAtt.filter(
           (r) => r.status === 'izin_terlambat'
         ).length;
-        const izinCount = monthAtt.filter((r) => r.status === 'izin').length;
+        const izinRecords = monthAtt
+          .filter((r) => r.status === 'izin')
+          .sort((a, b) => a.date.localeCompare(b.date));
+        const izinCount = izinRecords.length;
         const sakitRecords = monthAtt
           .filter((r) => r.status === 'sakit')
           .sort((a, b) => a.date.localeCompare(b.date))
@@ -237,7 +258,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         const sakitWithNoteCount = sakitRecords.filter((item) => item.hasNote).length;
         const sakitWithoutNoteCount = sakitCount - sakitWithNoteCount;
         const izinSakitCount = izinCount + sakitCount;
-        const alphaCount = monthAtt.filter((r) => r.status === 'alpha').length;
+        const alphaRecords = monthAtt
+          .filter((r) => r.status === 'alpha')
+          .sort((a, b) => a.date.localeCompare(b.date));
+        const alphaCount = alphaRecords.length;
+        const absenceTotalCount = sakitCount + izinCount + alphaCount;
 
         const totalWorkHours = monthAtt.reduce((acc, rec) => {
           if (!rec.checkIn || !rec.checkOut) return acc;
@@ -266,12 +291,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           pulangCepatCount,
           izinTerlambatCount,
           izinCount,
+          izinRecords,
           sakitCount,
           sakitWithNoteCount,
           sakitWithoutNoteCount,
           sakitRecords,
           izinSakitCount,
           alphaCount,
+          alphaRecords,
+          absenceTotalCount,
           totalWorkHours: Math.round(totalWorkHours * 10) / 10,
           manualOvertimeHours: Math.round(manualOvertimeHours * 10) / 10,
           attendancePct,
@@ -309,6 +337,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       (acc, s) => acc + s.sakitWithoutNoteCount,
       0
     );
+    const totalAlpha = summaries.reduce((acc, s) => acc + s.alphaCount, 0);
     const totalWorkHours = summaries.reduce((acc, s) => acc + s.totalWorkHours, 0);
     const totalOtHours = summaries.reduce(
       (acc, s) => acc + s.manualOvertimeHours,
@@ -323,10 +352,86 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       totalSakit,
       totalSakitWithNote,
       totalSakitWithoutNote,
+      totalAlpha,
       totalWorkHours: Math.round(totalWorkHours * 10) / 10,
       totalOtHours: Math.round(totalOtHours * 10) / 10,
     };
   }, [summaries]);
+
+  const absenceLogDetails: AbsenceLogDetail[] = useMemo(() => {
+    const empMap = new Map(scopedEmployees.map((e) => [e.id, e]));
+    return attendanceRecords
+      .filter(
+        (r) =>
+          (r.status === 'sakit' || r.status === 'izin' || r.status === 'alpha') &&
+          r.date.startsWith(selectedMonth) &&
+          empMap.has(r.employeeId)
+      )
+      .map((rec) => {
+        const employee = empMap.get(rec.employeeId)!;
+        const shiftInfo = rec.shiftName
+          ? resolveAttendanceShift(employee, settings?.shifts, rec.shiftName)
+          : resolveEmployeeDefaultShiftForDate(employee, rec.date, settings?.shifts);
+        const shiftLabel = isEmployeeShiftAssigned(shiftInfo.shiftName)
+          ? `${shiftInfo.shiftName}${shiftInfo.shiftStart && shiftInfo.shiftEnd ? ` (${shiftInfo.shiftStart}–${shiftInfo.shiftEnd})` : ''}`
+          : 'Belum dijadwalkan';
+        return {
+          record: rec,
+          employee,
+          status: rec.status as 'sakit' | 'izin' | 'alpha',
+          hasSickNote:
+            rec.status === 'sakit' &&
+            Boolean(sanitizeProofPhotoDataUrl(rec.sickNotePhoto)),
+          shiftLabel,
+        };
+      })
+      .sort((a, b) => {
+        if (b.record.date !== a.record.date) {
+          return b.record.date.localeCompare(a.record.date);
+        }
+        return a.employee.employeeCode.localeCompare(b.employee.employeeCode);
+      });
+  }, [scopedEmployees, attendanceRecords, selectedMonth, settings?.shifts]);
+
+  const filteredAbsenceLogDetails = useMemo(() => {
+    const q = absenceSearch.trim().toLowerCase();
+    return absenceLogDetails
+      .filter((item) =>
+        absenceStatusFilter === 'all' ? true : item.status === absenceStatusFilter
+      )
+      .filter((item) =>
+        absenceEmpFilter === 'all' ? true : item.employee.id === absenceEmpFilter
+      )
+      .filter((item) => {
+        if (!q) return true;
+        return (
+          item.employee.name.toLowerCase().includes(q) ||
+          item.employee.employeeCode.toLowerCase().includes(q) ||
+          item.employee.department.toLowerCase().includes(q) ||
+          item.record.date.includes(q) ||
+          formatIndonesianDate(item.record.date).toLowerCase().includes(q) ||
+          item.status.includes(q) ||
+          (item.record.notes ?? '').toLowerCase().includes(q)
+        );
+      });
+  }, [absenceLogDetails, absenceStatusFilter, absenceEmpFilter, absenceSearch]);
+
+  const employeesWithAbsence = useMemo(
+    () => summaries.filter((s) => s.absenceTotalCount > 0),
+    [summaries]
+  );
+
+  const toggleExpandAbsenceEmp = (empId: string) => {
+    setExpandedAbsenceEmpIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(empId)) {
+        next.delete(empId);
+      } else {
+        next.add(empId);
+      }
+      return next;
+    });
+  };
 
   // Scoped settlements for selectedMonth & department
   const monthScopedSettlements = useMemo(() => {
@@ -994,11 +1099,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       'Terlambat',
       'Pulang Cepat',
       'Izin',
+      'Tanggal Izin',
       'Sakit (Total)',
       'Sakit dengan surat sakit',
       'Sakit tanpa surat sakit',
+      'Tanggal Sakit',
       'Keterangan Sakit',
       'Alpha',
+      'Tanggal Alpha',
       'Total Jam Kerja',
       'Lembur (Jam)',
       'Kehadiran (%)',
@@ -1017,6 +1125,28 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             ]
               .filter(Boolean)
               .join('; ');
+      const izinDatesText =
+        s.izinRecords.length === 0
+          ? '-'
+          : s.izinRecords
+              .map((r) => (r.notes ? `${r.date} (${r.notes})` : r.date))
+              .join('; ');
+      const sakitDatesText =
+        s.sakitRecords.length === 0
+          ? '-'
+          : s.sakitRecords
+              .map((item) => {
+                const tag = item.hasNote ? 'Dengan surat' : 'Tanpa surat';
+                const extra = item.record.notes ? ` - ${item.record.notes}` : '';
+                return `${item.record.date} (${tag}${extra})`;
+              })
+              .join('; ');
+      const alphaDatesText =
+        s.alphaRecords.length === 0
+          ? '-'
+          : s.alphaRecords
+              .map((r) => (r.notes ? `${r.date} (${r.notes})` : r.date))
+              .join('; ');
       return [
         s.employee.employeeCode,
         `"${s.employee.name.replace(/"/g, '""')}"`,
@@ -1028,11 +1158,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         s.terlambatCount,
         s.pulangCepatCount,
         s.izinCount,
+        `"${izinDatesText.replace(/"/g, '""')}"`,
         s.sakitCount,
         s.sakitWithNoteCount,
         s.sakitWithoutNoteCount,
+        `"${sakitDatesText.replace(/"/g, '""')}"`,
         `"${sickNoteSummary.replace(/"/g, '""')}"`,
         s.alphaCount,
+        `"${alphaDatesText.replace(/"/g, '""')}"`,
         s.totalWorkHours.toFixed(1),
         s.manualOvertimeHours.toFixed(1),
         `${s.attendancePct}%`,
@@ -1586,17 +1719,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
             <div className="relative mt-3 pt-3 border-t border-slate-800/80 print:border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-300 print:text-slate-700">
-                Rincian Izin &amp; Sakit ({formatIndonesianMonth(selectedMonth)}):
+                Rincian Ketidakhadiran — Sakit, Izin &amp; Alpha ({formatIndonesianMonth(selectedMonth)}):
               </span>
               <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 print:bg-emerald-50 border border-emerald-700/60 print:border-emerald-200 text-emerald-300 print:text-emerald-800">
+                  Sakit (Surat): <strong>{aggregate.totalSakitWithNote} hr</strong>
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-950/70 print:bg-amber-50 border border-amber-700/60 print:border-amber-200 text-amber-300 print:text-amber-800">
+                  Sakit (Tanpa Surat): <strong>{aggregate.totalSakitWithoutNote} hr</strong>
+                </span>
                 <span className="px-2.5 py-1 rounded-lg bg-slate-900/90 print:bg-slate-100 border border-slate-700/80 print:border-slate-300 text-sky-300 print:text-sky-900">
                   Izin: <strong>{aggregate.totalIzin} hr</strong>
                 </span>
-                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/70 print:bg-emerald-50 border border-emerald-700/60 print:border-emerald-200 text-emerald-300 print:text-emerald-800">
-                  Sakit dengan surat sakit: <strong>{aggregate.totalSakitWithNote} hr</strong>
-                </span>
-                <span className="px-2.5 py-1 rounded-lg bg-amber-950/70 print:bg-amber-50 border border-amber-700/60 print:border-amber-200 text-amber-300 print:text-amber-800">
-                  Sakit tanpa surat sakit: <strong>{aggregate.totalSakitWithoutNote} hr</strong>
+                <span className="px-2.5 py-1 rounded-lg bg-rose-950/80 print:bg-rose-50 border border-rose-700/70 print:border-rose-200 text-rose-300 print:text-rose-800">
+                  Alpha: <strong>{aggregate.totalAlpha} hr</strong>
                 </span>
               </div>
             </div>
@@ -1616,9 +1752,45 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               </div>
             ) : (
               <>
+                {/* Quick Expand/Collapse Toolbar when employees have Sakit/Izin/Alpha */}
+                {employeesWithAbsence.length > 0 && (
+                  <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 no-print">
+                    <div className="flex items-center gap-2 text-xs text-slate-600">
+                      <CalendarDays className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>
+                        <strong>{employeesWithAbsence.length}</strong> karyawan memiliki catatan Sakit, Izin, atau Alpha bulan ini. Klik baris atau tombol <strong>Tanggal</strong> untuk lihat rincian tanggal.
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedAbsenceEmpIds(
+                            new Set(employeesWithAbsence.map((e) => e.employee.id))
+                          )
+                        }
+                        className="px-2.5 py-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 cursor-pointer"
+                      >
+                        Buka Semua Tanggal
+                      </button>
+                      {expandedAbsenceEmpIds.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedAbsenceEmpIds(new Set())}
+                          className="px-2.5 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-100 cursor-pointer"
+                        >
+                          Tutup Semua
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Mobile Card List (< md) */}
                 <div className="md:hidden divide-y divide-slate-100">
-                  {summaries.map((row) => (
+                  {summaries.map((row) => {
+                    const isAbsenceExpanded = expandedAbsenceEmpIds.has(row.employee.id);
+                    return (
                     <div key={row.employee.id} className="p-4 space-y-3">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1691,34 +1863,134 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                               </span>
                             )}
                           </div>
-                          {row.sakitRecords.some((item) => item.hasNote) && (
-                            <div className="flex flex-wrap gap-1.5 pt-0.5">
-                              {row.sakitRecords
-                                .filter((item) => item.hasNote)
-                                .map((item) => (
-                                  <button
-                                    key={item.record.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setPhotoPreviewModal({
-                                        title: `Surat Sakit · ${row.employee.name}`,
-                                        subtitle: `${formatIndonesianDate(item.record.date)} · Sakit dengan surat sakit`,
-                                        reason: item.record.notes || 'Sakit dengan surat sakit',
-                                        photoUrl: item.record.sickNotePhoto!,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 cursor-pointer"
-                                  >
-                                    <FileText className="w-3 h-3" />
-                                    <span>Surat {item.record.date.slice(8, 10)}/{item.record.date.slice(5, 7)}</span>
-                                  </button>
-                                ))}
+                        </div>
+                      )}
+
+                      {row.absenceTotalCount > 0 && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandAbsenceEmp(row.employee.id)}
+                            className="no-print inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 hover:text-indigo-900 py-1 cursor-pointer"
+                          >
+                            {isAbsenceExpanded ? (
+                              <>
+                                <ChevronUp className="w-3.5 h-3.5" />
+                                <span>Tutup rincian tanggal ({row.absenceTotalCount} hr)</span>
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="w-3.5 h-3.5" />
+                                <span>Lihat tanggal Sakit, Izin &amp; Alpha ({row.absenceTotalCount} hr)</span>
+                              </>
+                            )}
+                          </button>
+
+                          {isAbsenceExpanded && (
+                            <div className="mt-2 space-y-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs">
+                              {row.sakitRecords.length > 0 && (
+                                <div className="space-y-1">
+                                  <div className="font-semibold text-indigo-900 flex items-center justify-between">
+                                    <span>Sakit ({row.sakitCount} hari)</span>
+                                  </div>
+                                  <div className="space-y-1">
+                                    {row.sakitRecords.map((item) => (
+                                      <div
+                                        key={item.record.id}
+                                        className="bg-white border border-indigo-200/70 rounded-lg px-2.5 py-1.5 flex items-start justify-between gap-2"
+                                      >
+                                        <div className="min-w-0">
+                                          <div className="font-mono font-semibold text-slate-900">
+                                            {formatIndonesianDate(item.record.date)}
+                                          </div>
+                                          <div className="text-[11px] text-slate-600 mt-0.5">
+                                            <span
+                                              className={`inline-block px-1.5 py-0.2 rounded font-semibold mr-1.5 ${
+                                                item.hasNote
+                                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                              }`}
+                                            >
+                                              {item.hasNote ? 'Dengan Surat Sakit' : 'Tanpa Surat Sakit'}
+                                            </span>
+                                            {item.record.notes ? item.record.notes : ''}
+                                          </div>
+                                        </div>
+                                        {item.hasNote && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPhotoPreviewModal({
+                                                title: `Surat Sakit · ${row.employee.name}`,
+                                                subtitle: `${formatIndonesianDate(item.record.date)} · Sakit dengan surat sakit`,
+                                                reason: item.record.notes || 'Sakit dengan surat sakit',
+                                                photoUrl: item.record.sickNotePhoto!,
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded-md hover:bg-sky-100 shrink-0 cursor-pointer"
+                                          >
+                                            <FileText className="w-3 h-3" />
+                                            <span>Surat</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {row.izinRecords.length > 0 && (
+                                <div className="space-y-1">
+                                  <div className="font-semibold text-sky-900">
+                                    Izin ({row.izinCount} hari)
+                                  </div>
+                                  <div className="space-y-1">
+                                    {row.izinRecords.map((rec) => (
+                                      <div
+                                        key={rec.id}
+                                        className="bg-white border border-sky-200/70 rounded-lg px-2.5 py-1.5"
+                                      >
+                                        <div className="font-mono font-semibold text-slate-900">
+                                          {formatIndonesianDate(rec.date)}
+                                        </div>
+                                        <div className="text-[11px] text-slate-600 mt-0.5">
+                                          {rec.notes || 'Tanpa keterangan tambahan'}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+
+                              {row.alphaRecords.length > 0 && (
+                                <div className="space-y-1">
+                                  <div className="font-semibold text-rose-900">
+                                    Alpha ({row.alphaCount} hari)
+                                  </div>
+                                  <div className="space-y-1">
+                                    {row.alphaRecords.map((rec) => (
+                                      <div
+                                        key={rec.id}
+                                        className="bg-white border border-rose-200/70 rounded-lg px-2.5 py-1.5"
+                                      >
+                                        <div className="font-mono font-semibold text-slate-900">
+                                          {formatIndonesianDate(rec.date)}
+                                        </div>
+                                        <div className="text-[11px] text-slate-600 mt-0.5">
+                                          {rec.notes || 'Tanpa keterangan / tidak hadir'}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>
                       )}
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Desktop Table (>= md) */}
@@ -1738,12 +2010,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                         <th className="py-3 px-3 text-right">Alpha</th>
                         <th className="py-3 px-3 text-right">Jam Kerja</th>
                         <th className="py-3 px-3 text-right">Lembur</th>
-                        <th className="py-3 px-4 text-right">Rasio Hadir</th>
+                        <th className="py-3 px-3 text-right">Rasio Hadir</th>
+                        <th className="py-3 px-4 text-right no-print">Tanggal</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
-                      {summaries.map((row) => (
-                        <tr key={row.employee.id} className="hover:bg-slate-50/70">
+                      {summaries.map((row) => {
+                        const isAbsenceExpanded = expandedAbsenceEmpIds.has(row.employee.id);
+                        return (
+                        <React.Fragment key={row.employee.id}>
+                        <tr
+                          className={`transition-colors ${
+                            isAbsenceExpanded ? 'bg-indigo-50/40' : 'hover:bg-slate-50/70'
+                          }`}
+                        >
                           <td className="py-3 px-4">
                             <div className="font-medium text-slate-900">{row.employee.name}</div>
                             <div className="text-xs text-slate-500">
@@ -1773,7 +2053,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             className="py-3 px-3 text-right font-mono text-xs text-sky-700 tabular-nums"
                             title={`Izin: ${row.izinCount} hr · Sakit: ${row.sakitCount} hr`}
                           >
-                            {row.izinSakitCount}
+                            {row.izinSakitCount > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandAbsenceEmp(row.employee.id)}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 font-semibold cursor-pointer"
+                                title={`Klik untuk lihat rincian tanggal Izin (${row.izinCount}) & Sakit (${row.sakitCount})`}
+                              >
+                                <span>{row.izinSakitCount}</span>
+                              </button>
+                            ) : (
+                              0
+                            )}
                           </td>
                           <td className="py-3 px-4">
                             {row.sakitCount === 0 ? (
@@ -1819,7 +2110,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-xs text-red-700 tabular-nums">
-                            {row.alphaCount}
+                            {row.alphaCount > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandAbsenceEmp(row.employee.id)}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold cursor-pointer"
+                                title="Klik untuk lihat tanggal Alpha"
+                              >
+                                <span>{row.alphaCount}</span>
+                              </button>
+                            ) : (
+                              0
+                            )}
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-xs text-slate-800 tabular-nums">
                             {row.totalWorkHours.toFixed(1)} j
@@ -1827,8 +2129,471 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           <td className="py-3 px-3 text-right font-mono text-xs font-semibold text-blue-700 tabular-nums">
                             {row.manualOvertimeHours.toFixed(1)} j
                           </td>
-                          <td className="py-3 px-4 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                          <td className="py-3 px-3 text-right font-mono text-xs font-semibold text-slate-900 tabular-nums">
                             {row.attendancePct}%
+                          </td>
+                          <td className="py-3 px-4 text-right no-print">
+                            {row.absenceTotalCount > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandAbsenceEmp(row.employee.id)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap cursor-pointer ${
+                                  isAbsenceExpanded
+                                    ? 'bg-indigo-700 text-white border-indigo-700'
+                                    : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50'
+                                }`}
+                              >
+                                <span>{isAbsenceExpanded ? 'Tutup' : `Detail (${row.absenceTotalCount})`}</span>
+                                {isAbsenceExpanded ? (
+                                  <ChevronUp className="w-3 h-3" />
+                                ) : (
+                                  <ChevronDown className="w-3 h-3" />
+                                )}
+                              </button>
+                            ) : (
+                              <span className="text-xs text-slate-300">—</span>
+                            )}
+                          </td>
+                        </tr>
+
+                        {isAbsenceExpanded && row.absenceTotalCount > 0 && (
+                          <tr className="bg-slate-50/90">
+                            <td colSpan={14} className="px-5 py-4 border-t border-indigo-100">
+                              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                <div className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+                                  <CalendarDays className="w-4 h-4 text-indigo-600" />
+                                  <span>
+                                    Rincian Tanggal Sakit, Izin &amp; Alpha ·{' '}
+                                    <span className="text-indigo-700">{row.employee.name}</span>
+                                  </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums">
+                                  <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">
+                                    Sakit: {row.sakitCount} hr
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 font-semibold">
+                                    Izin: {row.izinCount} hr
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                                    Alpha: {row.alphaCount} hr
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
+                                {/* Sakit List */}
+                                <div className="rounded-xl border border-indigo-200/80 bg-white p-3 space-y-2">
+                                  <div className="flex items-center justify-between border-b border-indigo-100 pb-1.5">
+                                    <span className="font-semibold text-indigo-950">
+                                      Sakit ({row.sakitCount} hari)
+                                    </span>
+                                  </div>
+                                  {row.sakitRecords.length === 0 ? (
+                                    <p className="text-[11px] text-slate-400">Tidak ada tanggal sakit.</p>
+                                  ) : (
+                                    <ul className="space-y-1.5">
+                                      {row.sakitRecords.map((item) => (
+                                        <li
+                                          key={item.record.id}
+                                          className="p-2 rounded-lg bg-indigo-50/40 border border-indigo-100 flex items-start justify-between gap-2"
+                                        >
+                                          <div className="min-w-0">
+                                            <div className="font-mono font-semibold text-slate-900">
+                                              {formatIndonesianDate(item.record.date)}
+                                            </div>
+                                            <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
+                                              <span
+                                                className={`px-1.5 py-0.2 rounded font-semibold ${
+                                                  item.hasNote
+                                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                                }`}
+                                              >
+                                                {item.hasNote ? 'Dengan Surat Sakit' : 'Tanpa Surat Sakit'}
+                                              </span>
+                                              {item.record.notes && (
+                                                <span className="break-words">{item.record.notes}</span>
+                                              )}
+                                            </div>
+                                          </div>
+                                          {item.hasNote && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setPhotoPreviewModal({
+                                                  title: `Surat Sakit · ${row.employee.name}`,
+                                                  subtitle: `${formatIndonesianDate(item.record.date)} · Sakit dengan surat sakit`,
+                                                  reason: item.record.notes || 'Sakit dengan surat sakit',
+                                                  photoUrl: item.record.sickNotePhoto!,
+                                                })
+                                              }
+                                              className="no-print inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded hover:bg-sky-100 shrink-0 cursor-pointer"
+                                            >
+                                              <FileText className="w-3 h-3" />
+                                              <span>Surat</span>
+                                            </button>
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+
+                                {/* Izin List */}
+                                <div className="rounded-xl border border-sky-200/80 bg-white p-3 space-y-2">
+                                  <div className="flex items-center justify-between border-b border-sky-100 pb-1.5">
+                                    <span className="font-semibold text-sky-950">
+                                      Izin ({row.izinCount} hari)
+                                    </span>
+                                  </div>
+                                  {row.izinRecords.length === 0 ? (
+                                    <p className="text-[11px] text-slate-400">Tidak ada tanggal izin.</p>
+                                  ) : (
+                                    <ul className="space-y-1.5">
+                                      {row.izinRecords.map((rec) => (
+                                        <li
+                                          key={rec.id}
+                                          className="p-2 rounded-lg bg-sky-50/40 border border-sky-100"
+                                        >
+                                          <div className="font-mono font-semibold text-slate-900">
+                                            {formatIndonesianDate(rec.date)}
+                                          </div>
+                                          <div className="text-[11px] text-slate-600 mt-0.5 break-words">
+                                            {rec.notes || 'Izin tercatat tanpa catatan tambahan'}
+                                          </div>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+
+                                {/* Alpha List */}
+                                <div className="rounded-xl border border-rose-200/80 bg-white p-3 space-y-2">
+                                  <div className="flex items-center justify-between border-b border-rose-100 pb-1.5">
+                                    <span className="font-semibold text-rose-950">
+                                      Alpha ({row.alphaCount} hari)
+                                    </span>
+                                  </div>
+                                  {row.alphaRecords.length === 0 ? (
+                                    <p className="text-[11px] text-slate-400">Tidak ada tanggal alpha.</p>
+                                  ) : (
+                                    <ul className="space-y-1.5">
+                                      {row.alphaRecords.map((rec) => (
+                                        <li
+                                          key={rec.id}
+                                          className="p-2 rounded-lg bg-rose-50/40 border border-rose-100"
+                                        >
+                                          <div className="font-mono font-semibold text-slate-900">
+                                            {formatIndonesianDate(rec.date)}
+                                          </div>
+                                          <div className="text-[11px] text-slate-600 mt-0.5 break-words">
+                                            {rec.notes || 'Tidak hadir tanpa keterangan'}
+                                          </div>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                        </React.Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Dedicated Chronological Absence Detail Table: Sakit, Izin & Alpha */}
+          <div className="surface-3d rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-slate-900 flex items-center gap-2">
+                    <CalendarDays className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>Rincian Log Tanggal Sakit, Izin &amp; Alpha</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Daftar tanggal detail karyawan yang berstatus Sakit, Izin, atau Alpha pada periode{' '}
+                    <span className="font-semibold text-slate-700">
+                      {formatIndonesianMonth(selectedMonth)}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
+                  <span className="px-2 py-1 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">
+                    Sakit: {aggregate.totalSakit} hr
+                  </span>
+                  <span className="px-2 py-1 rounded-md bg-sky-50 text-sky-800 border border-sky-200 font-semibold">
+                    Izin: {aggregate.totalIzin} hr
+                  </span>
+                  <span className="px-2 py-1 rounded-md bg-rose-50 text-rose-800 border border-rose-200 font-semibold">
+                    Alpha: {aggregate.totalAlpha} hr
+                  </span>
+                </div>
+              </div>
+
+              {absenceLogDetails.length > 0 && (
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 no-print">
+                  <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-lg border border-slate-200/80 gap-1">
+                    {(
+                      [
+                        { id: 'all', label: `Semua (${absenceLogDetails.length})` },
+                        { id: 'sakit', label: `Sakit (${aggregate.totalSakit})` },
+                        { id: 'izin', label: `Izin (${aggregate.totalIzin})` },
+                        { id: 'alpha', label: `Alpha (${aggregate.totalAlpha})` },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setAbsenceStatusFilter(tab.id)}
+                        className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors cursor-pointer ${
+                          absenceStatusFilter === tab.id
+                            ? 'bg-white text-slate-900 shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="w-full sm:w-56">
+                    <SearchableEmployeeSelect
+                      value={absenceEmpFilter}
+                      onChange={setAbsenceEmpFilter}
+                      allowAll
+                      allLabel="Semua Karyawan"
+                      options={employeesWithAbsence.map((s) => ({
+                        id: s.employee.id,
+                        code: s.employee.employeeCode,
+                        name: s.employee.name,
+                        department: s.employee.department,
+                        subtitle: `Sakit ${s.sakitCount} · Izin ${s.izinCount} · Alpha ${s.alphaCount}`,
+                      }))}
+                      placeholder="Filter karyawan..."
+                    />
+                  </div>
+
+                  <div className="relative w-full sm:w-56">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={absenceSearch}
+                      onChange={(e) => setAbsenceSearch(e.target.value)}
+                      placeholder="Cari tanggal, nama, catatan..."
+                      className="w-full pl-8 pr-8 py-2 sm:py-1.5 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                    {absenceSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setAbsenceSearch('')}
+                        aria-label="Hapus pencarian"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {(absenceStatusFilter !== 'all' ||
+                    absenceEmpFilter !== 'all' ||
+                    absenceSearch !== '') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAbsenceStatusFilter('all');
+                        setAbsenceEmpFilter('all');
+                        setAbsenceSearch('');
+                      }}
+                      className="px-2.5 py-2 sm:py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
+                    >
+                      Reset Filter
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {filteredAbsenceLogDetails.length === 0 ? (
+              <div className="py-10 px-6 text-center text-xs text-slate-500">
+                {absenceLogDetails.length === 0
+                  ? `Tidak ada catatan Sakit, Izin, maupun Alpha pada periode ${formatIndonesianMonth(selectedMonth)}.`
+                  : 'Tidak ada data yang cocok dengan filter yang dipilih.'}
+              </div>
+            ) : (
+              <>
+                {/* Mobile Card List (< md) */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {filteredAbsenceLogDetails.map((item) => (
+                    <div key={item.record.id} className="p-4 space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono text-xs font-semibold text-slate-900">
+                            {formatIndonesianDate(item.record.date)}
+                          </div>
+                          <div className="text-sm font-semibold text-slate-900 truncate mt-0.5">
+                            {item.employee.name}
+                          </div>
+                          <div className="text-xs text-slate-500 truncate">
+                            <span className="font-mono">{item.employee.employeeCode}</span> ·{' '}
+                            {item.employee.department} · {item.shiftLabel}
+                          </div>
+                        </div>
+
+                        <span
+                          className={`px-2 py-0.5 text-[11px] font-semibold rounded border shrink-0 ${
+                            item.status === 'sakit'
+                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                              : item.status === 'izin'
+                              ? 'bg-sky-50 text-sky-800 border-sky-200'
+                              : 'bg-rose-50 text-rose-800 border-rose-200'
+                          }`}
+                        >
+                          {item.status === 'sakit'
+                            ? item.hasSickNote
+                              ? 'Sakit (Surat)'
+                              : 'Sakit'
+                            : item.status === 'izin'
+                            ? 'Izin'
+                            : 'Alpha'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-md border border-slate-100">
+                        <span className="min-w-0 flex-1 break-words">
+                          {item.record.notes ||
+                            (item.status === 'sakit'
+                              ? item.hasSickNote
+                                ? 'Sakit dengan surat sakit'
+                                : 'Sakit tanpa surat sakit'
+                              : item.status === 'izin'
+                              ? 'Izin tercatat'
+                              : 'Tidak hadir tanpa keterangan')}
+                        </span>
+                        {item.hasSickNote && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPhotoPreviewModal({
+                                title: `Surat Sakit · ${item.employee.name}`,
+                                subtitle: `${formatIndonesianDate(item.record.date)} · Sakit dengan surat sakit`,
+                                reason: item.record.notes || 'Sakit dengan surat sakit',
+                                photoUrl: item.record.sickNotePhoto!,
+                              })
+                            }
+                            className="no-print inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded hover:bg-sky-100 shrink-0 cursor-pointer"
+                          >
+                            <FileText className="w-3 h-3" />
+                            <span>Surat</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+                        <th className="py-3 px-4">Tanggal</th>
+                        <th className="py-3 px-4">Karyawan</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4">Shift</th>
+                        <th className="py-3 px-4">Keterangan &amp; Catatan</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {filteredAbsenceLogDetails.map((item) => (
+                        <tr key={item.record.id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <div className="font-mono text-xs font-semibold text-slate-800">
+                              {item.record.date}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {formatIndonesianDate(item.record.date)}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="font-medium text-slate-900">
+                              {item.employee.name}
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              <span className="font-mono">{item.employee.employeeCode}</span> ·{' '}
+                              {item.employee.department}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 text-xs font-semibold rounded-md border ${
+                                  item.status === 'sakit'
+                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : item.status === 'izin'
+                                    ? 'bg-sky-50 text-sky-800 border-sky-200'
+                                    : 'bg-rose-50 text-rose-800 border-rose-200'
+                                }`}
+                              >
+                                {item.status === 'sakit'
+                                  ? 'Sakit'
+                                  : item.status === 'izin'
+                                  ? 'Izin'
+                                  : 'Alpha'}
+                              </span>
+                              {item.status === 'sakit' && (
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded border ${
+                                    item.hasSickNote
+                                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {item.hasSickNote ? 'Dengan Surat' : 'Tanpa Surat'}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap font-mono">
+                            {item.shiftLabel}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-700 max-w-md">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="break-words">
+                                {item.record.notes ||
+                                  (item.status === 'sakit'
+                                    ? item.hasSickNote
+                                      ? 'Sakit dengan surat sakit'
+                                      : 'Sakit tanpa surat sakit'
+                                    : item.status === 'izin'
+                                    ? 'Izin tercatat'
+                                    : 'Tidak hadir tanpa keterangan')}
+                              </span>
+                              {item.hasSickNote && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPhotoPreviewModal({
+                                      title: `Surat Sakit · ${item.employee.name}`,
+                                      subtitle: `${formatIndonesianDate(item.record.date)} · Sakit dengan surat sakit`,
+                                      reason: item.record.notes || 'Sakit dengan surat sakit',
+                                      photoUrl: item.record.sickNotePhoto!,
+                                    })
+                                  }
+                                  className="no-print inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-sky-800 bg-sky-50 border border-sky-200 rounded hover:bg-sky-100 shrink-0 cursor-pointer"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Lihat Surat</span>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
