@@ -166,8 +166,11 @@ export async function executeApiWithFallback<T>(
     const res = await requestFn();
     return await parseApiJsonResponse<T>(res);
   } catch (err) {
-    if (err instanceof BackendUnavailableError || err instanceof TypeError) {
+    if (err instanceof BackendUnavailableError) {
       clientDirectModeActive = true;
+      return fallbackFn();
+    }
+    if (err instanceof TypeError) {
       return fallbackFn();
     }
     throw err;

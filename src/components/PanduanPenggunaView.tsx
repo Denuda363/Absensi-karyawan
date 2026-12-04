@@ -199,7 +199,7 @@ const BOOK_ANCHORS: BookSectionAnchor[] = [
     fullTitle: 'Bab XII · Pengaturan & Voucher Aktivasi',
     page: '14',
     category: 'keamanan-voucher',
-    keywords: 'profil perusahaan sipa nib cabang jam shift uang makan backup json restore reset voucher aktivasi berjangka detik menit jam harian mingguan bulanan tahunan permanen masa aktif aplikasi hubungi develover kunci fitur',
+    keywords: 'profil perusahaan sipa nib cabang jam shift uang makan backup json restore reset voucher aktivasi berjangka detik menit jam harian mingguan bulanan tahunan permanen masa aktif aplikasi hubungi develover kunci fitur harga paket diskon promo beli kode aktivasi matikan kode berjalan hangus',
   },
   {
     id: 'bab-11',
@@ -207,7 +207,7 @@ const BOOK_ANCHORS: BookSectionAnchor[] = [
     fullTitle: 'Bab XIII · Penyelesaian Masalah & Kolofon',
     page: '15',
     category: 'keamanan-voucher',
-    keywords: 'troubleshooting penyelesaian masalah kendala solusi jpg whatsapp sakit obos voucher pin pdf kolofon',
+    keywords: 'troubleshooting penyelesaian masalah kendala solusi jpg whatsapp sakit obos voucher pin pdf kolofon beli kode aktivasi promo hangus permanen',
   },
 ];
 
@@ -250,6 +250,7 @@ const TOC_ENTRIES: TocEntry[] = [
   { code: '11.1', title: 'Profil Gaji, BPJS, Pembayaran via Catat Transaksi, & Slip (Gambar 11.1)', page: '13', indent: true, anchorId: 'bab-9' },
   { code: 'BAB XII', title: 'Profil Perusahaan, Pengaturan, & Voucher Aktivasi Berjangka', page: '14', anchorId: 'bab-10' },
   { code: '12.1', title: 'Shift/Uang Makan, PIN Terpisah, Voucher Fitur, & Backup (Gambar 12.1)', page: '14', indent: true, anchorId: 'bab-10' },
+  { code: '12.4', title: 'Harga Paket, Diskon/Promo, Beli Kode Aktivasi, & Mematikan Kode Berjalan', page: '14', indent: true, anchorId: 'bab-10' },
   { code: 'BAB XIII', title: 'Penyelesaian Masalah (Troubleshooting) dan Kolofon', page: '15', anchorId: 'bab-11' },
 ];
 
@@ -1573,6 +1574,13 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                 Peringatan masa aktif aplikasi tampil <strong>hanya berbentuk Pop-up</strong> secara otomatis sebelum masa berlaku voucher berakhir. Melalui menu <strong>Pengaturan &rarr; Peringatan Masa Aktif</strong>, Admin dapat mengatur ambang batas waktu (<strong>Detik</strong>, <strong>Menit</strong>, <strong>Jam</strong>, atau <strong>Hari</strong>), menulis pesan kustom, dan mengujinya lewat tombol <strong>Uji Pop-up Peringatan</strong>. Khusus <strong>Superuser</strong> dapat mengatur alamat <strong>Email</strong> dan <strong>No. WhatsApp Develover</strong> yang dapat dihubungi (melalui tab <em>Kontak Develover</em> di Brankas Superuser atau di menu Pengaturan) agar tombol chat WhatsApp dan kirim Email tampil langsung di pop-up maupun layar fitur terkunci.
               </p>
 
+              <h3 className="font-display text-sm font-bold text-slate-900 pt-1.5">
+                12.4 Harga Paket, Diskon/Promo, Beli Kode Aktivasi, &amp; Mematikan Kode Berjalan
+              </h3>
+              <p className="book-indent">
+                Pengguna dapat menekan tombol <strong>Beli Kode Aktivasi dari Develover</strong> pada layar fitur terkunci, pop-up peringatan, modal tebus voucher, atau bilah <strong>Masa Aktif</strong> untuk memilih paket durasi, memasukkan <strong>kode promo</strong>, melihat rincian diskon otomatis, lalu mengirim pesanan langsung ke WhatsApp atau Email Develover. Di sisi pengelola, <strong>Superuser</strong> dapat mengatur <strong>Harga Paket &amp; Harga Kode Aktivasi</strong>, membuat <strong>Diskon/Promo</strong>, menerbitkan voucher untuk pesanan masuk di tab <em>Pesanan</em>, serta <strong>mematikan kode aktivasi yang sedang berjalan</strong> kapan saja&mdash;bila dimatikan, sisa masa aktif langsung <strong>hangus</strong> (termasuk paket <strong>Permanen</strong>) dan pengguna wajib membeli kode aktivasi baru kembali.
+              </p>
+
               <FigureSettingsDualPin />
             </section>
           </div>
@@ -1609,10 +1617,10 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                       Muncul layar Fitur Terkunci / tidak bisa buka JPG WA atau Tema
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Fitur sedang dikunci oleh Superuser atau masa berlaku voucher sudah habis.
+                      Fitur sedang dikunci oleh Superuser, masa berlaku voucher habis, atau kode aktivasi yang berjalan telah dimatikan &amp; dihanguskan oleh Superuser (termasuk paket Permanen).
                     </td>
                     <td className="py-1.5 px-2.5">
-                      Sesuai pesan di layar (<em>&ldquo;Hubungi Develover untuk mendapatkan Kode Aktivasi&rdquo;</em>), klik tombol <strong>WhatsApp</strong> atau <strong>Email</strong> yang tersedia di layar terkunci / pop-up peringatan untuk meminta <strong>Kode Voucher Aktivasi</strong> baru lalu masukkan ke kolom aktivasi. Voucher hanya berlaku <strong>1 kali pakai</strong> sesuai masa aktif (detik/menit/jam/hari/minggu/bulan/tahun/permanen). Admin dapat mengatur ambang waktu pop-up di <strong>Pengaturan &rarr; Peringatan Masa Aktif</strong>, sedangkan kontak Email &amp; No. WhatsApp Develover diatur oleh <strong>Superuser</strong>.
+                      Sesuai pesan di layar (<em>&ldquo;Hubungi Develover untuk mendapatkan Kode Aktivasi&rdquo;</em>), klik <strong>Beli Kode Aktivasi dari Develover</strong> untuk memilih paket &amp; memakai promo, atau klik tombol <strong>WhatsApp</strong> / <strong>Email</strong> yang tersedia untuk memesan <strong>Kode Voucher Aktivasi</strong> baru lalu masukkan ke kolom aktivasi. Voucher hanya berlaku <strong>1 kali pakai</strong> sesuai masa aktif (detik/menit/jam/hari/minggu/bulan/tahun/permanen), dan jika dimatikan Superuser maka sisa waktunya langsung hangus sehingga harus membeli kode baru kembali.
                     </td>
                   </tr>
                   <tr className="bg-slate-50/70">

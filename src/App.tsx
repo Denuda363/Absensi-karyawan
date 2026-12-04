@@ -17,6 +17,7 @@ import {
   MessageCircle,
   MessageSquareMore,
   ShieldCheck,
+  ShoppingBag,
   Wallet,
   X,
 } from 'lucide-react';
@@ -93,6 +94,7 @@ import { ThemeSwitcherModal } from './components/ThemeSwitcherModal';
 import { Theme3DIcon } from './components/Theme3DIcon';
 import { SuperuserVaultModal } from './components/SuperuserVaultModal';
 import { FeatureLockGate, VoucherRedeemModal } from './components/FeatureLockGate';
+import { BuyActivationModal } from './components/BuyActivationModal';
 import {
   AppThemeId,
   getThemeDefinition,
@@ -192,10 +194,15 @@ function AppWorkspace() {
   // Hidden Superuser Feature Lock & Timed Voucher state
   const [featureAccess, setFeatureAccess] = useState<FeatureAccessSnapshot | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState<number>(0);
   const [superuserVaultOpen, setSuperuserVaultOpen] = useState<boolean>(false);
   const [redeemSubFeatureKey, setRedeemSubFeatureKey] =
     useState<LockableFeatureKey | null>(null);
   const [genericRedeemModalOpen, setGenericRedeemModalOpen] = useState<boolean>(false);
+  const [buyModalState, setBuyModalState] = useState<{
+    open: boolean;
+    preferredFeatureKey: LockableFeatureKey | null;
+  }>({ open: false, preferredFeatureKey: null });
   const [copiedPopupContact, setCopiedPopupContact] = useState<'email' | 'wa' | null>(null);
   const [warningPopupModal, setWarningPopupModal] = useState<{
     open: boolean;
@@ -290,15 +297,23 @@ function AppWorkspace() {
     }
   }, []);
 
+  const applyFeatureAccessSnapshot = useCallback((snap: FeatureAccessSnapshot) => {
+    setFeatureAccess(snap);
+    const serverMs = Date.parse(snap.serverNow);
+    if (Number.isFinite(serverMs)) {
+      setServerTimeOffsetMs(Math.round(serverMs - Date.now()));
+    }
+    setNowTick(Date.now());
+  }, []);
+
   const loadFeatureAccess = useCallback(async () => {
     try {
       const snap = await fetchFeatureAccess();
-      setFeatureAccess(snap);
-      setNowTick(Date.now());
+      applyFeatureAccessSnapshot(snap);
     } catch {
       // keep existing state when offline
     }
-  }, []);
+  }, [applyFeatureAccessSnapshot]);
 
   useEffect(() => {
     void loadData();
@@ -326,22 +341,38 @@ function AppWorkspace() {
     };
   }, [loadData, loadFeatureAccess]);
 
+  useEffect(() => {
+    const syncWhenVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadFeatureAccess();
+      }
+    };
+    const interval = window.setInterval(syncWhenVisible, 12_000);
+    window.addEventListener('focus', syncWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', syncWhenVisible);
+    };
+  }, [loadFeatureAccess]);
+
+  const syncedNowMs = nowTick + serverTimeOffsetMs;
+
   const warningSettings = useMemo(
     () => normalizeActivePeriodWarningSettings(settings.activePeriodWarning),
     [settings.activePeriodWarning]
   );
 
   const activeWarningEval = useMemo(
-    () => evaluateActivePeriodWarning(featureAccess, warningSettings, nowTick),
-    [featureAccess, warningSettings, nowTick]
+    () => evaluateActivePeriodWarning(featureAccess, warningSettings, syncedNowMs),
+    [featureAccess, warningSettings, syncedNowMs]
   );
 
   const hasTimedActiveGrant = useMemo(() => {
     if (!featureAccess?.activeUnlocks) return false;
     return Object.values(featureAccess.activeUnlocks).some(
-      (g) => g && g.unlockedUntil !== 'permanen' && isUnlockGrantActive(g, nowTick)
+      (g) => g && g.unlockedUntil !== 'permanen' && isUnlockGrantActive(g, syncedNowMs)
     );
-  }, [featureAccess, nowTick]);
+  }, [featureAccess, syncedNowMs]);
 
   useEffect(() => {
     const timer = window.setInterval(
@@ -577,13 +608,13 @@ function AppWorkspace() {
   const handleOpenThemeModal = useCallback(() => {
     if (
       !isSuperuserSession &&
-      isFeatureCurrentlyLocked('ganti-tema', featureAccess, nowTick)
+      isFeatureCurrentlyLocked('ganti-tema', featureAccess, syncedNowMs)
     ) {
       setRedeemSubFeatureKey('ganti-tema');
       return;
     }
     setThemeModalOpen(true);
-  }, [featureAccess, isSuperuserSession, nowTick]);
+  }, [featureAccess, isSuperuserSession, syncedNowMs]);
 
   const handleGuardedNavigate = useCallback(
     (nav: NavSection) => {
@@ -596,7 +627,7 @@ function AppWorkspace() {
       const lockedBySuperuser =
         !isSuperuserSession &&
         Boolean(featureKey) &&
-        isFeatureCurrentlyLocked(featureKey as LockableFeatureKey, featureAccess, nowTick);
+        isFeatureCurrentlyLocked(featureKey as LockableFeatureKey, featureAccess, syncedNowMs);
 
       if (lockedBySuperuser) {
         if (nav === 'profil-perusahaan') {
@@ -636,7 +667,7 @@ function AppWorkspace() {
       isAttendanceAdmin,
       isFinanceAdmin,
       isSuperuserSession,
-      nowTick,
+      syncedNowMs,
     ]
   );
 
@@ -647,7 +678,7 @@ function AppWorkspace() {
     isFeatureCurrentlyLocked(
       activeFeatureKey as LockableFeatureKey,
       featureAccess,
-      nowTick
+      syncedNowMs
     );
 
   const effectiveNav: NavSection =
@@ -678,7 +709,7 @@ function AppWorkspace() {
     isFeatureCurrentlyLocked(
       effectiveFeatureKey as LockableFeatureKey,
       featureAccess,
-      nowTick
+      syncedNowMs
     );
   const isCurrentLockedForUsers =
     isSuperuserSession &&
@@ -686,8 +717,8 @@ function AppWorkspace() {
     Boolean(featureAccess?.lockedFeatures?.[effectiveFeatureKey as LockableFeatureKey]);
 
   const appActiveStatus = useMemo(
-    () => getAppActiveStatusSummary(featureAccess, effectiveFeatureKey, nowTick),
-    [featureAccess, effectiveFeatureKey, nowTick]
+    () => getAppActiveStatusSummary(featureAccess, effectiveFeatureKey, syncedNowMs),
+    [featureAccess, effectiveFeatureKey, syncedNowMs]
   );
 
   useEffect(() => {
@@ -723,8 +754,8 @@ function AppWorkspace() {
   );
 
   const popupEval = useMemo(
-    () => evaluateActivePeriodWarning(featureAccess, popupEffectiveSettings, nowTick),
-    [featureAccess, popupEffectiveSettings, nowTick]
+    () => evaluateActivePeriodWarning(featureAccess, popupEffectiveSettings, syncedNowMs),
+    [featureAccess, popupEffectiveSettings, syncedNowMs]
   );
 
   const popupDeveloperContact = useMemo(
@@ -807,9 +838,16 @@ function AppWorkspace() {
           </div>
 
           <div className="shrink-0 flex items-center gap-1.5 sm:gap-2.5">
-            <div
-              title={appActiveStatus.detailLabel}
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap ${
+            <button
+              type="button"
+              onClick={() =>
+                setBuyModalState({
+                  open: true,
+                  preferredFeatureKey: effectiveFeatureKey,
+                })
+              }
+              title={`${appActiveStatus.detailLabel} — Klik untuk beli / perpanjang Kode Aktivasi`}
+              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90 ${
                 appActiveStatus.tone === 'locked'
                   ? 'bg-rose-50 border-rose-200 text-rose-800'
                   : appActiveStatus.tone === 'voucher'
@@ -823,7 +861,7 @@ function AppWorkspace() {
                 <Clock className="w-3.5 h-3.5 shrink-0" />
               )}
               <span>Masa Aktif: {appActiveStatus.shortLabel}</span>
-            </div>
+            </button>
 
             <div className="hidden sm:block">
               <RealtimeClock variant="compact" />
@@ -924,8 +962,15 @@ function AppWorkspace() {
         </header>
 
         {/* Compact Mobile / Small Tablet App Active Status Bar */}
-        <div
-          className={`md:hidden px-3 py-1.5 border-b text-[11px] font-semibold flex items-center justify-between gap-2 no-print ${
+        <button
+          type="button"
+          onClick={() =>
+            setBuyModalState({
+              open: true,
+              preferredFeatureKey: effectiveFeatureKey,
+            })
+          }
+          className={`w-full text-left md:hidden px-3 py-1.5 border-b text-[11px] font-semibold flex items-center justify-between gap-2 no-print cursor-pointer ${
             appActiveStatus.tone === 'locked'
               ? 'bg-rose-50/95 border-rose-200 text-rose-900'
               : appActiveStatus.tone === 'voucher'
@@ -944,7 +989,7 @@ function AppWorkspace() {
           <span className="font-mono font-bold tabular-nums truncate">
             {appActiveStatus.shortLabel}
           </span>
-        </div>
+        </button>
 
         {/* Main Content (includes generous safe clearance for mobile floating dock) */}
         <main className="flex-1 p-3 sm:p-5 lg:p-8 pb-[86px] lg:pb-8 max-w-[1440px] w-full mx-auto print:p-0 print:pb-0 print:max-w-none print:m-0">
@@ -984,10 +1029,12 @@ function AppWorkspace() {
               <FeatureLockGate
                 featureKey={effectiveFeatureKey}
                 featureAccess={featureAccess}
-                nowTick={nowTick}
+                nowTick={syncedNowMs}
+                onOpenBuyModal={(key) =>
+                  setBuyModalState({ open: true, preferredFeatureKey: key ?? effectiveFeatureKey })
+                }
                 onUnlocked={(next) => {
-                  setFeatureAccess(next);
-                  setNowTick(Date.now());
+                  applyFeatureAccessSnapshot(next);
                   if (
                     (effectiveNav === 'pengaturan' ||
                       effectiveNav === 'surat-peringatan') &&
@@ -1043,7 +1090,7 @@ function AppWorkspace() {
                     onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
                     canExportJpgWa={
                       isSuperuserSession ||
-                      !isFeatureCurrentlyLocked('ekspor-jpg-wa', featureAccess, nowTick)
+                      !isFeatureCurrentlyLocked('ekspor-jpg-wa', featureAccess, syncedNowMs)
                     }
                     onRequestExportJpgWaUnlock={() =>
                       setRedeemSubFeatureKey('ekspor-jpg-wa')
@@ -1147,7 +1194,7 @@ function AppWorkspace() {
                       isSuperuserSession ? () => setSuperuserVaultOpen(true) : undefined
                     }
                     featureAccess={featureAccess}
-                    nowTick={nowTick}
+                    nowTick={syncedNowMs}
                     onTestActivePeriodWarning={(draftWarning) =>
                       setWarningPopupModal({
                         open: true,
@@ -1465,12 +1512,14 @@ function AppWorkspace() {
           open={Boolean(redeemSubFeatureKey)}
           featureKey={redeemSubFeatureKey}
           featureAccess={featureAccess}
-          nowTick={nowTick}
+          nowTick={syncedNowMs}
           onClose={() => setRedeemSubFeatureKey(null)}
+          onOpenBuyModal={(key) =>
+            setBuyModalState({ open: true, preferredFeatureKey: key ?? redeemSubFeatureKey })
+          }
           onUnlocked={(next) => {
             const targetKey = redeemSubFeatureKey;
-            setFeatureAccess(next);
-            setNowTick(Date.now());
+            applyFeatureAccessSnapshot(next);
             setRedeemSubFeatureKey(null);
             if (targetKey === 'ganti-tema') {
               setThemeModalOpen(true);
@@ -1484,12 +1533,29 @@ function AppWorkspace() {
           open={genericRedeemModalOpen}
           featureKey={null}
           featureAccess={featureAccess}
-          nowTick={nowTick}
+          nowTick={syncedNowMs}
           onClose={() => setGenericRedeemModalOpen(false)}
+          onOpenBuyModal={(key) =>
+            setBuyModalState({ open: true, preferredFeatureKey: key ?? null })
+          }
           onUnlocked={(next) => {
-            setFeatureAccess(next);
-            setNowTick(Date.now());
+            applyFeatureAccessSnapshot(next);
             setGenericRedeemModalOpen(false);
+          }}
+        />
+      )}
+
+      {buyModalState.open && (
+        <BuyActivationModal
+          open={buyModalState.open}
+          featureAccess={featureAccess}
+          preferredFeatureKey={buyModalState.preferredFeatureKey}
+          onClose={() =>
+            setBuyModalState({ open: false, preferredFeatureKey: null })
+          }
+          onSwitchToRedeem={() => setGenericRedeemModalOpen(true)}
+          onFeatureAccessUpdated={(next) => {
+            applyFeatureAccessSnapshot(next);
           }}
         />
       )}
@@ -1706,6 +1772,24 @@ function AppWorkspace() {
                     Atur Peringatan
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWarningPopupModal({
+                      open: false,
+                      isPreview: false,
+                      draftWarning: null,
+                    });
+                    setBuyModalState({
+                      open: true,
+                      preferredFeatureKey: effectiveFeatureKey,
+                    });
+                  }}
+                  className="w-full sm:w-auto min-h-[42px] px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ShoppingBag className="w-3.5 h-3.5" />
+                  <span>Beli Kode Aktivasi</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {

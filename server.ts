@@ -86,6 +86,7 @@ function resolveWritableDataDir(): string {
           'finance-db-2.json',
           'activity-logs.json',
           'security-config.json',
+          'feature-access.json',
           'database-config.json',
         ]) {
           const src = path.join(BUNDLED_DATA_DIR, fname);
@@ -1656,6 +1657,9 @@ interface FeatureVoucherServer {
   usedAt?: string;
   usedBy?: string;
   unlockedUntil?: string;
+  revokedAt?: string;
+  revokedReason?: string;
+  orderId?: string;
 }
 
 interface FeatureUnlockGrantServer {
@@ -1672,6 +1676,192 @@ interface DeveloperContactConfigServer {
   note: string;
 }
 
+type ActivationDiscountTypeServer = 'none' | 'percent' | 'nominal';
+type ActivationPaymentMethodServer = 'transfer_bank' | 'qris' | 'ewallet' | 'cash';
+type ActivationOrderStatusServer = 'pending' | 'issued' | 'cancelled';
+
+interface ActivationPricingPlanServer {
+  id: string;
+  name: string;
+  description: string;
+  badge: string;
+  targetMode: 'all' | 'selected';
+  featureKeys: LockableFeatureKeyServer[];
+  durationUnit: VoucherDurationUnitServer;
+  durationValue: number;
+  basePrice: number;
+  packageDiscountType: ActivationDiscountTypeServer;
+  packageDiscountValue: number;
+  active: boolean;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+interface ActivationPromoServer {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  discountType: 'percent' | 'nominal';
+  discountValue: number;
+  minPurchase: number;
+  maxDiscount: number;
+  applicablePlanIds: string[];
+  validFrom: string;
+  validUntil: string;
+  usageLimit: number;
+  usedCount: number;
+  active: boolean;
+  isPublic: boolean;
+  updatedAt: string;
+}
+
+interface ActivationPurchaseOrderServer {
+  id: string;
+  orderCode: string;
+  planId: string;
+  planName: string;
+  durationUnit: VoucherDurationUnitServer;
+  durationValue: number;
+  durationLabel: string;
+  targetMode: 'all' | 'selected';
+  featureKeys: LockableFeatureKeyServer[];
+  basePrice: number;
+  packageDiscountAmount: number;
+  promoCode: string;
+  promoDiscountAmount: number;
+  finalPrice: number;
+  buyerName: string;
+  buyerContact: string;
+  buyerCompany: string;
+  paymentMethod: ActivationPaymentMethodServer;
+  notes: string;
+  status: ActivationOrderStatusServer;
+  createdAt: string;
+  updatedAt: string;
+  issuedVoucherId?: string;
+  issuedVoucherCode?: string;
+  issuedAt?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  claimToken?: string;
+}
+
+interface TrackedActivationOrderItemServer {
+  id: string;
+  orderCode: string;
+  planName: string;
+  durationLabel: string;
+  finalPrice: number;
+  status: ActivationOrderStatusServer;
+  createdAt: string;
+  issuedAt?: string;
+  issuedVoucherCode?: string;
+  voucherStatus?: 'active' | 'used' | 'revoked';
+  unlockedUntil?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  matchedBy?: 'token' | 'contact';
+}
+
+interface ActivationPriceQuoteServer {
+  planId: string;
+  planName: string;
+  basePrice: number;
+  packageDiscountAmount: number;
+  priceAfterPlanDiscount: number;
+  promoApplied: boolean;
+  promoCode: string;
+  promoTitle: string;
+  promoDiscountAmount: number;
+  promoError: string | null;
+  finalPrice: number;
+  totalSavings: number;
+}
+
+const DEFAULT_ACTIVATION_PRICING_PLANS_SERVER: ActivationPricingPlanServer[] = [
+  {
+    id: 'plan_harian_1',
+    name: 'Paket Harian Uji Coba',
+    description: 'Akses penuh seluruh fitur terkunci selama 1 hari (24 jam).',
+    badge: 'Hemat Harian',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'hari',
+    durationValue: 1,
+    basePrice: 15000,
+    packageDiscountType: 'none',
+    packageDiscountValue: 0,
+    active: true,
+    sortOrder: 1,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_mingguan_1',
+    name: 'Paket Mingguan',
+    description: 'Cocok untuk operasional mingguan dengan seluruh fitur terbuka penuh.',
+    badge: 'Populer',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'minggu',
+    durationValue: 1,
+    basePrice: 50000,
+    packageDiscountType: 'percent',
+    packageDiscountValue: 10,
+    active: true,
+    sortOrder: 2,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_bulanan_1',
+    name: 'Paket Bulanan Pro',
+    description: 'Akses penuh Absensi, Jadwal Shift, Rekap, SP, Keuangan, & Slip Gaji 1 bulan.',
+    badge: 'Best Value',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'bulan',
+    durationValue: 1,
+    basePrice: 150000,
+    packageDiscountType: 'nominal',
+    packageDiscountValue: 25000,
+    active: true,
+    sortOrder: 3,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_tahunan_1',
+    name: 'Paket Tahunan Bisnis',
+    description: 'Langganan 1 tahun penuh dengan penghematan maksimal untuk perusahaan.',
+    badge: 'Hemat Tahunan',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'tahun',
+    durationValue: 1,
+    basePrice: 1200000,
+    packageDiscountType: 'percent',
+    packageDiscountValue: 15,
+    active: true,
+    sortOrder: 4,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_permanen',
+    name: 'Aktivasi Permanen (Selamanya)',
+    description: 'Lisensi aktif selamanya tanpa perpanjangan berkala untuk seluruh fitur.',
+    badge: 'VIP Permanen',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'permanen',
+    durationValue: 0,
+    basePrice: 2500000,
+    packageDiscountType: 'none',
+    packageDiscountValue: 0,
+    active: true,
+    sortOrder: 5,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
 function normalizeDeveloperContactServer(raw?: unknown): DeveloperContactConfigServer {
   const src =
     raw && typeof raw === 'object' && !Array.isArray(raw)
@@ -1687,11 +1877,253 @@ function normalizeDeveloperContactServer(raw?: unknown): DeveloperContactConfigS
   };
 }
 
+function normalizePricingPlanServer(
+  raw: unknown,
+  fallbackOrder = 1
+): ActivationPricingPlanServer | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const src = raw as Partial<ActivationPricingPlanServer>;
+  const name = typeof src.name === 'string' ? src.name.trim().slice(0, 80) : '';
+  if (!name) return null;
+  const durationUnit = VALID_VOUCHER_UNITS_SERVER.includes(
+    src.durationUnit as VoucherDurationUnitServer
+  )
+    ? (src.durationUnit as VoucherDurationUnitServer)
+    : 'bulan';
+  const durationValue =
+    durationUnit === 'permanen'
+      ? 0
+      : Math.max(1, Math.min(3650, Math.round(Number(src.durationValue || 1))));
+  const targetMode: 'all' | 'selected' = src.targetMode === 'selected' ? 'selected' : 'all';
+  const featureKeys: LockableFeatureKeyServer[] =
+    targetMode === 'selected' && Array.isArray(src.featureKeys)
+      ? Array.from(
+          new Set(
+            src.featureKeys
+              .map((k) => String(k || '').trim() as LockableFeatureKeyServer)
+              .filter((k) => VALID_LOCKABLE_FEATURE_KEYS_SERVER.includes(k))
+          )
+        )
+      : [];
+  const basePrice = Math.max(0, Math.min(1_000_000_000, Math.round(Number(src.basePrice) || 0)));
+  const packageDiscountType: ActivationDiscountTypeServer =
+    src.packageDiscountType === 'percent' || src.packageDiscountType === 'nominal'
+      ? src.packageDiscountType
+      : 'none';
+  const rawDiscVal = Math.max(0, Math.round(Number(src.packageDiscountValue) || 0));
+  const packageDiscountValue =
+    packageDiscountType === 'none'
+      ? 0
+      : packageDiscountType === 'percent'
+        ? Math.min(100, rawDiscVal)
+        : Math.min(basePrice, rawDiscVal);
+
+  return {
+    id:
+      typeof src.id === 'string' && src.id.trim()
+        ? src.id.trim().slice(0, 64)
+        : `plan_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    name,
+    description:
+      typeof src.description === 'string' ? src.description.trim().slice(0, 200) : '',
+    badge: typeof src.badge === 'string' ? src.badge.trim().slice(0, 32) : '',
+    targetMode,
+    featureKeys,
+    durationUnit,
+    durationValue,
+    basePrice,
+    packageDiscountType,
+    packageDiscountValue,
+    active: typeof src.active === 'boolean' ? src.active : true,
+    sortOrder: Number.isFinite(Number(src.sortOrder))
+      ? Math.max(0, Math.round(Number(src.sortOrder)))
+      : fallbackOrder,
+    updatedAt:
+      typeof src.updatedAt === 'string' && src.updatedAt
+        ? src.updatedAt
+        : new Date().toISOString(),
+  };
+}
+
+function normalizePromoServer(raw: unknown): ActivationPromoServer | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const src = raw as Partial<ActivationPromoServer>;
+  const code = String(src.code || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+  if (!code) return null;
+  const discountType: 'percent' | 'nominal' =
+    src.discountType === 'nominal' ? 'nominal' : 'percent';
+  const rawVal = Math.max(0, Math.round(Number(src.discountValue) || 0));
+  const discountValue = discountType === 'percent' ? Math.min(100, rawVal) : rawVal;
+  return {
+    id:
+      typeof src.id === 'string' && src.id.trim()
+        ? src.id.trim().slice(0, 64)
+        : `promo_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    code,
+    title:
+      (typeof src.title === 'string' ? src.title.trim().slice(0, 80) : '') ||
+      `Promo ${code}`,
+    description:
+      typeof src.description === 'string' ? src.description.trim().slice(0, 180) : '',
+    discountType,
+    discountValue,
+    minPurchase: Math.max(0, Math.round(Number(src.minPurchase) || 0)),
+    maxDiscount: Math.max(0, Math.round(Number(src.maxDiscount) || 0)),
+    applicablePlanIds: Array.isArray(src.applicablePlanIds)
+      ? Array.from(
+          new Set(
+            src.applicablePlanIds
+              .map((id) => String(id || '').trim())
+              .filter(Boolean)
+          )
+        )
+      : [],
+    validFrom: typeof src.validFrom === 'string' ? src.validFrom.trim().slice(0, 32) : '',
+    validUntil:
+      typeof src.validUntil === 'string' ? src.validUntil.trim().slice(0, 32) : '',
+    usageLimit: Math.max(0, Math.round(Number(src.usageLimit) || 0)),
+    usedCount: Math.max(0, Math.round(Number(src.usedCount) || 0)),
+    active: typeof src.active === 'boolean' ? src.active : true,
+    isPublic: typeof src.isPublic === 'boolean' ? src.isPublic : true,
+    updatedAt:
+      typeof src.updatedAt === 'string' && src.updatedAt
+        ? src.updatedAt
+        : new Date().toISOString(),
+  };
+}
+
+function calculateActivationPriceQuoteServer(
+  plan: ActivationPricingPlanServer,
+  promo: ActivationPromoServer | null | undefined,
+  promoCodeInput: string,
+  nowMs: number = Date.now()
+): ActivationPriceQuoteServer {
+  const basePrice = Math.max(0, Math.round(Number(plan.basePrice) || 0));
+  let pkgDisc = 0;
+  if (plan.packageDiscountType === 'percent') {
+    pkgDisc = Math.round(
+      (basePrice * Math.max(0, Math.min(100, Number(plan.packageDiscountValue) || 0))) /
+        100
+    );
+  } else if (plan.packageDiscountType === 'nominal') {
+    pkgDisc = Math.max(0, Math.round(Number(plan.packageDiscountValue) || 0));
+  }
+  const packageDiscountAmount = Math.min(basePrice, Math.max(0, pkgDisc));
+  const priceAfterPlanDiscount = Math.max(0, basePrice - packageDiscountAmount);
+  const trimmedCode = String(promoCodeInput || '').trim().toUpperCase();
+
+  if (!trimmedCode) {
+    return {
+      planId: plan.id,
+      planName: plan.name,
+      basePrice,
+      packageDiscountAmount,
+      priceAfterPlanDiscount,
+      promoApplied: false,
+      promoCode: '',
+      promoTitle: '',
+      promoDiscountAmount: 0,
+      promoError: null,
+      finalPrice: priceAfterPlanDiscount,
+      totalSavings: packageDiscountAmount,
+    };
+  }
+
+  let promoError: string | null = null;
+  if (!promo) {
+    promoError = 'Kode promo tidak ditemukan.';
+  } else if (!promo.active) {
+    promoError = `Promo ${promo.code} sedang dinonaktifkan.`;
+  } else if (promo.validFrom) {
+    const fromMs = Date.parse(promo.validFrom);
+    if (Number.isFinite(fromMs) && nowMs < fromMs) {
+      promoError = `Promo ${promo.code} belum memasuki masa berlaku.`;
+    }
+  }
+  if (!promoError && promo && promo.validUntil) {
+    const endRaw = promo.validUntil.trim();
+    const untilMs = /^\d{4}-\d{2}-\d{2}$/.test(endRaw)
+      ? Date.parse(`${endRaw}T23:59:59.999Z`)
+      : Date.parse(endRaw);
+    if (Number.isFinite(untilMs) && nowMs > untilMs) {
+      promoError = `Promo ${promo.code} sudah melewati batas waktu.`;
+    }
+  }
+  if (!promoError && promo && promo.usageLimit > 0 && promo.usedCount >= promo.usageLimit) {
+    promoError = `Kuota promo ${promo.code} sudah habis.`;
+  }
+  if (
+    !promoError &&
+    promo &&
+    Array.isArray(promo.applicablePlanIds) &&
+    promo.applicablePlanIds.length > 0 &&
+    !promo.applicablePlanIds.includes(plan.id)
+  ) {
+    promoError = `Promo ${promo.code} tidak berlaku untuk paket ini.`;
+  }
+  if (!promoError && promo && promo.minPurchase > 0 && priceAfterPlanDiscount < promo.minPurchase) {
+    promoError = `Promo ${promo.code} membutuhkan minimal transaksi Rp ${promo.minPurchase.toLocaleString('id-ID')}.`;
+  }
+
+  if (promoError || !promo) {
+    return {
+      planId: plan.id,
+      planName: plan.name,
+      basePrice,
+      packageDiscountAmount,
+      priceAfterPlanDiscount,
+      promoApplied: false,
+      promoCode: trimmedCode,
+      promoTitle: '',
+      promoDiscountAmount: 0,
+      promoError: promoError || 'Kode promo tidak valid.',
+      finalPrice: priceAfterPlanDiscount,
+      totalSavings: packageDiscountAmount,
+    };
+  }
+
+  let promoDisc = 0;
+  if (promo.discountType === 'percent') {
+    promoDisc = Math.round(
+      (priceAfterPlanDiscount * Math.max(0, Math.min(100, Number(promo.discountValue) || 0))) /
+        100
+    );
+    if (promo.maxDiscount > 0) {
+      promoDisc = Math.min(promoDisc, Math.round(promo.maxDiscount));
+    }
+  } else {
+    promoDisc = Math.max(0, Math.round(Number(promo.discountValue) || 0));
+  }
+  const promoDiscountAmount = Math.min(priceAfterPlanDiscount, Math.max(0, promoDisc));
+  const finalPrice = Math.max(0, priceAfterPlanDiscount - promoDiscountAmount);
+  return {
+    planId: plan.id,
+    planName: plan.name,
+    basePrice,
+    packageDiscountAmount,
+    priceAfterPlanDiscount,
+    promoApplied: promoDiscountAmount > 0 || promo.discountValue === 0,
+    promoCode: promo.code,
+    promoTitle: promo.title,
+    promoDiscountAmount,
+    promoError: null,
+    finalPrice,
+    totalSavings: packageDiscountAmount + promoDiscountAmount,
+  };
+}
+
 interface FeatureAccessDatabaseServer {
   lockedFeatures: Partial<Record<LockableFeatureKeyServer, boolean>>;
   activeUnlocks: Record<string, FeatureUnlockGrantServer>;
   vouchers: FeatureVoucherServer[];
   developerContact: DeveloperContactConfigServer;
+  pricingPlans: ActivationPricingPlanServer[];
+  promos: ActivationPromoServer[];
+  purchaseOrders: ActivationPurchaseOrderServer[];
   updatedAt: string;
 }
 
@@ -1701,7 +2133,10 @@ function buildDefaultFeatureAccessDb(): FeatureAccessDatabaseServer {
     activeUnlocks: {},
     vouchers: [],
     developerContact: { email: '', whatsapp: '', note: '' },
-    updatedAt: new Date().toISOString(),
+    pricingPlans: DEFAULT_ACTIVATION_PRICING_PLANS_SERVER.map((p) => ({ ...p })),
+    promos: [],
+    purchaseOrders: [],
+    updatedAt: '1970-01-01T00:00:00.000Z',
   };
 }
 
@@ -1809,6 +2244,61 @@ function pruneExpiredFeatureUnlocks(
   };
 }
 
+function normalizeFeatureAccessDbServer(
+  parsed: Partial<FeatureAccessDatabaseServer>,
+  nowMs: number = Date.now()
+): { db: FeatureAccessDatabaseServer; changed: boolean } {
+  const cleanLocks: Partial<Record<LockableFeatureKeyServer, boolean>> = {};
+  if (parsed.lockedFeatures && typeof parsed.lockedFeatures === 'object') {
+    for (const k of VALID_LOCKABLE_FEATURE_KEYS_SERVER) {
+      if (parsed.lockedFeatures[k] === true) {
+        cleanLocks[k] = true;
+      }
+    }
+  }
+  const cleanVouchers: FeatureVoucherServer[] = Array.isArray(parsed.vouchers)
+    ? parsed.vouchers
+        .filter((v): v is FeatureVoucherServer => Boolean(v && typeof v === 'object' && v.code))
+        .slice(0, 1000)
+    : [];
+  const cleanPlans: ActivationPricingPlanServer[] = Array.isArray(parsed.pricingPlans)
+    ? parsed.pricingPlans
+        .map((p, i) => normalizePricingPlanServer(p, i + 1))
+        .filter((p): p is ActivationPricingPlanServer => Boolean(p))
+        .sort((a, b) => a.sortOrder - b.sortOrder)
+    : DEFAULT_ACTIVATION_PRICING_PLANS_SERVER.map((p) => ({ ...p }));
+  const cleanPromos: ActivationPromoServer[] = Array.isArray(parsed.promos)
+    ? parsed.promos
+        .map((p) => normalizePromoServer(p))
+        .filter((p): p is ActivationPromoServer => Boolean(p))
+    : [];
+  const cleanOrders: ActivationPurchaseOrderServer[] = Array.isArray(parsed.purchaseOrders)
+    ? parsed.purchaseOrders
+        .filter(
+          (o): o is ActivationPurchaseOrderServer =>
+            Boolean(o && typeof o === 'object' && o.id && o.orderCode)
+        )
+        .slice(0, 500)
+    : [];
+  const baseDb: FeatureAccessDatabaseServer = {
+    lockedFeatures: cleanLocks,
+    activeUnlocks:
+      parsed.activeUnlocks && typeof parsed.activeUnlocks === 'object'
+        ? parsed.activeUnlocks
+        : {},
+    vouchers: cleanVouchers,
+    developerContact: normalizeDeveloperContactServer(parsed.developerContact),
+    pricingPlans: cleanPlans,
+    promos: cleanPromos,
+    purchaseOrders: cleanOrders,
+    updatedAt:
+      typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim()
+        ? parsed.updatedAt
+        : new Date(nowMs).toISOString(),
+  };
+  return pruneExpiredFeatureUnlocks(baseDb, nowMs);
+}
+
 function readFeatureAccessDb(): FeatureAccessDatabaseServer {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -1821,34 +2311,11 @@ function readFeatureAccessDb(): FeatureAccessDatabaseServer {
   try {
     const raw = fs.readFileSync(FEATURE_ACCESS_FILE, 'utf-8');
     const parsed = JSON.parse(raw) as Partial<FeatureAccessDatabaseServer>;
-    const cleanLocks: Partial<Record<LockableFeatureKeyServer, boolean>> = {};
-    if (parsed.lockedFeatures && typeof parsed.lockedFeatures === 'object') {
-      for (const k of VALID_LOCKABLE_FEATURE_KEYS_SERVER) {
-        if (parsed.lockedFeatures[k] === true) {
-          cleanLocks[k] = true;
-        }
-      }
+    const normalized = normalizeFeatureAccessDbServer(parsed);
+    if (normalized.changed) {
+      fs.writeFileSync(FEATURE_ACCESS_FILE, JSON.stringify(normalized.db, null, 2), 'utf-8');
     }
-    const cleanVouchers: FeatureVoucherServer[] = Array.isArray(parsed.vouchers)
-      ? parsed.vouchers
-          .filter((v): v is FeatureVoucherServer => Boolean(v && typeof v === 'object' && v.code))
-          .slice(0, 1000)
-      : [];
-    const baseDb: FeatureAccessDatabaseServer = {
-      lockedFeatures: cleanLocks,
-      activeUnlocks:
-        parsed.activeUnlocks && typeof parsed.activeUnlocks === 'object'
-          ? parsed.activeUnlocks
-          : {},
-      vouchers: cleanVouchers,
-      developerContact: normalizeDeveloperContactServer(parsed.developerContact),
-      updatedAt: parsed.updatedAt || new Date().toISOString(),
-    };
-    const pruned = pruneExpiredFeatureUnlocks(baseDb);
-    if (pruned.changed) {
-      fs.writeFileSync(FEATURE_ACCESS_FILE, JSON.stringify(pruned.db, null, 2), 'utf-8');
-    }
-    return pruned.db;
+    return normalized.db;
   } catch {
     const init = buildDefaultFeatureAccessDb();
     fs.writeFileSync(FEATURE_ACCESS_FILE, JSON.stringify(init, null, 2), 'utf-8');
@@ -1856,18 +2323,126 @@ function readFeatureAccessDb(): FeatureAccessDatabaseServer {
   }
 }
 
-function writeFeatureAccessDb(data: FeatureAccessDatabaseServer): void {
+function buildPublicFeatureAccessPayload(db: FeatureAccessDatabaseServer) {
+  const nowMs = Date.now();
+  const publicPlans = [...db.pricingPlans]
+    .filter((p) => p.active)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const publicPromos = db.promos.filter((promo) => {
+    if (!promo.active || !promo.isPublic) return false;
+    if (promo.usageLimit > 0 && promo.usedCount >= promo.usageLimit) return false;
+    if (promo.validUntil) {
+      const endRaw = promo.validUntil.trim();
+      const untilMs = /^\d{4}-\d{2}-\d{2}$/.test(endRaw)
+        ? Date.parse(`${endRaw}T23:59:59.999Z`)
+        : Date.parse(endRaw);
+      if (Number.isFinite(untilMs) && nowMs > untilMs) return false;
+    }
+    return true;
+  });
+  return {
+    lockedFeatures: db.lockedFeatures,
+    activeUnlocks: db.activeUnlocks,
+    developerContact: normalizeDeveloperContactServer(db.developerContact),
+    pricingPlans: publicPlans,
+    promos: publicPromos,
+    updatedAt: db.updatedAt,
+    serverNow: new Date(nowMs).toISOString(),
+  };
+}
+
+function sanitizeOrdersForSuperuser(
+  orders: ActivationPurchaseOrderServer[]
+): Omit<ActivationPurchaseOrderServer, 'claimToken'>[] {
+  return orders.map(({ claimToken: _claimToken, ...rest }) => rest);
+}
+
+function buildSuperuserFeatureControlsPayload(db: FeatureAccessDatabaseServer) {
+  return {
+    lockedFeatures: db.lockedFeatures,
+    activeUnlocks: db.activeUnlocks,
+    vouchers: db.vouchers,
+    developerContact: normalizeDeveloperContactServer(db.developerContact),
+    pricingPlans: [...db.pricingPlans].sort((a, b) => a.sortOrder - b.sortOrder),
+    promos: db.promos,
+    purchaseOrders: sanitizeOrdersForSuperuser(db.purchaseOrders),
+    updatedAt: db.updatedAt,
+    serverNow: new Date().toISOString(),
+  };
+}
+
+function writeFeatureAccessDb(
+  data: FeatureAccessDatabaseServer,
+  opts?: { preserveUpdatedAt?: boolean; silentRealtime?: boolean }
+): FeatureAccessDatabaseServer {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   const toSave: FeatureAccessDatabaseServer = {
     ...data,
-    updatedAt: new Date().toISOString(),
+    updatedAt: opts?.preserveUpdatedAt && data.updatedAt ? data.updatedAt : new Date().toISOString(),
   };
   fs.writeFileSync(FEATURE_ACCESS_FILE, JSON.stringify(toSave, null, 2), 'utf-8');
-  if (!isBootHydratingSupabase) {
+  if (!isBootHydratingSupabase && !opts?.silentRealtime) {
+    markSupabaseWriteActivity('security');
+    queueSupabaseSync('security');
     broadcastRealtimeEvent('security', 'feature_access_write');
   }
+  return toSave;
+}
+
+function normalizeContactMatchServer(raw: unknown): { lower: string; digits: string } {
+  const lower = String(raw || '').trim().toLowerCase();
+  let digits = lower.replace(/\D/g, '');
+  if (digits.startsWith('62') && digits.length >= 10) {
+    digits = `0${digits.slice(2)}`;
+  }
+  return { lower, digits };
+}
+
+function doesOrderContactMatchServer(orderContact: string, inputContact: string): boolean {
+  const a = normalizeContactMatchServer(orderContact);
+  const b = normalizeContactMatchServer(inputContact);
+  if (!a.lower || !b.lower) return false;
+  if (a.lower === b.lower && b.lower.length >= 5) return true;
+  if (a.digits.length >= 8 && b.digits.length >= 8 && a.digits === b.digits) return true;
+  return false;
+}
+
+function verifyClaimTokenMatchServer(storedToken: unknown, inputToken: unknown): boolean {
+  const a = typeof storedToken === 'string' ? storedToken.trim() : '';
+  const b = typeof inputToken === 'string' ? inputToken.trim() : '';
+  if (a.length < 16 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(a, 'utf-8'), Buffer.from(b, 'utf-8'));
+}
+
+function buildTrackedOrderItemServer(
+  order: ActivationPurchaseOrderServer,
+  vouchers: FeatureVoucherServer[],
+  matchedBy: 'token' | 'contact'
+): TrackedActivationOrderItemServer {
+  const targetCodeNorm = normalizeVoucherCodeServer(order.issuedVoucherCode);
+  const voucher = vouchers.find(
+    (v) =>
+      (order.issuedVoucherId && v.id === order.issuedVoucherId) ||
+      (targetCodeNorm && normalizeVoucherCodeServer(v.code) === targetCodeNorm)
+  );
+  return {
+    id: order.id,
+    orderCode: order.orderCode,
+    planName: order.planName,
+    durationLabel: order.durationLabel,
+    finalPrice: order.finalPrice,
+    status: order.status,
+    createdAt: order.createdAt,
+    issuedAt: order.issuedAt,
+    issuedVoucherCode: order.issuedVoucherCode,
+    voucherStatus: voucher?.status,
+    unlockedUntil: voucher?.unlockedUntil,
+    cancelledAt: order.cancelledAt,
+    cancelReason: order.cancelReason,
+    matchedBy,
+  };
 }
 
 function verifySuperuserPin(pin: string): boolean {
@@ -3161,7 +3736,11 @@ async function syncSecurityModuleToSupabase(cfg?: DatabaseConnectionConfigData):
   if (res.error) {
     return { synced: [], failed: [{ tableName: 'security_config', error: res.error }] };
   }
-  return { synced: [{ tableName: 'security_config', rowCount: res.rowCount }], failed: [] };
+  const faRes = await syncFeatureAccessModuleToSupabase(activeCfg);
+  return {
+    synced: [{ tableName: 'security_config', rowCount: res.rowCount }, ...faRes.synced],
+    failed: [...faRes.failed],
+  };
 }
 
 let isBootHydratingSupabase = false;
@@ -3178,6 +3757,8 @@ const lastScopePullAt: Record<'attendance' | 'payroll' | 'finance', number> = {
   finance: 0,
 };
 const inFlightScopePulls: Partial<Record<'attendance' | 'payroll' | 'finance', Promise<void>>> = {};
+let lastFeatureAccessPullAt = 0;
+let inFlightFeatureAccessPull: Promise<void> | null = null;
 let activeSupabaseDeleteCount = 0;
 const pendingSupabaseScopes = new Set<'attendance' | 'payroll' | 'finance' | 'security'>();
 let supabaseSyncTimer: NodeJS.Timeout | null = null;
@@ -3233,6 +3814,148 @@ function canonicalFinanceSignature(db: FinanceDatabaseSchema): string {
     transactions: [...db.transactions].sort((a, b) => a.id.localeCompare(b.id)),
     transfers: [...db.transfers].sort((a, b) => a.id.localeCompare(b.id)),
   });
+}
+
+function canonicalFeatureAccessSignature(db: FeatureAccessDatabaseServer): string {
+  return JSON.stringify({
+    lockedFeatures: db.lockedFeatures,
+    activeUnlocks: db.activeUnlocks,
+    vouchers: db.vouchers,
+    developerContact: db.developerContact,
+    pricingPlans: db.pricingPlans,
+    promos: db.promos,
+    purchaseOrders: db.purchaseOrders,
+  });
+}
+
+async function syncFeatureAccessModuleToSupabase(cfg?: DatabaseConnectionConfigData): Promise<{
+  synced: { tableName: string; rowCount: number }[];
+  failed: { tableName: string; error: string }[];
+}> {
+  const activeCfg = cfg || readDatabaseConfig();
+  if (
+    activeCfg.engine !== 'supabase' ||
+    !activeCfg.supabaseUrl ||
+    !getEffectiveSupabaseApiKey(activeCfg)
+  ) {
+    return { synced: [], failed: [] };
+  }
+  const sb = getSupabaseClientForConfig(activeCfg);
+  const db = readFeatureAccessDb();
+  markSupabaseWriteActivity('security');
+  const res = await upsertRowsSupabase(sb, 'app_settings', [
+    {
+      id: 'feature_access_v1',
+      company_name: 'FEATURE_ACCESS_V1',
+      company_subtitle: 'SYSTEM_FEATURE_ACCESS',
+      late_deduction_per_minute: 0,
+      shifts: [],
+      company_profile: db,
+      updated_at: db.updatedAt || new Date().toISOString(),
+    },
+  ]);
+  markSupabaseWriteActivity('security');
+  if (res.error) {
+    return {
+      synced: [],
+      failed: [{ tableName: 'app_settings(feature_access_v1)', error: res.error }],
+    };
+  }
+  return {
+    synced: [{ tableName: 'app_settings(feature_access_v1)', rowCount: res.rowCount }],
+    failed: [],
+  };
+}
+
+async function pullFeatureAccessFromSupabase(cfg: DatabaseConnectionConfigData): Promise<boolean> {
+  const sb = getSupabaseClientForConfig(cfg);
+  const res = await sb
+    .from('app_settings')
+    .select('id, company_profile, updated_at')
+    .eq('id', 'feature_access_v1')
+    .limit(1);
+  if (res.error) {
+    return false;
+  }
+  const rows = res.data || [];
+  if (rows.length === 0) {
+    const localDb = readFeatureAccessDb();
+    const hasLocalContent =
+      Object.keys(localDb.lockedFeatures || {}).length > 0 ||
+      Object.keys(localDb.activeUnlocks || {}).length > 0 ||
+      localDb.vouchers.length > 0 ||
+      localDb.purchaseOrders.length > 0 ||
+      localDb.promos.length > 0 ||
+      Boolean(localDb.developerContact.email || localDb.developerContact.whatsapp);
+    if (hasLocalContent) {
+      await syncFeatureAccessModuleToSupabase(cfg);
+    }
+    return false;
+  }
+  const row = rows[0] as Record<string, unknown>;
+  const rawProfile = row.company_profile;
+  if (!rawProfile || typeof rawProfile !== 'object') {
+    return false;
+  }
+  const normalized = normalizeFeatureAccessDbServer(
+    rawProfile as Partial<FeatureAccessDatabaseServer>
+  );
+  const prevDb = readFeatureAccessDb();
+  if (canonicalFeatureAccessSignature(prevDb) !== canonicalFeatureAccessSignature(normalized.db)) {
+    const prevBoot = isBootHydratingSupabase;
+    isBootHydratingSupabase = true;
+    try {
+      writeFeatureAccessDb(normalized.db, { preserveUpdatedAt: true, silentRealtime: true });
+    } finally {
+      isBootHydratingSupabase = prevBoot;
+    }
+    return true;
+  }
+  return false;
+}
+
+async function ensureFeatureAccessFreshFromSupabase(
+  maxAgeMs: number = 900,
+  bypassCooldown: boolean = false
+): Promise<void> {
+  const cfg = readDatabaseConfig();
+  if (cfg.engine !== 'supabase' || !cfg.supabaseUrl || !getEffectiveSupabaseApiKey(cfg)) {
+    return;
+  }
+  if (
+    pendingSupabaseScopes.has('security') ||
+    activeSupabaseDeleteCount > 0 ||
+    (!bypassCooldown && Date.now() - lastScopeWriteAt.security < 1500)
+  ) {
+    return;
+  }
+  if (!bypassCooldown && Date.now() - lastFeatureAccessPullAt < maxAgeMs) {
+    return;
+  }
+  if (inFlightFeatureAccessPull) {
+    await inFlightFeatureAccessPull;
+    return;
+  }
+  let run: Promise<void> | null = null;
+  run = (async () => {
+    try {
+      await Promise.race([
+        (async () => {
+          await pullFeatureAccessFromSupabase(cfg);
+          lastFeatureAccessPullAt = Date.now();
+        })(),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    } catch {
+      // Non-blocking fallback to local mirror when offline or timed out
+    } finally {
+      if (run && inFlightFeatureAccessPull === run) {
+        inFlightFeatureAccessPull = null;
+      }
+    }
+  })();
+  inFlightFeatureAccessPull = run;
+  await run;
 }
 
 function queueSupabaseSync(scope: 'attendance' | 'payroll' | 'finance' | 'security'): void {
@@ -3789,6 +4512,7 @@ async function syncRemoteChangesFromSupabase(triggerLabel: string): Promise<void
     canonicalFinanceSignature(readFinanceDb('akun_1')) +
     canonicalFinanceSignature(readFinanceDb('akun_2'));
   const prevSecJson = JSON.stringify(readSecurityConfig());
+  const prevFaSig = canonicalFeatureAccessSignature(readFeatureAccessDb());
 
   try {
     await pullAllSupabaseToLocal();
@@ -3802,11 +4526,13 @@ async function syncRemoteChangesFromSupabase(triggerLabel: string): Promise<void
     canonicalFinanceSignature(readFinanceDb('akun_1')) +
     canonicalFinanceSignature(readFinanceDb('akun_2'));
   const nextSecJson = JSON.stringify(readSecurityConfig());
+  const nextFaSig = canonicalFeatureAccessSignature(readFeatureAccessDb());
 
   const now = Date.now();
   lastScopePullAt.attendance = now;
   lastScopePullAt.payroll = now;
   lastScopePullAt.finance = now;
+  lastFeatureAccessPullAt = now;
 
   if (prevAttSig !== nextAttSig) {
     broadcastRealtimeEvent('attendance', triggerLabel);
@@ -3817,7 +4543,7 @@ async function syncRemoteChangesFromSupabase(triggerLabel: string): Promise<void
   if (prevFinSig !== nextFinSig) {
     broadcastRealtimeEvent('finance', triggerLabel);
   }
-  if (prevSecJson !== nextSecJson) {
+  if (prevSecJson !== nextSecJson || prevFaSig !== nextFaSig) {
     broadcastRealtimeEvent('security', triggerLabel);
   }
 }
@@ -4469,6 +5195,13 @@ async function pullAllSupabaseToLocal(): Promise<{
           }
         }
       }
+    }
+
+    // 5. Feature Access & Activation State (app_settings row id = feature_access_v1)
+    try {
+      await pullFeatureAccessFromSupabase(cfg);
+    } catch {
+      // Keep local feature access cache intact if pull fails
     }
     } finally {
       isBootHydratingSupabase = false;
@@ -6503,6 +7236,7 @@ async function startServer() {
           ...faDb,
           developerContact: nextContact,
         });
+        void syncFeatureAccessModuleToSupabase();
       }
     }
     const settingsChanges = computeFieldDiff(
@@ -11143,28 +11877,20 @@ async function startServer() {
   });
 
   // Feature Lock & Single-Use Timed Voucher Endpoints
-  app.get('/api/feature-access', (_req, res) => {
+  app.get('/api/feature-access', async (_req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(850, false);
     const db = readFeatureAccessDb();
-    res.json({
-      lockedFeatures: db.lockedFeatures,
-      activeUnlocks: db.activeUnlocks,
-      developerContact: normalizeDeveloperContactServer(db.developerContact),
-      serverNow: new Date().toISOString(),
-    });
+    res.json(buildPublicFeatureAccessPayload(db));
   });
 
-  app.get('/api/superuser/feature-controls', requireSuperuserAuth, (_req, res) => {
+  app.get('/api/superuser/feature-controls', requireSuperuserAuth, async (_req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
     const db = readFeatureAccessDb();
-    res.json({
-      lockedFeatures: db.lockedFeatures,
-      activeUnlocks: db.activeUnlocks,
-      vouchers: db.vouchers,
-      developerContact: normalizeDeveloperContactServer(db.developerContact),
-      serverNow: new Date().toISOString(),
-    });
+    res.json(buildSuperuserFeatureControlsPayload(db));
   });
 
-  app.post('/api/superuser/developer-contacts', requireSuperuserAuth, (req, res) => {
+  app.post('/api/superuser/developer-contacts', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
     const body = (req.body || {}) as {
       email?: unknown;
       whatsapp?: unknown;
@@ -11181,6 +11907,7 @@ async function startServer() {
       developerContact: nextContact,
     };
     writeFeatureAccessDb(updatedFa);
+    await syncFeatureAccessModuleToSupabase();
 
     const appDb = readDb();
     const nextWarning = normalizeActivePeriodWarningServer({
@@ -11217,7 +11944,576 @@ async function startServer() {
     });
   });
 
-  app.post('/api/superuser/feature-locks', requireSuperuserAuth, (req, res) => {
+  app.post('/api/superuser/pricing-plans', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
+    const body = (req.body || {}) as Partial<ActivationPricingPlanServer>;
+    const db = readFeatureAccessDb();
+    const existingIdx = body.id
+      ? db.pricingPlans.findIndex((p) => p.id === String(body.id).trim())
+      : -1;
+    const normalized = normalizePricingPlanServer(
+      {
+        ...body,
+        id:
+          existingIdx !== -1
+            ? db.pricingPlans[existingIdx].id
+            : body.id || `plan_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        updatedAt: new Date().toISOString(),
+      },
+      db.pricingPlans.length + 1
+    );
+    if (!normalized) {
+      res.status(400).json({ error: 'Nama paket aktivasi dan detail harga harus valid.' });
+      return;
+    }
+    if (normalized.targetMode === 'selected' && normalized.featureKeys.length === 0) {
+      res.status(400).json({
+        error: 'Pilih minimal 1 fitur target untuk paket fitur tertentu, atau pilih Semua Fitur Terkunci.',
+      });
+      return;
+    }
+
+    const nextPlans = [...db.pricingPlans];
+    if (existingIdx !== -1) {
+      nextPlans[existingIdx] = normalized;
+    } else {
+      nextPlans.push(normalized);
+    }
+    nextPlans.sort((a, b) => a.sortOrder - b.sortOrder);
+
+    const updated: FeatureAccessDatabaseServer = {
+      ...db,
+      pricingPlans: nextPlans,
+    };
+    writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
+    appendActivityLog(req, {
+      category: 'pengaturan',
+      action:
+        existingIdx !== -1
+          ? 'superuser_pricing_plan_updated'
+          : 'superuser_pricing_plan_created',
+      summary: `Superuser ${existingIdx !== -1 ? 'memperbarui' : 'menambah'} paket harga aktivasi "${normalized.name}" (Rp ${normalized.basePrice.toLocaleString('id-ID')}).`,
+      severity: 'info',
+      entityType: 'activation_pricing_plan',
+      entityId: normalized.id,
+      entityLabel: normalized.name,
+      statusCode: 200,
+    });
+    res.json({
+      ok: true,
+      plan: normalized,
+      pricingPlans: updated.pricingPlans,
+      serverNow: new Date().toISOString(),
+    });
+  });
+
+  app.delete('/api/superuser/pricing-plans/:id', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
+    const { id } = req.params;
+    const db = readFeatureAccessDb();
+    const target = db.pricingPlans.find((p) => p.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Paket harga aktivasi tidak ditemukan.' });
+      return;
+    }
+    const nextPlans = db.pricingPlans.filter((p) => p.id !== id);
+    const updated: FeatureAccessDatabaseServer = {
+      ...db,
+      pricingPlans: nextPlans,
+    };
+    writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
+    appendActivityLog(req, {
+      category: 'pengaturan',
+      action: 'superuser_pricing_plan_deleted',
+      summary: `Superuser menghapus paket harga aktivasi "${target.name}".`,
+      severity: 'warning',
+      entityType: 'activation_pricing_plan',
+      entityId: target.id,
+      entityLabel: target.name,
+      statusCode: 200,
+    });
+    res.json({
+      ok: true,
+      pricingPlans: updated.pricingPlans,
+      serverNow: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/superuser/promos', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
+    const body = (req.body || {}) as Partial<ActivationPromoServer>;
+    const db = readFeatureAccessDb();
+    const existingIdx = body.id
+      ? db.promos.findIndex((p) => p.id === String(body.id).trim())
+      : -1;
+    const normalized = normalizePromoServer({
+      ...body,
+      id:
+        existingIdx !== -1
+          ? db.promos[existingIdx].id
+          : body.id || `promo_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      usedCount:
+        existingIdx !== -1
+          ? db.promos[existingIdx].usedCount
+          : Number(body.usedCount) || 0,
+      updatedAt: new Date().toISOString(),
+    });
+    if (!normalized) {
+      res.status(400).json({ error: 'Kode promo harus diisi (huruf/angka tanpa spasi).' });
+      return;
+    }
+    const duplicate = db.promos.find(
+      (p) => p.code === normalized.code && p.id !== normalized.id
+    );
+    if (duplicate) {
+      res.status(409).json({ error: `Kode promo ${normalized.code} sudah digunakan.` });
+      return;
+    }
+
+    const nextPromos = [...db.promos];
+    if (existingIdx !== -1) {
+      nextPromos[existingIdx] = normalized;
+    } else {
+      nextPromos.unshift(normalized);
+    }
+    const updated: FeatureAccessDatabaseServer = {
+      ...db,
+      promos: nextPromos,
+    };
+    writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
+    appendActivityLog(req, {
+      category: 'pengaturan',
+      action: existingIdx !== -1 ? 'superuser_promo_updated' : 'superuser_promo_created',
+      summary: `Superuser ${existingIdx !== -1 ? 'memperbarui' : 'menambah'} promo diskon ${normalized.code} (${normalized.discountType === 'percent' ? `${normalized.discountValue}%` : `Rp ${normalized.discountValue.toLocaleString('id-ID')}`}).`,
+      severity: 'info',
+      entityType: 'activation_promo',
+      entityId: normalized.id,
+      entityLabel: normalized.code,
+      statusCode: 200,
+    });
+    res.json({
+      ok: true,
+      promo: normalized,
+      promos: updated.promos,
+      serverNow: new Date().toISOString(),
+    });
+  });
+
+  app.delete('/api/superuser/promos/:id', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
+    const { id } = req.params;
+    const db = readFeatureAccessDb();
+    const target = db.promos.find((p) => p.id === id);
+    if (!target) {
+      res.status(404).json({ error: 'Kode promo tidak ditemukan.' });
+      return;
+    }
+    const nextPromos = db.promos.filter((p) => p.id !== id);
+    const updated: FeatureAccessDatabaseServer = {
+      ...db,
+      promos: nextPromos,
+    };
+    writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
+    appendActivityLog(req, {
+      category: 'pengaturan',
+      action: 'superuser_promo_deleted',
+      summary: `Superuser menghapus promo diskon ${target.code}.`,
+      severity: 'warning',
+      entityType: 'activation_promo',
+      entityId: target.id,
+      entityLabel: target.code,
+      statusCode: 200,
+    });
+    res.json({
+      ok: true,
+      promos: updated.promos,
+      serverNow: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/activation-orders/quote', async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(850, false);
+    const body = (req.body || {}) as { planId?: unknown; promoCode?: unknown };
+    const planId = String(body.planId || '').trim();
+    const promoCodeInput = String(body.promoCode || '').trim().toUpperCase();
+    const db = readFeatureAccessDb();
+    const plan = db.pricingPlans.find((p) => p.id === planId && p.active);
+    if (!plan) {
+      res.status(404).json({ error: 'Paket aktivasi tidak ditemukan atau sedang nonaktif.' });
+      return;
+    }
+    const promo = promoCodeInput
+      ? db.promos.find((p) => p.code.toUpperCase() === promoCodeInput)
+      : null;
+    const quote = calculateActivationPriceQuoteServer(plan, promo, promoCodeInput);
+    res.json({
+      ok: true,
+      quote,
+      serverNow: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/activation-orders/track', async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
+    const body = (req.body || {}) as {
+      items?: { orderCode?: unknown; claimToken?: unknown }[];
+      lookup?: { orderCode?: unknown; buyerContact?: unknown };
+    };
+    const db = readFeatureAccessDb();
+    const matchedMap = new Map<string, TrackedActivationOrderItemServer>();
+
+    if (Array.isArray(body.items)) {
+      for (const rawItem of body.items.slice(0, 30)) {
+        if (!rawItem || typeof rawItem !== 'object') continue;
+        const orderCode = String(rawItem.orderCode || '').trim().toUpperCase();
+        const claimToken = String(rawItem.claimToken || '').trim();
+        if (!orderCode || !claimToken) continue;
+        const order = db.purchaseOrders.find(
+          (o) => o.orderCode.toUpperCase() === orderCode
+        );
+        if (!order || !verifyClaimTokenMatchServer(order.claimToken, claimToken)) {
+          continue;
+        }
+        matchedMap.set(
+          order.id,
+          buildTrackedOrderItemServer(order, db.vouchers, 'token')
+        );
+      }
+    }
+
+    let lookupError: string | null = null;
+    if (body.lookup && typeof body.lookup === 'object') {
+      const lookupCode = String(body.lookup.orderCode || '').trim().toUpperCase();
+      const lookupContact = String(body.lookup.buyerContact || '').trim();
+      if (lookupCode || lookupContact) {
+        if (!lookupCode || !lookupContact) {
+          lookupError = 'Masukkan Kode Pesanan dan No. WhatsApp/Email pemesan secara lengkap.';
+        } else {
+          const order = db.purchaseOrders.find(
+            (o) =>
+              o.orderCode.toUpperCase() === lookupCode &&
+              doesOrderContactMatchServer(o.buyerContact, lookupContact)
+          );
+          if (!order) {
+            lookupError = 'Pesanan tidak ditemukan atau No. WhatsApp/Email pemesan tidak cocok.';
+          } else {
+            matchedMap.set(
+              order.id,
+              buildTrackedOrderItemServer(order, db.vouchers, 'contact')
+            );
+          }
+        }
+      }
+    }
+
+    const orders = Array.from(matchedMap.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
+    res.json({
+      ok: true,
+      orders,
+      lookupError,
+      serverNow: new Date().toISOString(),
+    });
+  });
+
+  app.post('/api/activation-orders', async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
+    const body = (req.body || {}) as {
+      planId?: unknown;
+      promoCode?: unknown;
+      buyerName?: unknown;
+      buyerContact?: unknown;
+      buyerCompany?: unknown;
+      paymentMethod?: unknown;
+      notes?: unknown;
+    };
+    const planId = String(body.planId || '').trim();
+    const promoCodeInput = String(body.promoCode || '').trim().toUpperCase();
+    const buyerName = String(body.buyerName || '').trim().slice(0, 80);
+    const buyerContact = String(body.buyerContact || '').trim().slice(0, 80);
+    const buyerCompany = String(body.buyerCompany || '').trim().slice(0, 80);
+    const notes = String(body.notes || '').trim().slice(0, 240);
+    const validMethods: ActivationPaymentMethodServer[] = [
+      'transfer_bank',
+      'qris',
+      'ewallet',
+      'cash',
+    ];
+    const paymentMethod: ActivationPaymentMethodServer = validMethods.includes(
+      body.paymentMethod as ActivationPaymentMethodServer
+    )
+      ? (body.paymentMethod as ActivationPaymentMethodServer)
+      : 'transfer_bank';
+
+    if (!buyerName || !buyerContact) {
+      res.status(400).json({ error: 'Nama pemesan dan nomor WhatsApp / Email wajib diisi.' });
+      return;
+    }
+
+    const db = readFeatureAccessDb();
+    const plan = db.pricingPlans.find((p) => p.id === planId && p.active);
+    if (!plan) {
+      res.status(404).json({ error: 'Paket aktivasi tidak ditemukan atau sedang nonaktif.' });
+      return;
+    }
+
+    const promoIdx = promoCodeInput
+      ? db.promos.findIndex((p) => p.code.toUpperCase() === promoCodeInput)
+      : -1;
+    const promo = promoIdx !== -1 ? db.promos[promoIdx] : null;
+    const quote = calculateActivationPriceQuoteServer(plan, promo, promoCodeInput);
+    if (promoCodeInput && quote.promoError) {
+      res.status(400).json({ error: quote.promoError });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const orderCode = `KP-ORD-${Date.now().toString(36).toUpperCase().slice(-5)}${crypto
+      .randomBytes(2)
+      .toString('hex')
+      .toUpperCase()}`;
+    const claimToken = crypto.randomBytes(24).toString('hex');
+
+    const order: ActivationPurchaseOrderServer = {
+      id: `ord_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+      orderCode,
+      planId: plan.id,
+      planName: plan.name,
+      durationUnit: plan.durationUnit,
+      durationValue: plan.durationValue,
+      durationLabel: formatVoucherDurationLabelServer(plan.durationUnit, plan.durationValue),
+      targetMode: plan.targetMode,
+      featureKeys: [...plan.featureKeys],
+      basePrice: quote.basePrice,
+      packageDiscountAmount: quote.packageDiscountAmount,
+      promoCode: quote.promoApplied ? quote.promoCode : '',
+      promoDiscountAmount: quote.promoDiscountAmount,
+      finalPrice: quote.finalPrice,
+      buyerName,
+      buyerContact,
+      buyerCompany,
+      paymentMethod,
+      notes,
+      status: 'pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      claimToken,
+    };
+
+    const nextPromos = [...db.promos];
+    if (quote.promoApplied && promoIdx !== -1) {
+      nextPromos[promoIdx] = {
+        ...nextPromos[promoIdx],
+        usedCount: nextPromos[promoIdx].usedCount + 1,
+        updatedAt: nowIso,
+      };
+    }
+
+    const updated: FeatureAccessDatabaseServer = {
+      ...db,
+      promos: nextPromos,
+      purchaseOrders: [order, ...db.purchaseOrders].slice(0, 500),
+    };
+    writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
+    appendActivityLog(req, {
+      category: 'pengaturan',
+      action: 'activation_order_created',
+      summary: `Pesanan kode aktivasi baru ${order.orderCode} (${order.planName}) oleh ${order.buyerName} senilai Rp ${order.finalPrice.toLocaleString('id-ID')}.`,
+      severity: 'info',
+      entityType: 'activation_purchase_order',
+      entityId: order.id,
+      entityLabel: order.orderCode,
+      statusCode: 201,
+    });
+    res.status(201).json({
+      ok: true,
+      order,
+      quote,
+      serverNow: nowIso,
+    });
+  });
+
+  app.post(
+    '/api/superuser/activation-orders/:id/issue-voucher',
+    requireSuperuserAuth,
+    async (req, res) => {
+      await ensureFeatureAccessFreshFromSupabase(0, true);
+      const { id } = req.params;
+      const db = readFeatureAccessDb();
+      const idx = db.purchaseOrders.findIndex((o) => o.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Pesanan aktivasi tidak ditemukan.' });
+        return;
+      }
+      const order = db.purchaseOrders[idx];
+      if (order.status === 'cancelled') {
+        res.status(409).json({ error: 'Pesanan yang sudah dibatalkan tidak dapat diterbitkan.' });
+        return;
+      }
+      if (order.status === 'issued' && order.issuedVoucherCode) {
+        const existingVoucher = db.vouchers.find((v) => v.code === order.issuedVoucherCode);
+        const { claimToken: _ct, ...safeOrder } = order;
+        res.json({
+          ok: true,
+          order: safeOrder,
+          voucher: existingVoucher,
+          purchaseOrders: sanitizeOrdersForSuperuser(db.purchaseOrders),
+          vouchers: db.vouchers,
+          serverNow: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const existingCodes = new Set(db.vouchers.map((v) => v.code));
+      const code = generateUniqueVoucherCodeServer(existingCodes);
+      const voucher: FeatureVoucherServer = {
+        id: `fv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        code,
+        label: `Order ${order.orderCode} · ${order.buyerName}`.slice(0, 80),
+        targetMode: order.targetMode,
+        featureKeys: [...order.featureKeys],
+        durationValue: order.durationValue,
+        durationUnit: order.durationUnit,
+        status: 'active',
+        createdAt: nowIso,
+        createdBy: 'Superuser (Pesanan)',
+        orderId: order.id,
+      };
+      const nextOrder: ActivationPurchaseOrderServer = {
+        ...order,
+        status: 'issued',
+        issuedVoucherId: voucher.id,
+        issuedVoucherCode: voucher.code,
+        issuedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const nextOrders = [...db.purchaseOrders];
+      nextOrders[idx] = nextOrder;
+
+      const updated: FeatureAccessDatabaseServer = {
+        ...db,
+        vouchers: [voucher, ...db.vouchers].slice(0, 1000),
+        purchaseOrders: nextOrders,
+      };
+      writeFeatureAccessDb(updated);
+      await syncFeatureAccessModuleToSupabase();
+      appendActivityLog(req, {
+        category: 'pengaturan',
+        action: 'superuser_activation_order_issued',
+        summary: `Superuser menerbitkan voucher ${voucher.code} untuk pesanan ${order.orderCode} (${order.buyerName}).`,
+        severity: 'info',
+        entityType: 'activation_purchase_order',
+        entityId: order.id,
+        entityLabel: order.orderCode,
+        statusCode: 200,
+      });
+      const { claimToken: _ct2, ...safeNextOrder } = nextOrder;
+      res.json({
+        ok: true,
+        order: safeNextOrder,
+        voucher,
+        purchaseOrders: sanitizeOrdersForSuperuser(updated.purchaseOrders),
+        vouchers: updated.vouchers,
+        serverNow: nowIso,
+      });
+    }
+  );
+
+  app.post(
+    '/api/superuser/activation-orders/:id/cancel',
+    requireSuperuserAuth,
+    async (req, res) => {
+      await ensureFeatureAccessFreshFromSupabase(0, true);
+      const { id } = req.params;
+      const body = (req.body || {}) as { reason?: unknown };
+      const reason = String(body.reason || '').trim().slice(0, 140);
+      const db = readFeatureAccessDb();
+      const idx = db.purchaseOrders.findIndex((o) => o.id === id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Pesanan aktivasi tidak ditemukan.' });
+        return;
+      }
+      const order = db.purchaseOrders[idx];
+      if (order.status === 'issued') {
+        res.status(409).json({
+          error: 'Pesanan sudah diterbitkan vouchernya. Matikan/hanguskan vouchernya melalui daftar Voucher jika perlu.',
+        });
+        return;
+      }
+      if (order.status === 'cancelled') {
+        const { claimToken: _ct, ...safeOrder } = order;
+        res.json({
+          ok: true,
+          order: safeOrder,
+          purchaseOrders: sanitizeOrdersForSuperuser(db.purchaseOrders),
+          promos: db.promos,
+          serverNow: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextPromos = [...db.promos];
+      if (order.promoCode) {
+        const promoIdx = nextPromos.findIndex(
+          (p) => p.code.toUpperCase() === order.promoCode.toUpperCase()
+        );
+        if (promoIdx !== -1 && nextPromos[promoIdx].usedCount > 0) {
+          nextPromos[promoIdx] = {
+            ...nextPromos[promoIdx],
+            usedCount: Math.max(0, nextPromos[promoIdx].usedCount - 1),
+            updatedAt: nowIso,
+          };
+        }
+      }
+
+      const nextOrder: ActivationPurchaseOrderServer = {
+        ...order,
+        status: 'cancelled',
+        cancelledAt: nowIso,
+        cancelReason: reason || 'Dibatalkan oleh Superuser',
+        updatedAt: nowIso,
+      };
+      const nextOrders = [...db.purchaseOrders];
+      nextOrders[idx] = nextOrder;
+
+      const updated: FeatureAccessDatabaseServer = {
+        ...db,
+        promos: nextPromos,
+        purchaseOrders: nextOrders,
+      };
+      writeFeatureAccessDb(updated);
+      await syncFeatureAccessModuleToSupabase();
+      appendActivityLog(req, {
+        category: 'pengaturan',
+        action: 'superuser_activation_order_cancelled',
+        summary: `Superuser membatalkan pesanan ${order.orderCode} (${order.buyerName}).`,
+        severity: 'warning',
+        entityType: 'activation_purchase_order',
+        entityId: order.id,
+        entityLabel: order.orderCode,
+        statusCode: 200,
+      });
+      const { claimToken: _ct2, ...safeNextOrder } = nextOrder;
+      res.json({
+        ok: true,
+        order: safeNextOrder,
+        purchaseOrders: sanitizeOrdersForSuperuser(updated.purchaseOrders),
+        promos: updated.promos,
+        serverNow: nowIso,
+      });
+    }
+  );
+
+  app.post('/api/superuser/feature-locks', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
     const body = (req.body || {}) as {
       featureKeys?: unknown;
       locked?: unknown;
@@ -11257,7 +12553,8 @@ async function startServer() {
       ...db,
       lockedFeatures: nextLocks,
     };
-    writeFeatureAccessDb(updated);
+    const saved = writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
     const lockedCount = Object.values(nextLocks).filter(Boolean).length;
     appendActivityLog(req, {
       category: 'pengaturan',
@@ -11268,16 +12565,11 @@ async function startServer() {
       statusCode: 200,
       metadata: { lockedFeatures: nextLocks },
     });
-    res.json({
-      lockedFeatures: updated.lockedFeatures,
-      activeUnlocks: updated.activeUnlocks,
-      vouchers: updated.vouchers,
-      developerContact: normalizeDeveloperContactServer(updated.developerContact),
-      serverNow: new Date().toISOString(),
-    });
+    res.json(buildSuperuserFeatureControlsPayload(saved));
   });
 
-  app.post('/api/superuser/vouchers', requireSuperuserAuth, (req, res) => {
+  app.post('/api/superuser/vouchers', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
     const body = (req.body || {}) as {
       targetMode?: unknown;
       featureKeys?: unknown;
@@ -11348,6 +12640,7 @@ async function startServer() {
       vouchers: [...created, ...db.vouchers].slice(0, 1000),
     };
     writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
     appendActivityLog(req, {
       category: 'pengaturan',
       action: 'superuser_vouchers_created',
@@ -11370,7 +12663,8 @@ async function startServer() {
     });
   });
 
-  app.post('/api/superuser/vouchers/:id/revoke', requireSuperuserAuth, (req, res) => {
+  app.post('/api/superuser/vouchers/:id/revoke', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
     const { id } = req.params;
     const db = readFeatureAccessDb();
     const idx = db.vouchers.findIndex((v) => v.id === id);
@@ -11379,26 +12673,56 @@ async function startServer() {
       return;
     }
     const target = db.vouchers[idx];
-    if (target.status === 'used') {
-      res.status(409).json({ error: 'Voucher yang sudah terpakai tidak dapat diubah.' });
-      return;
-    }
-    if (target.status === 'revoked') {
-      res.json({ ok: true, voucher: target, vouchers: db.vouchers });
-      return;
+    const nowIso = new Date().toISOString();
+    const wasUsed = target.status === 'used';
+    const normalizedTargetCode = normalizeVoucherCodeServer(target.code);
+
+    const nextUnlocks: Record<string, FeatureUnlockGrantServer> = {
+      ...db.activeUnlocks,
+    };
+    let clearedRunning = 0;
+    for (const [grantKey, grant] of Object.entries(nextUnlocks)) {
+      if (!grant) continue;
+      const matchesVoucher =
+        normalizeVoucherCodeServer(grant.voucherCode) === normalizedTargetCode;
+      const matchesPermanentTarget =
+        wasUsed &&
+        target.durationUnit === 'permanen' &&
+        grant.unlockedUntil === 'permanen' &&
+        ((target.targetMode === 'all' && grantKey === 'all') ||
+          (target.targetMode === 'selected' &&
+            target.featureKeys.includes(grantKey as LockableFeatureKeyServer)));
+      if (matchesVoucher || matchesPermanentTarget) {
+        delete nextUnlocks[grantKey];
+        clearedRunning += 1;
+      }
     }
 
     const nextVouchers = [...db.vouchers];
-    nextVouchers[idx] = { ...target, status: 'revoked' };
+    if (target.status !== 'revoked') {
+      nextVouchers[idx] = {
+        ...target,
+        status: 'revoked',
+        revokedAt: nowIso,
+        revokedReason: wasUsed
+          ? 'Dimatikan oleh Superuser saat berjalan — kode & sisa aktif hangus'
+          : 'Dibatalkan oleh Superuser',
+      };
+    }
+
     const updated: FeatureAccessDatabaseServer = {
       ...db,
       vouchers: nextVouchers,
+      activeUnlocks: nextUnlocks,
     };
     writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
     appendActivityLog(req, {
       category: 'pengaturan',
-      action: 'superuser_voucher_revoked',
-      summary: `Superuser membatalkan voucher ${target.code}.`,
+      action: wasUsed ? 'superuser_running_voucher_terminated' : 'superuser_voucher_revoked',
+      summary: wasUsed
+        ? `Superuser mematikan voucher berjalan ${target.code} (${formatVoucherDurationLabelServer(target.durationUnit, target.durationValue)}) — kode & sisa masa aktif hangus (${clearedRunning} slot dihentikan).`
+        : `Superuser membatalkan voucher ${target.code}.`,
       severity: 'warning',
       entityType: 'feature_voucher',
       entityId: target.id,
@@ -11409,11 +12733,103 @@ async function startServer() {
       ok: true,
       voucher: nextVouchers[idx],
       vouchers: updated.vouchers,
-      serverNow: new Date().toISOString(),
+      activeUnlocks: updated.activeUnlocks,
+      clearedRunning,
+      serverNow: nowIso,
     });
   });
 
-  app.post('/api/feature-vouchers/redeem', (req, res) => {
+  app.post('/api/superuser/active-unlocks/terminate', requireSuperuserAuth, async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
+    const body = (req.body || {}) as {
+      featureKey?: unknown;
+      voucherCode?: unknown;
+      allRunning?: unknown;
+    };
+    const db = readFeatureAccessDb();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const allRunning = Boolean(body.allRunning);
+    const targetFeatureKey = String(body.featureKey || '').trim();
+    const targetVoucherCode = normalizeVoucherCodeServer(body.voucherCode);
+
+    if (!allRunning && !targetFeatureKey && !targetVoucherCode) {
+      res.status(400).json({ error: 'Pilih aktivasi berjalan yang ingin dimatikan.' });
+      return;
+    }
+
+    const nextUnlocks: Record<string, FeatureUnlockGrantServer> = {};
+    const terminatedCodes = new Set<string>();
+    let terminatedCount = 0;
+
+    for (const [grantKey, grant] of Object.entries(db.activeUnlocks || {})) {
+      if (!grant) continue;
+      const grantCodeNorm = normalizeVoucherCodeServer(grant.voucherCode);
+      const shouldKill =
+        allRunning ||
+        (targetFeatureKey && grantKey === targetFeatureKey) ||
+        (targetVoucherCode && grantCodeNorm === targetVoucherCode);
+      if (shouldKill) {
+        terminatedCount += 1;
+        if (grantCodeNorm) terminatedCodes.add(grantCodeNorm);
+      } else {
+        nextUnlocks[grantKey] = grant;
+      }
+    }
+
+    if (targetVoucherCode) {
+      terminatedCodes.add(targetVoucherCode);
+    }
+
+    const nextVouchers = db.vouchers.map((v) => {
+      const codeNorm = normalizeVoucherCodeServer(v.code);
+      const matchesDirectCode = terminatedCodes.has(codeNorm);
+      const isRunningUsed =
+        allRunning &&
+        v.status === 'used' &&
+        (v.unlockedUntil === 'permanen' ||
+          (Boolean(v.unlockedUntil) && Date.parse(String(v.unlockedUntil)) > nowMs));
+      if ((matchesDirectCode || isRunningUsed) && v.status !== 'revoked') {
+        return {
+          ...v,
+          status: 'revoked' as const,
+          revokedAt: nowIso,
+          revokedReason:
+            'Dimatikan oleh Superuser — kode & seluruh sisa masa aktif (termasuk permanen) hangus',
+        };
+      }
+      return v;
+    });
+
+    const updated: FeatureAccessDatabaseServer = {
+      ...db,
+      activeUnlocks: nextUnlocks,
+      vouchers: nextVouchers,
+    };
+    writeFeatureAccessDb(updated);
+    await syncFeatureAccessModuleToSupabase();
+    appendActivityLog(req, {
+      category: 'pengaturan',
+      action: 'superuser_active_unlock_terminated',
+      summary: allRunning
+        ? `Superuser mematikan seluruh masa aktif berjalan (${terminatedCount} aktivasi dihanguskan, termasuk permanen).`
+        : `Superuser mematikan aktivasi berjalan (${targetFeatureKey || targetVoucherCode}) — kode & sisa waktu hangus.`,
+      severity: 'warning',
+      entityType: 'feature_unlock_grant',
+      entityLabel: targetVoucherCode || targetFeatureKey || 'ALL',
+      statusCode: 200,
+    });
+    res.json({
+      ok: true,
+      terminatedCount,
+      activeUnlocks: updated.activeUnlocks,
+      vouchers: updated.vouchers,
+      serverNow: nowIso,
+    });
+  });
+
+  app.post('/api/feature-vouchers/redeem', async (req, res) => {
+    await ensureFeatureAccessFreshFromSupabase(0, true);
     const body = (req.body || {}) as { code?: unknown; featureKey?: unknown };
     const normalizedCode = normalizeVoucherCodeServer(body.code);
     if (!normalizedCode || normalizedCode.length < 6) {
@@ -11457,7 +12873,8 @@ async function startServer() {
     }
     if (voucher.status === 'revoked') {
       res.status(409).json({
-        error: 'Kode voucher ini telah dibatalkan oleh Superuser dan tidak berlaku.',
+        error:
+          'Kode aktivasi ini telah dimatikan/dibatalkan oleh Superuser dan sudah hangus. Silakan beli kode aktivasi baru dari Develover.',
       });
       return;
     }
@@ -11512,7 +12929,9 @@ async function startServer() {
       status: 'used',
       usedAt: nowIso,
       usedBy: actor.actorLabel,
-      unlockedUntil: canonicalUnlockedUntil || addVoucherDurationMs(nowMs, voucher.durationUnit, voucher.durationValue),
+      unlockedUntil:
+        canonicalUnlockedUntil ||
+        addVoucherDurationMs(nowMs, voucher.durationUnit, voucher.durationValue),
     };
     const nextVouchers = [...db.vouchers];
     nextVouchers[idx] = updatedVoucher;
@@ -11522,7 +12941,8 @@ async function startServer() {
       vouchers: nextVouchers,
       activeUnlocks: nextUnlocks,
     };
-    writeFeatureAccessDb(nextDb);
+    const savedDb = writeFeatureAccessDb(nextDb);
+    await syncFeatureAccessModuleToSupabase();
 
     appendActivityLog(req, {
       category: 'pengaturan',
@@ -11545,12 +12965,7 @@ async function startServer() {
       ok: true,
       redeemedVoucher: updatedVoucher,
       durationLabel,
-      featureAccess: {
-        lockedFeatures: nextDb.lockedFeatures,
-        activeUnlocks: nextDb.activeUnlocks,
-        developerContact: normalizeDeveloperContactServer(nextDb.developerContact),
-        serverNow: nowIso,
-      },
+      featureAccess: buildPublicFeatureAccessPayload(savedDb),
     });
   });
 

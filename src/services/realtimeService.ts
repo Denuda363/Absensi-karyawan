@@ -138,7 +138,7 @@ function connectEventSource(): void {
           lastEventAt: data.connectedAt || new Date().toISOString(),
         });
         if (prevRev > 0 && nextRev > prevRev) {
-          for (const scope of ['attendance', 'payroll', 'finance', 'database'] as RealtimeScope[]) {
+          for (const scope of ['attendance', 'payroll', 'finance', 'security', 'database'] as RealtimeScope[]) {
             dispatchScopeEvent({
               scope,
               action: 'reconnect_catchup',
@@ -241,7 +241,7 @@ function ensureStarted(): void {
   window.addEventListener('online', () => {
     reconnectAttempt = 0;
     connectEventSource();
-    for (const scope of ['attendance', 'payroll', 'finance', 'database'] as RealtimeScope[]) {
+    for (const scope of ['attendance', 'payroll', 'finance', 'security', 'database'] as RealtimeScope[]) {
       dispatchScopeEvent({
         scope,
         action: 'network_online',
@@ -263,7 +263,7 @@ function ensureStarted(): void {
       if (!eventSource || eventSource.readyState === EventSource.CLOSED) {
         connectEventSource();
       }
-      for (const scope of ['attendance', 'payroll', 'finance'] as RealtimeScope[]) {
+      for (const scope of ['attendance', 'payroll', 'finance', 'security'] as RealtimeScope[]) {
         dispatchScopeEvent({
           scope,
           action: 'tab_focus',

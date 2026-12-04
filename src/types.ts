@@ -1655,6 +1655,9 @@ export interface FeatureVoucher {
   usedAt?: string;
   usedBy?: string;
   unlockedUntil?: string;
+  revokedAt?: string;
+  revokedReason?: string;
+  orderId?: string;
 }
 
 export interface FeatureUnlockGrant {
@@ -1702,15 +1705,355 @@ export function buildWhatsAppChatUrl(rawWa: string): string | null {
   return `https://wa.me/${intl}`;
 }
 
+export type ActivationDiscountType = 'none' | 'percent' | 'nominal';
+
+export type ActivationPaymentMethod = 'transfer_bank' | 'qris' | 'ewallet' | 'cash';
+
+export type ActivationOrderStatus = 'pending' | 'issued' | 'cancelled';
+
+export interface ActivationPricingPlan {
+  id: string;
+  name: string;
+  description: string;
+  badge: string;
+  targetMode: 'all' | 'selected';
+  featureKeys: LockableFeatureKey[];
+  durationUnit: VoucherDurationUnit;
+  durationValue: number;
+  basePrice: number;
+  packageDiscountType: ActivationDiscountType;
+  packageDiscountValue: number;
+  active: boolean;
+  sortOrder: number;
+  updatedAt: string;
+}
+
+export interface ActivationPromo {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  discountType: 'percent' | 'nominal';
+  discountValue: number;
+  minPurchase: number;
+  maxDiscount: number;
+  applicablePlanIds: string[];
+  validFrom: string;
+  validUntil: string;
+  usageLimit: number;
+  usedCount: number;
+  active: boolean;
+  isPublic: boolean;
+  updatedAt: string;
+}
+
+export interface ActivationPurchaseOrder {
+  id: string;
+  orderCode: string;
+  planId: string;
+  planName: string;
+  durationUnit: VoucherDurationUnit;
+  durationValue: number;
+  durationLabel: string;
+  targetMode: 'all' | 'selected';
+  featureKeys: LockableFeatureKey[];
+  basePrice: number;
+  packageDiscountAmount: number;
+  promoCode: string;
+  promoDiscountAmount: number;
+  finalPrice: number;
+  buyerName: string;
+  buyerContact: string;
+  buyerCompany: string;
+  paymentMethod: ActivationPaymentMethod;
+  notes: string;
+  status: ActivationOrderStatus;
+  createdAt: string;
+  updatedAt: string;
+  issuedVoucherId?: string;
+  issuedVoucherCode?: string;
+  issuedAt?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  claimToken?: string;
+}
+
+export interface TrackedActivationOrderItem {
+  id: string;
+  orderCode: string;
+  planName: string;
+  durationLabel: string;
+  finalPrice: number;
+  status: ActivationOrderStatus;
+  createdAt: string;
+  issuedAt?: string;
+  issuedVoucherCode?: string;
+  voucherStatus?: FeatureVoucherStatus;
+  unlockedUntil?: string;
+  cancelledAt?: string;
+  cancelReason?: string;
+  matchedBy?: 'token' | 'contact';
+}
+
+export interface ActivationPriceQuote {
+  planId: string;
+  planName: string;
+  basePrice: number;
+  packageDiscountAmount: number;
+  priceAfterPlanDiscount: number;
+  promoApplied: boolean;
+  promoCode: string;
+  promoTitle: string;
+  promoDiscountAmount: number;
+  promoError: string | null;
+  finalPrice: number;
+  totalSavings: number;
+}
+
+export const DEFAULT_ACTIVATION_PRICING_PLANS: ActivationPricingPlan[] = [
+  {
+    id: 'plan_harian_1',
+    name: 'Paket Harian Uji Coba',
+    description: 'Akses penuh seluruh fitur terkunci selama 1 hari (24 jam).',
+    badge: 'Hemat Harian',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'hari',
+    durationValue: 1,
+    basePrice: 15000,
+    packageDiscountType: 'none',
+    packageDiscountValue: 0,
+    active: true,
+    sortOrder: 1,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_mingguan_1',
+    name: 'Paket Mingguan',
+    description: 'Cocok untuk operasional mingguan dengan seluruh fitur terbuka penuh.',
+    badge: 'Populer',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'minggu',
+    durationValue: 1,
+    basePrice: 50000,
+    packageDiscountType: 'percent',
+    packageDiscountValue: 10,
+    active: true,
+    sortOrder: 2,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_bulanan_1',
+    name: 'Paket Bulanan Pro',
+    description: 'Akses penuh Absensi, Jadwal Shift, Rekap, SP, Keuangan, & Slip Gaji 1 bulan.',
+    badge: 'Best Value',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'bulan',
+    durationValue: 1,
+    basePrice: 150000,
+    packageDiscountType: 'nominal',
+    packageDiscountValue: 25000,
+    active: true,
+    sortOrder: 3,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_tahunan_1',
+    name: 'Paket Tahunan Bisnis',
+    description: 'Langganan 1 tahun penuh dengan penghematan maksimal untuk perusahaan.',
+    badge: 'Hemat Tahunan',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'tahun',
+    durationValue: 1,
+    basePrice: 1200000,
+    packageDiscountType: 'percent',
+    packageDiscountValue: 15,
+    active: true,
+    sortOrder: 4,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'plan_permanen',
+    name: 'Aktivasi Permanen (Selamanya)',
+    description: 'Lisensi aktif selamanya tanpa perpanjangan berkala untuk seluruh fitur.',
+    badge: 'VIP Permanen',
+    targetMode: 'all',
+    featureKeys: [],
+    durationUnit: 'permanen',
+    durationValue: 0,
+    basePrice: 2500000,
+    packageDiscountType: 'none',
+    packageDiscountValue: 0,
+    active: true,
+    sortOrder: 5,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+export function formatIdrCurrency(amount: number): string {
+  const safe = Math.max(0, Math.round(Number(amount) || 0));
+  return `Rp ${safe.toLocaleString('id-ID')}`;
+}
+
+export function computePlanPriceBreakdown(
+  plan: Pick<ActivationPricingPlan, 'basePrice' | 'packageDiscountType' | 'packageDiscountValue'>
+): {
+  basePrice: number;
+  packageDiscountAmount: number;
+  priceAfterPlanDiscount: number;
+} {
+  const basePrice = Math.max(0, Math.round(Number(plan.basePrice) || 0));
+  let disc = 0;
+  if (plan.packageDiscountType === 'percent') {
+    const pct = Math.max(0, Math.min(100, Number(plan.packageDiscountValue) || 0));
+    disc = Math.round((basePrice * pct) / 100);
+  } else if (plan.packageDiscountType === 'nominal') {
+    disc = Math.max(0, Math.round(Number(plan.packageDiscountValue) || 0));
+  }
+  const packageDiscountAmount = Math.min(basePrice, Math.max(0, disc));
+  const priceAfterPlanDiscount = Math.max(0, basePrice - packageDiscountAmount);
+  return { basePrice, packageDiscountAmount, priceAfterPlanDiscount };
+}
+
+export function validatePromoForPlan(
+  promo: ActivationPromo | null | undefined,
+  planId: string,
+  priceAfterPlanDiscount: number,
+  nowMs: number = Date.now()
+): { valid: boolean; reason: string | null } {
+  if (!promo) {
+    return { valid: false, reason: 'Kode promo tidak ditemukan.' };
+  }
+  if (!promo.active) {
+    return { valid: false, reason: `Promo ${promo.code} sedang dinonaktifkan.` };
+  }
+  if (promo.validFrom) {
+    const fromMs = Date.parse(promo.validFrom);
+    if (Number.isFinite(fromMs) && nowMs < fromMs) {
+      return { valid: false, reason: `Promo ${promo.code} belum memasuki masa berlaku.` };
+    }
+  }
+  if (promo.validUntil) {
+    const endRaw = promo.validUntil.trim();
+    const untilMs = /^\d{4}-\d{2}-\d{2}$/.test(endRaw)
+      ? Date.parse(`${endRaw}T23:59:59.999Z`)
+      : Date.parse(endRaw);
+    if (Number.isFinite(untilMs) && nowMs > untilMs) {
+      return { valid: false, reason: `Promo ${promo.code} sudah melewati batas waktu.` };
+    }
+  }
+  if (promo.usageLimit > 0 && promo.usedCount >= promo.usageLimit) {
+    return { valid: false, reason: `Kuota promo ${promo.code} sudah habis.` };
+  }
+  if (
+    Array.isArray(promo.applicablePlanIds) &&
+    promo.applicablePlanIds.length > 0 &&
+    !promo.applicablePlanIds.includes(planId)
+  ) {
+    return { valid: false, reason: `Promo ${promo.code} tidak berlaku untuk paket ini.` };
+  }
+  if (promo.minPurchase > 0 && priceAfterPlanDiscount < promo.minPurchase) {
+    return {
+      valid: false,
+      reason: `Promo ${promo.code} membutuhkan minimal transaksi ${formatIdrCurrency(promo.minPurchase)}.`,
+    };
+  }
+  return { valid: true, reason: null };
+}
+
+export function calculateActivationPriceQuote(
+  plan: ActivationPricingPlan,
+  promo: ActivationPromo | null | undefined,
+  promoCodeInput: string = '',
+  nowMs: number = Date.now()
+): ActivationPriceQuote {
+  const { basePrice, packageDiscountAmount, priceAfterPlanDiscount } =
+    computePlanPriceBreakdown(plan);
+  const trimmedCode = String(promoCodeInput || '').trim().toUpperCase();
+
+  if (!trimmedCode) {
+    return {
+      planId: plan.id,
+      planName: plan.name,
+      basePrice,
+      packageDiscountAmount,
+      priceAfterPlanDiscount,
+      promoApplied: false,
+      promoCode: '',
+      promoTitle: '',
+      promoDiscountAmount: 0,
+      promoError: null,
+      finalPrice: priceAfterPlanDiscount,
+      totalSavings: packageDiscountAmount,
+    };
+  }
+
+  const check = validatePromoForPlan(promo, plan.id, priceAfterPlanDiscount, nowMs);
+  if (!check.valid || !promo) {
+    return {
+      planId: plan.id,
+      planName: plan.name,
+      basePrice,
+      packageDiscountAmount,
+      priceAfterPlanDiscount,
+      promoApplied: false,
+      promoCode: trimmedCode,
+      promoTitle: '',
+      promoDiscountAmount: 0,
+      promoError: check.reason || 'Kode promo tidak valid.',
+      finalPrice: priceAfterPlanDiscount,
+      totalSavings: packageDiscountAmount,
+    };
+  }
+
+  let promoDisc = 0;
+  if (promo.discountType === 'percent') {
+    const pct = Math.max(0, Math.min(100, Number(promo.discountValue) || 0));
+    promoDisc = Math.round((priceAfterPlanDiscount * pct) / 100);
+    if (promo.maxDiscount > 0) {
+      promoDisc = Math.min(promoDisc, Math.round(promo.maxDiscount));
+    }
+  } else {
+    promoDisc = Math.max(0, Math.round(Number(promo.discountValue) || 0));
+  }
+
+  const promoDiscountAmount = Math.min(priceAfterPlanDiscount, Math.max(0, promoDisc));
+  const finalPrice = Math.max(0, priceAfterPlanDiscount - promoDiscountAmount);
+
+  return {
+    planId: plan.id,
+    planName: plan.name,
+    basePrice,
+    packageDiscountAmount,
+    priceAfterPlanDiscount,
+    promoApplied: promoDiscountAmount > 0 || promo.discountValue === 0,
+    promoCode: promo.code,
+    promoTitle: promo.title,
+    promoDiscountAmount,
+    promoError: null,
+    finalPrice,
+    totalSavings: packageDiscountAmount + promoDiscountAmount,
+  };
+}
+
 export interface FeatureAccessSnapshot {
   lockedFeatures: Partial<Record<LockableFeatureKey, boolean>>;
   activeUnlocks: Record<string, FeatureUnlockGrant>;
   developerContact?: DeveloperContactConfig;
+  pricingPlans?: ActivationPricingPlan[];
+  promos?: ActivationPromo[];
+  updatedAt?: string;
   serverNow: string;
 }
 
 export interface SuperuserFeatureControlSnapshot extends FeatureAccessSnapshot {
   vouchers: FeatureVoucher[];
+  pricingPlans: ActivationPricingPlan[];
+  promos: ActivationPromo[];
+  purchaseOrders: ActivationPurchaseOrder[];
 }
 
 export interface LockableFeatureMeta {

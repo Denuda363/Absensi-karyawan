@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -11,25 +11,38 @@ import {
   Mail,
   MessageCircle,
   MessageSquareMore,
+  RefreshCw,
   ShieldAlert,
+  ShoppingBag,
+  Sparkles,
   Ticket,
   X,
 } from 'lucide-react';
 import {
   buildWhatsAppChatUrl,
+  computePlanPriceBreakdown,
+  DEFAULT_ACTIVATION_PRICING_PLANS,
   FeatureAccessSnapshot,
+  formatIdrCurrency,
   getAppActiveStatusSummary,
   LOCKABLE_FEATURES,
   LockableFeatureKey,
   resolveDeveloperContact,
+  TrackedActivationOrderItem,
 } from '../types';
-import { redeemFeatureVoucher } from '../services/featureLockService';
+import {
+  loadLocalSavedBuyerOrders,
+  redeemFeatureVoucher,
+  trackActivationOrders,
+} from '../services/featureLockService';
+import { BuyActivationModal } from './BuyActivationModal';
 
 interface FeatureLockGateProps {
   featureKey?: LockableFeatureKey | null;
   featureAccess?: FeatureAccessSnapshot | null;
   nowTick?: number;
   onUnlocked: (nextAccess: FeatureAccessSnapshot) => void;
+  onOpenBuyModal?: (preferredFeatureKey?: LockableFeatureKey | null) => void;
 }
 
 export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
@@ -37,6 +50,7 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
   featureAccess = null,
   nowTick,
   onUnlocked,
+  onOpenBuyModal,
 }) => {
   const meta = featureKey
     ? LOCKABLE_FEATURES.find((f) => f.key === featureKey)
@@ -46,6 +60,66 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [copiedContact, setCopiedContact] = useState<'email' | 'wa' | null>(null);
+  const [embeddedBuyOpen, setEmbeddedBuyOpen] = useState<boolean>(false);
+  const [trackedOrders, setTrackedOrders] = useState<TrackedActivationOrderItem[]>([]);
+  const [trackingLoading, setTrackingLoading] = useState<boolean>(false);
+
+  const refreshSavedOrderStatuses = useCallback(async () => {
+    const saved = loadLocalSavedBuyerOrders();
+    if (saved.length === 0) {
+      setTrackedOrders([]);
+      return;
+    }
+    setTrackingLoading(true);
+    try {
+      const res = await trackActivationOrders({
+        items: saved.map((s) => ({
+          orderCode: s.orderCode,
+          claimToken: s.claimToken,
+        })),
+      });
+      setTrackedOrders(res.orders || []);
+    } catch {
+      // ignore offline check
+    } finally {
+      setTrackingLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSavedOrderStatuses();
+  }, [refreshSavedOrderStatuses, featureAccess?.updatedAt]);
+
+  const hasPendingOrder = useMemo(
+    () => trackedOrders.some((o) => o.status === 'pending'),
+    [trackedOrders]
+  );
+
+  useEffect(() => {
+    if (!hasPendingOrder) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshSavedOrderStatuses();
+      }
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingOrder, refreshSavedOrderStatuses]);
+
+  const readyIssuedOrder = useMemo(
+    () =>
+      trackedOrders.find(
+        (o) =>
+          o.status === 'issued' &&
+          o.voucherStatus === 'active' &&
+          Boolean(o.issuedVoucherCode)
+      ) ?? null,
+    [trackedOrders]
+  );
+
+  const pendingOrder = useMemo(
+    () => trackedOrders.find((o) => o.status === 'pending') ?? null,
+    [trackedOrders]
+  );
 
   const appActiveSummary = useMemo(
     () => getAppActiveStatusSummary(featureAccess, featureKey ?? null, nowTick ?? Date.now()),
@@ -57,6 +131,32 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
     [featureAccess]
   );
   const whatsappUrl = buildWhatsAppChatUrl(developerContact.whatsapp);
+
+  const startingPlanPrice = useMemo(() => {
+    const rawPlans =
+      featureAccess?.pricingPlans !== undefined
+        ? featureAccess.pricingPlans
+        : DEFAULT_ACTIVATION_PRICING_PLANS;
+    const activePlans = rawPlans.filter((p) => p.active);
+    if (activePlans.length === 0) return null;
+    const minPrice = Math.min(
+      ...activePlans.map((p) => computePlanPriceBreakdown(p).priceAfterPlanDiscount)
+    );
+    return minPrice;
+  }, [featureAccess]);
+
+  const topPublicPromo = useMemo(
+    () => (featureAccess?.promos || []).find((p) => p.active && p.isPublic) || null,
+    [featureAccess]
+  );
+
+  const handleOpenBuyStore = () => {
+    if (onOpenBuyModal) {
+      onOpenBuyModal(featureKey ?? null);
+    } else {
+      setEmbeddedBuyOpen(true);
+    }
+  };
 
   const handleCopyContact = async (kind: 'email' | 'wa', value: string) => {
     try {
@@ -70,22 +170,23 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!codeInput.trim() || submitting) return;
+  const redeemCodeValue = async (rawCode: string) => {
+    const clean = rawCode.trim().toUpperCase();
+    if (!clean || submitting) return;
     setSubmitting(true);
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
       const res = await redeemFeatureVoucher(
         featureKey
-          ? { code: codeInput.trim(), featureKey }
-          : { code: codeInput.trim() }
+          ? { code: clean, featureKey }
+          : { code: clean }
       );
       setSuccessMsg(
         `Berhasil! Voucher ${res.redeemedVoucher.code} aktif (${res.durationLabel}).`
       );
       setCodeInput('');
+      void refreshSavedOrderStatuses();
       window.setTimeout(() => {
         onUnlocked(res.featureAccess);
       }, 450);
@@ -98,6 +199,11 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await redeemCodeValue(codeInput);
   };
 
   return (
@@ -234,6 +340,56 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
             </div>
           </div>
 
+          {readyIssuedOrder && readyIssuedOrder.issuedVoucherCode && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border-2 border-emerald-400 space-y-2.5 shadow-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-extrabold text-emerald-950 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>Kode Aktivasi Pesanan Anda Sudah Terbit!</span>
+                  </div>
+                  <div className="text-[11px] text-emerald-900">
+                    Pesanan <strong className="font-mono">{readyIssuedOrder.orderCode}</strong> ({readyIssuedOrder.planName} · {readyIssuedOrder.durationLabel})
+                  </div>
+                </div>
+                <span className="px-2 py-0.5 rounded bg-white border border-emerald-300 font-mono text-xs font-extrabold text-emerald-950">
+                  {readyIssuedOrder.issuedVoucherCode}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void redeemCodeValue(readyIssuedOrder.issuedVoucherCode!)}
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>
+                  {submitting ? 'Mengaktifkan...' : 'Klik Aktivasi Sekarang'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {!readyIssuedOrder && pendingOrder && (
+            <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 text-xs text-indigo-950">
+              <div className="min-w-0">
+                <span className="font-bold">Pesanan {pendingOrder.orderCode}</span>{' '}
+                sedang menunggu kode aktivasi diterbitkan Develover.
+              </div>
+              <button
+                type="button"
+                disabled={trackingLoading}
+                onClick={() => void refreshSavedOrderStatuses()}
+                className="px-2.5 py-1 rounded-lg bg-white border border-indigo-200 hover:bg-indigo-100 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${trackingLoading ? 'animate-spin' : ''}`}
+                />
+                <span>Cek Status</span>
+              </button>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -269,16 +425,58 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={submitting || !codeInput.trim()}
-            className="btn-3d-primary w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <KeyRound className="w-4 h-4" />
-            <span>{submitting ? 'Memverifikasi Kode...' : 'Aktifkan Fitur Sekarang'}</span>
-          </button>
+          <div className="pt-1 space-y-2">
+            <button
+              type="submit"
+              disabled={submitting || !codeInput.trim()}
+              className="btn-3d-primary w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 disabled:opacity-50 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>{submitting ? 'Memverifikasi Kode...' : 'Aktifkan Fitur Sekarang'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenBuyStore}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+            >
+              <ShoppingBag className="w-4 h-4 shrink-0" />
+              <span>
+                Beli Kode Aktivasi dari Develover
+                {startingPlanPrice !== null ? ` (Mulai ${formatIdrCurrency(startingPlanPrice)})` : ''}
+              </span>
+            </button>
+
+            {topPublicPromo && (
+              <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-900 flex items-center justify-center gap-1.5 text-center">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>
+                  Promo Aktif: <strong className="font-mono">{topPublicPromo.code}</strong> —{' '}
+                  {topPublicPromo.discountType === 'percent'
+                    ? `Diskon ${topPublicPromo.discountValue}%`
+                    : `Potongan ${formatIdrCurrency(topPublicPromo.discountValue)}`}
+                </span>
+              </div>
+            )}
+          </div>
         </form>
       </div>
+
+      {embeddedBuyOpen && !onOpenBuyModal && (
+        <BuyActivationModal
+          open={embeddedBuyOpen}
+          featureAccess={featureAccess}
+          preferredFeatureKey={featureKey}
+          onClose={() => {
+            setEmbeddedBuyOpen(false);
+            void refreshSavedOrderStatuses();
+          }}
+          onFeatureAccessUpdated={(next) => {
+            setEmbeddedBuyOpen(false);
+            onUnlocked(next);
+          }}
+        />
+      )}
     </div>
   );
 };
@@ -290,6 +488,7 @@ interface VoucherRedeemModalProps {
   nowTick?: number;
   onClose: () => void;
   onUnlocked: (nextAccess: FeatureAccessSnapshot) => void;
+  onOpenBuyModal?: (preferredFeatureKey?: LockableFeatureKey | null) => void;
 }
 
 export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
@@ -299,6 +498,7 @@ export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
   nowTick,
   onClose,
   onUnlocked,
+  onOpenBuyModal,
 }) => {
   if (!open) return null;
   return (
@@ -322,6 +522,12 @@ export const VoucherRedeemModal: React.FC<VoucherRedeemModalProps> = ({
           featureKey={featureKey}
           featureAccess={featureAccess}
           nowTick={nowTick}
+          onOpenBuyModal={(key) => {
+            if (onOpenBuyModal) {
+              onClose();
+              onOpenBuyModal(key ?? null);
+            }
+          }}
           onUnlocked={(next) => {
             onUnlocked(next);
             onClose();

@@ -1,6 +1,12 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { sanitizeProofPhotoDataUrl } from '../utils/imageCompression';
 import {
+  ActivationDiscountType,
+  ActivationPaymentMethod,
+  ActivationPriceQuote,
+  ActivationPricingPlan,
+  ActivationPromo,
+  ActivationPurchaseOrder,
   ActivePeriodWarningSettings,
   ActivityLogEntry,
   ActivityLogFilter,
@@ -8,6 +14,7 @@ import {
   AppSettings,
   AttendanceRecord,
   AttendanceStatus,
+  calculateActivationPriceQuote,
   CompanyBranch,
   CompanyProfile,
   DatabaseAutoInitResult,
@@ -15,6 +22,7 @@ import {
   DatabaseConnectionTestResult,
   DatabaseSchemaStatusResponse,
   DatabaseTableStatus,
+  DEFAULT_ACTIVATION_PRICING_PLANS,
   DEFAULT_DEVELOPER_CONTACT_CONFIG,
   DeveloperContactConfig,
   Employee,
@@ -36,6 +44,7 @@ import {
   FinanceWorkspaceConfig,
   FinanceWorkspaceId,
   FinanceWorkspaceSummary,
+  formatIdrCurrency,
   formatVoucherDurationLabel,
   LateSettlement,
   LateSettlementMethod,
@@ -64,6 +73,7 @@ import {
   SuperuserFeatureControlSnapshot,
   SupabaseSyncResult,
   SupabaseTestResult,
+  TrackedActivationOrderItem,
   unpackPayrollProfileNotes,
   unpackShiftFromNotes,
   VoucherDurationUnit,
@@ -2521,6 +2531,15 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
+  try {
+    const faPulled = await pullFeatureAccessFromSupabaseBrowser(false);
+    if (faPulled) {
+      syncedTables.push({ tableName: 'app_settings(feature_access_v1)', rowCount: 1 });
+    }
+  } catch {
+    // non-blocking
+  }
+
   return { syncedTables, failedTables };
 }
 
@@ -2985,6 +3004,7 @@ function startBrowserSupabaseRealtimeSync(): void {
         void pullBrowserScopeFromSupabase(scope, true).catch(() => undefined);
       }
     }
+    void pullFeatureAccessFromSupabaseBrowser(true).catch(() => undefined);
   }, 4500);
 }
 
@@ -7410,12 +7430,129 @@ interface ClientFeatureAccessStore {
   activeUnlocks: Record<string, FeatureUnlockGrant>;
   vouchers: FeatureVoucher[];
   developerContact: DeveloperContactConfig;
+  pricingPlans: ActivationPricingPlan[];
+  promos: ActivationPromo[];
+  purchaseOrders: ActivationPurchaseOrder[];
   updatedAt: string;
 }
 
 const VALID_CLIENT_FEATURE_KEYS = new Set<LockableFeatureKey>(
   LOCKABLE_FEATURES.map((f) => f.key)
 );
+
+const VALID_CLIENT_VOUCHER_UNITS = new Set<VoucherDurationUnit>([
+  'detik',
+  'menit',
+  'jam',
+  'hari',
+  'minggu',
+  'bulan',
+  'tahun',
+  'permanen',
+]);
+
+function normalizeClientPricingPlan(
+  raw: Partial<ActivationPricingPlan>,
+  fallbackOrder = 1
+): ActivationPricingPlan | null {
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '';
+  if (!name) return null;
+  const durationUnit: VoucherDurationUnit = VALID_CLIENT_VOUCHER_UNITS.has(
+    raw.durationUnit as VoucherDurationUnit
+  )
+    ? (raw.durationUnit as VoucherDurationUnit)
+    : 'bulan';
+  const durationValue =
+    durationUnit === 'permanen'
+      ? 0
+      : Math.max(1, Math.min(3650, Math.round(Number(raw.durationValue || 1))));
+  const targetMode: 'all' | 'selected' = raw.targetMode === 'selected' ? 'selected' : 'all';
+  const featureKeys =
+    targetMode === 'selected' && Array.isArray(raw.featureKeys)
+      ? Array.from(new Set(raw.featureKeys.filter((k) => VALID_CLIENT_FEATURE_KEYS.has(k))))
+      : [];
+  const basePrice = Math.max(0, Math.min(1_000_000_000, Math.round(Number(raw.basePrice) || 0)));
+  const packageDiscountType: ActivationDiscountType =
+    raw.packageDiscountType === 'percent' || raw.packageDiscountType === 'nominal'
+      ? raw.packageDiscountType
+      : 'none';
+  const rawDiscVal = Math.max(0, Math.round(Number(raw.packageDiscountValue) || 0));
+  const packageDiscountValue =
+    packageDiscountType === 'none'
+      ? 0
+      : packageDiscountType === 'percent'
+        ? Math.min(100, rawDiscVal)
+        : Math.min(basePrice, rawDiscVal);
+
+  return {
+    id:
+      typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim().slice(0, 64)
+        : `plan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    description:
+      typeof raw.description === 'string' ? raw.description.trim().slice(0, 200) : '',
+    badge: typeof raw.badge === 'string' ? raw.badge.trim().slice(0, 32) : '',
+    targetMode,
+    featureKeys,
+    durationUnit,
+    durationValue,
+    basePrice,
+    packageDiscountType,
+    packageDiscountValue,
+    active: typeof raw.active === 'boolean' ? raw.active : true,
+    sortOrder: Number.isFinite(Number(raw.sortOrder))
+      ? Math.max(0, Math.round(Number(raw.sortOrder)))
+      : fallbackOrder,
+    updatedAt:
+      typeof raw.updatedAt === 'string' && raw.updatedAt
+        ? raw.updatedAt
+        : new Date().toISOString(),
+  };
+}
+
+function normalizeClientPromo(raw: Partial<ActivationPromo>): ActivationPromo | null {
+  const code = String(raw.code || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+  if (!code) return null;
+  const discountType: 'percent' | 'nominal' =
+    raw.discountType === 'nominal' ? 'nominal' : 'percent';
+  const rawVal = Math.max(0, Math.round(Number(raw.discountValue) || 0));
+  const discountValue = discountType === 'percent' ? Math.min(100, rawVal) : rawVal;
+  return {
+    id:
+      typeof raw.id === 'string' && raw.id.trim()
+        ? raw.id.trim().slice(0, 64)
+        : `promo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    code,
+    title:
+      (typeof raw.title === 'string' ? raw.title.trim().slice(0, 80) : '') ||
+      `Promo ${code}`,
+    description:
+      typeof raw.description === 'string' ? raw.description.trim().slice(0, 180) : '',
+    discountType,
+    discountValue,
+    minPurchase: Math.max(0, Math.round(Number(raw.minPurchase) || 0)),
+    maxDiscount: Math.max(0, Math.round(Number(raw.maxDiscount) || 0)),
+    applicablePlanIds: Array.isArray(raw.applicablePlanIds)
+      ? Array.from(new Set(raw.applicablePlanIds.map((x) => String(x || '').trim()).filter(Boolean)))
+      : [],
+    validFrom: typeof raw.validFrom === 'string' ? raw.validFrom.trim().slice(0, 32) : '',
+    validUntil:
+      typeof raw.validUntil === 'string' ? raw.validUntil.trim().slice(0, 32) : '',
+    usageLimit: Math.max(0, Math.round(Number(raw.usageLimit) || 0)),
+    usedCount: Math.max(0, Math.round(Number(raw.usedCount) || 0)),
+    active: typeof raw.active === 'boolean' ? raw.active : true,
+    isPublic: typeof raw.isPublic === 'boolean' ? raw.isPublic : true,
+    updatedAt:
+      typeof raw.updatedAt === 'string' && raw.updatedAt
+        ? raw.updatedAt
+        : new Date().toISOString(),
+  };
+}
 
 function readClientFeatureAccessStoreSync(): ClientFeatureAccessStore {
   try {
@@ -7445,11 +7582,28 @@ function readClientFeatureAccessStoreSync(): ClientFeatureAccessStore {
           }
         }
       }
+      const pricingPlans = Array.isArray(parsed.pricingPlans)
+        ? parsed.pricingPlans
+            .map((p, i) => normalizeClientPricingPlan(p, i + 1))
+            .filter((p): p is ActivationPricingPlan => Boolean(p))
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+        : DEFAULT_ACTIVATION_PRICING_PLANS.map((p) => ({ ...p }));
+      const promos = Array.isArray(parsed.promos)
+        ? parsed.promos
+            .map((p) => normalizeClientPromo(p))
+            .filter((p): p is ActivationPromo => Boolean(p))
+        : [];
+      const purchaseOrders = Array.isArray(parsed.purchaseOrders)
+        ? parsed.purchaseOrders.filter((o) => Boolean(o && o.id && o.orderCode))
+        : [];
       return {
         lockedFeatures,
         activeUnlocks,
         vouchers: Array.isArray(parsed.vouchers) ? parsed.vouchers : [],
         developerContact: normalizeDeveloperContactConfig(parsed.developerContact),
+        pricingPlans,
+        promos,
+        purchaseOrders,
         updatedAt: parsed.updatedAt || new Date().toISOString(),
       };
     }
@@ -7461,18 +7615,136 @@ function readClientFeatureAccessStoreSync(): ClientFeatureAccessStore {
     activeUnlocks: {},
     vouchers: [],
     developerContact: { ...DEFAULT_DEVELOPER_CONTACT_CONFIG },
+    pricingPlans: DEFAULT_ACTIVATION_PRICING_PLANS.map((p) => ({ ...p })),
+    promos: [],
+    purchaseOrders: [],
     updatedAt: new Date().toISOString(),
   };
 }
 
-function writeClientFeatureAccessStoreSync(data: ClientFeatureAccessStore): void {
+function generateBrowserHexToken(byteLen = 24): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const arr = new Uint8Array(byteLen);
+    crypto.getRandomValues(arr);
+    return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`.padEnd(byteLen * 2, '0').slice(0, byteLen * 2);
+}
+
+function normalizeClientContactMatch(raw: unknown): { lower: string; digits: string } {
+  const lower = String(raw || '').trim().toLowerCase();
+  let digits = lower.replace(/\D/g, '');
+  if (digits.startsWith('62') && digits.length >= 10) {
+    digits = `0${digits.slice(2)}`;
+  }
+  return { lower, digits };
+}
+
+function doesClientOrderContactMatch(orderContact: string, inputContact: string): boolean {
+  const a = normalizeClientContactMatch(orderContact);
+  const b = normalizeClientContactMatch(inputContact);
+  if (!a.lower || !b.lower) return false;
+  if (a.lower === b.lower && b.lower.length >= 5) return true;
+  if (a.digits.length >= 8 && b.digits.length >= 8 && a.digits === b.digits) return true;
+  return false;
+}
+
+function writeClientFeatureAccessStoreSync(
+  data: ClientFeatureAccessStore,
+  opts?: { preserveUpdatedAt?: boolean; skipRemoteSync?: boolean }
+): void {
+  const nextData: ClientFeatureAccessStore = {
+    ...data,
+    updatedAt: opts?.preserveUpdatedAt && data.updatedAt ? data.updatedAt : new Date().toISOString(),
+  };
   try {
-    localStorage.setItem(
-      CLIENT_FEATURE_ACCESS_KEY,
-      JSON.stringify({ ...data, updatedAt: new Date().toISOString() })
-    );
+    localStorage.setItem(CLIENT_FEATURE_ACCESS_KEY, JSON.stringify(nextData));
   } catch {
     // ignore storage errors
+  }
+  if (!opts?.skipRemoteSync) {
+    void syncFeatureAccessToSupabaseBrowser(nextData);
+  }
+}
+
+async function syncFeatureAccessToSupabaseBrowser(
+  store?: ClientFeatureAccessStore
+): Promise<void> {
+  const sb = getBrowserSupabaseClient();
+  if (!sb) return;
+  const target = store || readClientFeatureAccessStoreSync();
+  try {
+    await upsertBrowserSupabase(sb, 'app_settings', [
+      {
+        id: 'feature_access_v1',
+        company_name: 'FEATURE_ACCESS_V1',
+        company_subtitle: 'SYSTEM_FEATURE_ACCESS',
+        late_deduction_per_minute: 0,
+        shifts: [],
+        company_profile: target,
+        updated_at: target.updatedAt || new Date().toISOString(),
+      },
+    ]);
+  } catch {
+    // non-blocking remote sync
+  }
+}
+
+async function pullFeatureAccessFromSupabaseBrowser(notifyOnChange = false): Promise<boolean> {
+  const sb = getBrowserSupabaseClient();
+  if (!sb) return false;
+  try {
+    const { data, error } = await sb
+      .from('app_settings')
+      .select('id, company_profile, updated_at')
+      .eq('id', 'feature_access_v1')
+      .limit(1);
+    if (error || !data || data.length === 0) return false;
+    const raw = (data[0] as Record<string, unknown>).company_profile as
+      | Partial<ClientFeatureAccessStore>
+      | undefined;
+    if (!raw || typeof raw !== 'object') return false;
+    const prevRaw = readStorageItem(CLIENT_FEATURE_ACCESS_KEY);
+    const nextStore: ClientFeatureAccessStore = {
+      lockedFeatures:
+        raw.lockedFeatures && typeof raw.lockedFeatures === 'object' ? raw.lockedFeatures : {},
+      activeUnlocks:
+        raw.activeUnlocks && typeof raw.activeUnlocks === 'object' ? raw.activeUnlocks : {},
+      vouchers: Array.isArray(raw.vouchers) ? raw.vouchers : [],
+      developerContact: normalizeDeveloperContactConfig(raw.developerContact),
+      pricingPlans: Array.isArray(raw.pricingPlans)
+        ? raw.pricingPlans
+            .map((p, i) => normalizeClientPricingPlan(p, i + 1))
+            .filter((p): p is ActivationPricingPlan => Boolean(p))
+            .sort((a, b) => a.sortOrder - b.sortOrder)
+        : DEFAULT_ACTIVATION_PRICING_PLANS.map((p) => ({ ...p })),
+      promos: Array.isArray(raw.promos)
+        ? raw.promos
+            .map((p) => normalizeClientPromo(p))
+            .filter((p): p is ActivationPromo => Boolean(p))
+        : [],
+      purchaseOrders: Array.isArray(raw.purchaseOrders)
+        ? raw.purchaseOrders.filter((o) => Boolean(o && o.id && o.orderCode))
+        : [],
+      updatedAt:
+        typeof raw.updatedAt === 'string' && raw.updatedAt
+          ? raw.updatedAt
+          : String((data[0] as Record<string, unknown>).updated_at || new Date().toISOString()),
+    };
+    const nextSerialized = JSON.stringify(nextStore);
+    if (prevRaw !== nextSerialized) {
+      writeClientFeatureAccessStoreSync(nextStore, {
+        preserveUpdatedAt: true,
+        skipRemoteSync: true,
+      });
+      if (notifyOnChange) {
+        notifyScopeRefresh('security', 'supabase');
+      }
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
   }
 }
 
@@ -7510,28 +7782,73 @@ function generateClientVoucherCode(existing: Set<string>): string {
   return `KP-${seg(4)}-${Date.now().toString(36).toUpperCase().slice(-4)}-${seg(4)}`;
 }
 
-export async function clientGetFeatureAccess(): Promise<FeatureAccessSnapshot> {
-  const store = readClientFeatureAccessStoreSync();
+function buildClientPublicFeatureAccess(
+  store: ClientFeatureAccessStore,
+  nowIso: string = new Date().toISOString()
+): FeatureAccessSnapshot {
+  const nowMs = Date.now();
+  const publicPlans = [...store.pricingPlans]
+    .filter((p) => p.active)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+  const publicPromos = store.promos.filter((promo) => {
+    if (!promo.active || !promo.isPublic) return false;
+    if (promo.usageLimit > 0 && promo.usedCount >= promo.usageLimit) return false;
+    if (promo.validUntil) {
+      const endRaw = promo.validUntil.trim();
+      const untilMs = /^\d{4}-\d{2}-\d{2}$/.test(endRaw)
+        ? Date.parse(`${endRaw}T23:59:59.999Z`)
+        : Date.parse(endRaw);
+      if (Number.isFinite(untilMs) && nowMs > untilMs) return false;
+    }
+    return true;
+  });
   return {
     lockedFeatures: store.lockedFeatures,
     activeUnlocks: store.activeUnlocks,
     developerContact: normalizeDeveloperContactConfig(store.developerContact),
-    serverNow: new Date().toISOString(),
+    pricingPlans: publicPlans,
+    promos: publicPromos,
+    updatedAt: store.updatedAt,
+    serverNow: nowIso,
   };
+}
+
+function sanitizeClientOrdersForSuperuser(
+  orders: ActivationPurchaseOrder[]
+): ActivationPurchaseOrder[] {
+  return orders.map(({ claimToken: _claimToken, ...rest }) => rest);
+}
+
+function buildClientSuperuserControls(
+  store: ClientFeatureAccessStore,
+  nowIso: string = new Date().toISOString()
+): SuperuserFeatureControlSnapshot {
+  return {
+    lockedFeatures: store.lockedFeatures,
+    activeUnlocks: store.activeUnlocks,
+    vouchers: store.vouchers,
+    developerContact: normalizeDeveloperContactConfig(store.developerContact),
+    pricingPlans: [...store.pricingPlans].sort((a, b) => a.sortOrder - b.sortOrder),
+    promos: store.promos,
+    purchaseOrders: sanitizeClientOrdersForSuperuser(store.purchaseOrders),
+    updatedAt: store.updatedAt,
+    serverNow: nowIso,
+  };
+}
+
+export async function clientGetFeatureAccess(): Promise<FeatureAccessSnapshot> {
+  await pullFeatureAccessFromSupabaseBrowser(false);
+  const store = readClientFeatureAccessStoreSync();
+  return buildClientPublicFeatureAccess(store);
 }
 
 export async function clientGetSuperuserFeatureControls(
   token: string
 ): Promise<SuperuserFeatureControlSnapshot> {
   assertSuperuserSessionToken(token);
+  await pullFeatureAccessFromSupabaseBrowser(false);
   const store = readClientFeatureAccessStoreSync();
-  return {
-    lockedFeatures: store.lockedFeatures,
-    activeUnlocks: store.activeUnlocks,
-    vouchers: store.vouchers,
-    developerContact: normalizeDeveloperContactConfig(store.developerContact),
-    serverNow: new Date().toISOString(),
-  };
+  return buildClientSuperuserControls(store);
 }
 
 export async function clientUpdateDeveloperContacts(
@@ -7581,6 +7898,444 @@ export async function clientUpdateDeveloperContacts(
   };
 }
 
+export async function clientUpsertActivationPricingPlan(
+  token: string,
+  payload: Partial<ActivationPricingPlan>
+): Promise<{ ok: boolean; plan: ActivationPricingPlan; pricingPlans: ActivationPricingPlan[]; serverNow: string }> {
+  assertSuperuserSessionToken(token);
+  const store = readClientFeatureAccessStoreSync();
+  const existingIdx = payload.id
+    ? store.pricingPlans.findIndex((p) => p.id === payload.id)
+    : -1;
+  const nowIso = new Date().toISOString();
+  const normalized = normalizeClientPricingPlan(
+    {
+      ...payload,
+      id:
+        existingIdx !== -1
+          ? store.pricingPlans[existingIdx].id
+          : payload.id || `plan_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      updatedAt: nowIso,
+    },
+    store.pricingPlans.length + 1
+  );
+  if (!normalized) {
+    throw new HttpApiError(400, 'Nama paket aktivasi dan detail harga harus valid.');
+  }
+  if (normalized.targetMode === 'selected' && normalized.featureKeys.length === 0) {
+    throw new HttpApiError(
+      400,
+      'Pilih minimal 1 fitur target untuk paket fitur tertentu, atau pilih Semua Fitur Terkunci.'
+    );
+  }
+  const nextPlans = [...store.pricingPlans];
+  if (existingIdx !== -1) nextPlans[existingIdx] = normalized;
+  else nextPlans.push(normalized);
+  nextPlans.sort((a, b) => a.sortOrder - b.sortOrder);
+
+  writeClientFeatureAccessStoreSync({
+    ...store,
+    pricingPlans: nextPlans,
+    updatedAt: nowIso,
+  });
+  return { ok: true, plan: normalized, pricingPlans: nextPlans, serverNow: nowIso };
+}
+
+export async function clientDeleteActivationPricingPlan(
+  token: string,
+  planId: string
+): Promise<{ ok: boolean; pricingPlans: ActivationPricingPlan[]; serverNow: string }> {
+  assertSuperuserSessionToken(token);
+  const store = readClientFeatureAccessStoreSync();
+  const exists = store.pricingPlans.some((p) => p.id === planId);
+  if (!exists) throw new HttpApiError(404, 'Paket harga aktivasi tidak ditemukan.');
+  const nextPlans = store.pricingPlans.filter((p) => p.id !== planId);
+  const nowIso = new Date().toISOString();
+  writeClientFeatureAccessStoreSync({ ...store, pricingPlans: nextPlans, updatedAt: nowIso });
+  return { ok: true, pricingPlans: nextPlans, serverNow: nowIso };
+}
+
+export async function clientUpsertActivationPromo(
+  token: string,
+  payload: Partial<ActivationPromo>
+): Promise<{ ok: boolean; promo: ActivationPromo; promos: ActivationPromo[]; serverNow: string }> {
+  assertSuperuserSessionToken(token);
+  const store = readClientFeatureAccessStoreSync();
+  const existingIdx = payload.id
+    ? store.promos.findIndex((p) => p.id === payload.id)
+    : -1;
+  const nowIso = new Date().toISOString();
+  const normalized = normalizeClientPromo({
+    ...payload,
+    id:
+      existingIdx !== -1
+        ? store.promos[existingIdx].id
+        : payload.id || `promo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    usedCount:
+      existingIdx !== -1
+        ? store.promos[existingIdx].usedCount
+        : Number(payload.usedCount) || 0,
+    updatedAt: nowIso,
+  });
+  if (!normalized) {
+    throw new HttpApiError(400, 'Kode promo harus diisi (huruf/angka tanpa spasi).');
+  }
+  if (store.promos.some((p) => p.code === normalized.code && p.id !== normalized.id)) {
+    throw new HttpApiError(409, `Kode promo ${normalized.code} sudah digunakan.`);
+  }
+  const nextPromos = [...store.promos];
+  if (existingIdx !== -1) nextPromos[existingIdx] = normalized;
+  else nextPromos.unshift(normalized);
+
+  writeClientFeatureAccessStoreSync({
+    ...store,
+    promos: nextPromos,
+    updatedAt: nowIso,
+  });
+  return { ok: true, promo: normalized, promos: nextPromos, serverNow: nowIso };
+}
+
+export async function clientDeleteActivationPromo(
+  token: string,
+  promoId: string
+): Promise<{ ok: boolean; promos: ActivationPromo[]; serverNow: string }> {
+  assertSuperuserSessionToken(token);
+  const store = readClientFeatureAccessStoreSync();
+  if (!store.promos.some((p) => p.id === promoId)) {
+    throw new HttpApiError(404, 'Kode promo tidak ditemukan.');
+  }
+  const nextPromos = store.promos.filter((p) => p.id !== promoId);
+  const nowIso = new Date().toISOString();
+  writeClientFeatureAccessStoreSync({ ...store, promos: nextPromos, updatedAt: nowIso });
+  return { ok: true, promos: nextPromos, serverNow: nowIso };
+}
+
+export async function clientQuoteActivationOrder(payload: {
+  planId: string;
+  promoCode?: string;
+}): Promise<{ ok: boolean; quote: ActivationPriceQuote; serverNow: string }> {
+  const store = readClientFeatureAccessStoreSync();
+  const plan = store.pricingPlans.find((p) => p.id === payload.planId && p.active);
+  if (!plan) {
+    throw new HttpApiError(404, 'Paket aktivasi tidak ditemukan atau sedang nonaktif.');
+  }
+  const codeNorm = String(payload.promoCode || '').trim().toUpperCase();
+  const promo = codeNorm ? store.promos.find((p) => p.code.toUpperCase() === codeNorm) : null;
+  const quote = calculateActivationPriceQuote(plan, promo, codeNorm);
+  return { ok: true, quote, serverNow: new Date().toISOString() };
+}
+
+export async function clientCreateActivationPurchaseOrder(payload: {
+  planId: string;
+  promoCode?: string;
+  buyerName: string;
+  buyerContact: string;
+  buyerCompany?: string;
+  paymentMethod: ActivationPaymentMethod;
+  notes?: string;
+}): Promise<{
+  ok: boolean;
+  order: ActivationPurchaseOrder;
+  quote: ActivationPriceQuote;
+  serverNow: string;
+}> {
+  const buyerName = String(payload.buyerName || '').trim().slice(0, 80);
+  const buyerContact = String(payload.buyerContact || '').trim().slice(0, 80);
+  if (!buyerName || !buyerContact) {
+    throw new HttpApiError(400, 'Nama pemesan dan nomor WhatsApp / Email wajib diisi.');
+  }
+  const store = readClientFeatureAccessStoreSync();
+  const plan = store.pricingPlans.find((p) => p.id === payload.planId && p.active);
+  if (!plan) {
+    throw new HttpApiError(404, 'Paket aktivasi tidak ditemukan atau sedang nonaktif.');
+  }
+  const codeNorm = String(payload.promoCode || '').trim().toUpperCase();
+  const promoIdx = codeNorm
+    ? store.promos.findIndex((p) => p.code.toUpperCase() === codeNorm)
+    : -1;
+  const promo = promoIdx !== -1 ? store.promos[promoIdx] : null;
+  const quote = calculateActivationPriceQuote(plan, promo, codeNorm);
+  if (codeNorm && quote.promoError) {
+    throw new HttpApiError(400, quote.promoError);
+  }
+  const nowIso = new Date().toISOString();
+  const orderCode = `KP-ORD-${Date.now().toString(36).toUpperCase().slice(-5)}${Math.random()
+    .toString(36)
+    .toUpperCase()
+    .slice(2, 6)}`;
+  const order: ActivationPurchaseOrder = {
+    id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    orderCode,
+    planId: plan.id,
+    planName: plan.name,
+    durationUnit: plan.durationUnit,
+    durationValue: plan.durationValue,
+    durationLabel: formatVoucherDurationLabel(plan.durationUnit, plan.durationValue),
+    targetMode: plan.targetMode,
+    featureKeys: [...plan.featureKeys],
+    basePrice: quote.basePrice,
+    packageDiscountAmount: quote.packageDiscountAmount,
+    promoCode: quote.promoApplied ? quote.promoCode : '',
+    promoDiscountAmount: quote.promoDiscountAmount,
+    finalPrice: quote.finalPrice,
+    buyerName,
+    buyerContact,
+    buyerCompany: String(payload.buyerCompany || '').trim().slice(0, 80),
+    paymentMethod: payload.paymentMethod || 'transfer_bank',
+    notes: String(payload.notes || '').trim().slice(0, 240),
+    status: 'pending',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    claimToken: generateBrowserHexToken(24),
+  };
+  const nextPromos = [...store.promos];
+  if (quote.promoApplied && promoIdx !== -1) {
+    nextPromos[promoIdx] = {
+      ...nextPromos[promoIdx],
+      usedCount: nextPromos[promoIdx].usedCount + 1,
+      updatedAt: nowIso,
+    };
+  }
+  writeClientFeatureAccessStoreSync({
+    ...store,
+    promos: nextPromos,
+    purchaseOrders: [order, ...store.purchaseOrders].slice(0, 500),
+    updatedAt: nowIso,
+  });
+  appendClientActivityLog({
+    actorRole: 'sistem',
+    actorLabel: buyerName,
+    authMethod: 'Pembelian Aktivasi',
+    category: 'pengaturan',
+    action: 'activation_order_created',
+    severity: 'info',
+    summary: `Pesanan kode aktivasi ${order.orderCode} (${order.planName}) oleh ${order.buyerName} senilai ${formatIdrCurrency(order.finalPrice)}.`,
+    httpMethod: 'POST',
+    endpoint: '/api/activation-orders',
+  });
+  return { ok: true, order, quote, serverNow: nowIso };
+}
+
+export async function clientIssueVoucherForActivationOrder(
+  token: string,
+  orderId: string
+): Promise<{
+  ok: boolean;
+  order: ActivationPurchaseOrder;
+  voucher: FeatureVoucher;
+  purchaseOrders: ActivationPurchaseOrder[];
+  vouchers: FeatureVoucher[];
+  serverNow: string;
+}> {
+  assertSuperuserSessionToken(token);
+  const store = readClientFeatureAccessStoreSync();
+  const idx = store.purchaseOrders.findIndex((o) => o.id === orderId);
+  if (idx === -1) throw new HttpApiError(404, 'Pesanan aktivasi tidak ditemukan.');
+  const order = store.purchaseOrders[idx];
+  if (order.status === 'cancelled') {
+    throw new HttpApiError(409, 'Pesanan yang sudah dibatalkan tidak dapat diterbitkan.');
+  }
+  if (order.status === 'issued' && order.issuedVoucherCode) {
+    const existing =
+      store.vouchers.find((v) => v.code === order.issuedVoucherCode) || store.vouchers[0];
+    return {
+      ok: true,
+      order,
+      voucher: existing,
+      purchaseOrders: store.purchaseOrders,
+      vouchers: store.vouchers,
+      serverNow: new Date().toISOString(),
+    };
+  }
+  const nowIso = new Date().toISOString();
+  const existingCodes = new Set(store.vouchers.map((v) => v.code));
+  const code = generateClientVoucherCode(existingCodes);
+  const voucher: FeatureVoucher = {
+    id: `fv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    code,
+    label: `Order ${order.orderCode} · ${order.buyerName}`.slice(0, 80),
+    targetMode: order.targetMode,
+    featureKeys: [...order.featureKeys],
+    durationValue: order.durationValue,
+    durationUnit: order.durationUnit,
+    status: 'active',
+    createdAt: nowIso,
+    createdBy: 'Superuser (Pesanan)',
+    orderId: order.id,
+  };
+  const nextOrder: ActivationPurchaseOrder = {
+    ...order,
+    status: 'issued',
+    issuedVoucherId: voucher.id,
+    issuedVoucherCode: voucher.code,
+    issuedAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const nextOrders = [...store.purchaseOrders];
+  nextOrders[idx] = nextOrder;
+  const nextVouchers = [voucher, ...store.vouchers].slice(0, 1000);
+  writeClientFeatureAccessStoreSync({
+    ...store,
+    vouchers: nextVouchers,
+    purchaseOrders: nextOrders,
+    updatedAt: nowIso,
+  });
+  return {
+    ok: true,
+    order: (({ claimToken: _ct, ...rest }) => rest)(nextOrder),
+    voucher,
+    purchaseOrders: sanitizeClientOrdersForSuperuser(nextOrders),
+    vouchers: nextVouchers,
+    serverNow: nowIso,
+  };
+}
+
+export async function clientTrackActivationOrders(payload: {
+  items?: { orderCode: string; claimToken: string }[];
+  lookup?: { orderCode: string; buyerContact: string };
+}): Promise<{
+  ok: boolean;
+  orders: TrackedActivationOrderItem[];
+  lookupError: string | null;
+  serverNow: string;
+}> {
+  await pullFeatureAccessFromSupabaseBrowser(false);
+  const store = readClientFeatureAccessStoreSync();
+  const matched = new Map<string, TrackedActivationOrderItem>();
+
+  const toItem = (
+    order: ActivationPurchaseOrder,
+    matchedBy: 'token' | 'contact'
+  ): TrackedActivationOrderItem => {
+    const codeNorm = String(order.issuedVoucherCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '');
+    const voucher = store.vouchers.find(
+      (v) =>
+        (order.issuedVoucherId && v.id === order.issuedVoucherId) ||
+        (codeNorm &&
+          v.code.trim().toUpperCase().replace(/\s+/g, '') === codeNorm)
+    );
+    return {
+      id: order.id,
+      orderCode: order.orderCode,
+      planName: order.planName,
+      durationLabel: order.durationLabel,
+      finalPrice: order.finalPrice,
+      status: order.status,
+      createdAt: order.createdAt,
+      issuedAt: order.issuedAt,
+      issuedVoucherCode: order.issuedVoucherCode,
+      voucherStatus: voucher?.status,
+      unlockedUntil: voucher?.unlockedUntil,
+      cancelledAt: order.cancelledAt,
+      cancelReason: order.cancelReason,
+      matchedBy,
+    };
+  };
+
+  if (Array.isArray(payload.items)) {
+    for (const item of payload.items.slice(0, 30)) {
+      const code = String(item.orderCode || '').trim().toUpperCase();
+      const token = String(item.claimToken || '').trim();
+      if (!code || token.length < 16) continue;
+      const order = store.purchaseOrders.find(
+        (o) => o.orderCode.toUpperCase() === code && o.claimToken === token
+      );
+      if (order) {
+        matched.set(order.id, toItem(order, 'token'));
+      }
+    }
+  }
+
+  let lookupError: string | null = null;
+  if (payload.lookup && (payload.lookup.orderCode || payload.lookup.buyerContact)) {
+    const code = String(payload.lookup.orderCode || '').trim().toUpperCase();
+    const contact = String(payload.lookup.buyerContact || '').trim();
+    if (!code || !contact) {
+      lookupError = 'Masukkan Kode Pesanan dan No. WhatsApp/Email pemesan secara lengkap.';
+    } else {
+      const order = store.purchaseOrders.find(
+        (o) =>
+          o.orderCode.toUpperCase() === code &&
+          doesClientOrderContactMatch(o.buyerContact, contact)
+      );
+      if (!order) {
+        lookupError = 'Pesanan tidak ditemukan atau No. WhatsApp/Email pemesan tidak cocok.';
+      } else {
+        matched.set(order.id, toItem(order, 'contact'));
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    orders: Array.from(matched.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    ),
+    lookupError,
+    serverNow: new Date().toISOString(),
+  };
+}
+
+export async function clientCancelActivationPurchaseOrder(
+  token: string,
+  orderId: string,
+  reason?: string
+): Promise<{
+  ok: boolean;
+  order: ActivationPurchaseOrder;
+  purchaseOrders: ActivationPurchaseOrder[];
+  promos: ActivationPromo[];
+  serverNow: string;
+}> {
+  assertSuperuserSessionToken(token);
+  const store = readClientFeatureAccessStoreSync();
+  const idx = store.purchaseOrders.findIndex((o) => o.id === orderId);
+  if (idx === -1) throw new HttpApiError(404, 'Pesanan aktivasi tidak ditemukan.');
+  const order = store.purchaseOrders[idx];
+  if (order.status === 'issued') {
+    throw new HttpApiError(409, 'Pesanan sudah diterbitkan vouchernya.');
+  }
+  const nowIso = new Date().toISOString();
+  const nextPromos = [...store.promos];
+  if (order.status === 'pending' && order.promoCode) {
+    const pIdx = nextPromos.findIndex(
+      (p) => p.code.toUpperCase() === order.promoCode.toUpperCase()
+    );
+    if (pIdx !== -1 && nextPromos[pIdx].usedCount > 0) {
+      nextPromos[pIdx] = {
+        ...nextPromos[pIdx],
+        usedCount: Math.max(0, nextPromos[pIdx].usedCount - 1),
+        updatedAt: nowIso,
+      };
+    }
+  }
+  const nextOrder: ActivationPurchaseOrder = {
+    ...order,
+    status: 'cancelled',
+    cancelledAt: nowIso,
+    cancelReason: String(reason || '').trim().slice(0, 140) || 'Dibatalkan oleh Superuser',
+    updatedAt: nowIso,
+  };
+  const nextOrders = [...store.purchaseOrders];
+  nextOrders[idx] = nextOrder;
+  writeClientFeatureAccessStoreSync({
+    ...store,
+    promos: nextPromos,
+    purchaseOrders: nextOrders,
+    updatedAt: nowIso,
+  });
+  return {
+    ok: true,
+    order: (({ claimToken: _ct, ...rest }) => rest)(nextOrder),
+    purchaseOrders: sanitizeClientOrdersForSuperuser(nextOrders),
+    promos: nextPromos,
+    serverNow: nowIso,
+  };
+}
+
 export async function clientUpdateFeatureLocks(
   token: string,
   payload: {
@@ -7607,10 +8362,11 @@ export async function clientUpdateFeatureLocks(
       else delete nextLocks[k];
     }
   }
+  const nowIso = new Date().toISOString();
   const updated: ClientFeatureAccessStore = {
     ...store,
     lockedFeatures: nextLocks,
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
   };
   writeClientFeatureAccessStoreSync(updated);
   appendClientActivityLog({
@@ -7624,13 +8380,7 @@ export async function clientUpdateFeatureLocks(
     httpMethod: 'POST',
     endpoint: '/api/superuser/feature-locks',
   });
-  return {
-    lockedFeatures: updated.lockedFeatures,
-    activeUnlocks: updated.activeUnlocks,
-    vouchers: updated.vouchers,
-    developerContact: normalizeDeveloperContactConfig(updated.developerContact),
-    serverNow: new Date().toISOString(),
-  };
+  return buildClientSuperuserControls(updated, nowIso);
 }
 
 export async function clientCreateFeatureVouchers(
@@ -7690,20 +8440,143 @@ export async function clientCreateFeatureVouchers(
 export async function clientRevokeFeatureVoucher(
   token: string,
   voucherId: string
-): Promise<{ ok: boolean; voucher: FeatureVoucher; vouchers: FeatureVoucher[]; serverNow: string }> {
+): Promise<{
+  ok: boolean;
+  voucher: FeatureVoucher;
+  vouchers: FeatureVoucher[];
+  activeUnlocks: Record<string, FeatureUnlockGrant>;
+  clearedRunning: number;
+  serverNow: string;
+}> {
   assertSuperuserSessionToken(token);
   const store = readClientFeatureAccessStoreSync();
   const idx = store.vouchers.findIndex((v) => v.id === voucherId);
   if (idx === -1) throw new HttpApiError(404, 'Voucher tidak ditemukan.');
   const target = store.vouchers[idx];
-  if (target.status === 'used') {
-    throw new HttpApiError(409, 'Voucher yang sudah terpakai tidak dapat diubah.');
-  }
-  const nextVouchers = [...store.vouchers];
-  nextVouchers[idx] = { ...target, status: 'revoked' };
+  const wasUsed = target.status === 'used';
+  const normCode = target.code.trim().toUpperCase().replace(/\s+/g, '');
   const nowIso = new Date().toISOString();
-  writeClientFeatureAccessStoreSync({ ...store, vouchers: nextVouchers, updatedAt: nowIso });
-  return { ok: true, voucher: nextVouchers[idx], vouchers: nextVouchers, serverNow: nowIso };
+
+  const nextUnlocks: Record<string, FeatureUnlockGrant> = { ...store.activeUnlocks };
+  let clearedRunning = 0;
+  for (const [grantKey, grant] of Object.entries(nextUnlocks)) {
+    if (!grant) continue;
+    const matchesCode =
+      grant.voucherCode.trim().toUpperCase().replace(/\s+/g, '') === normCode;
+    const matchesPermTarget =
+      wasUsed &&
+      target.durationUnit === 'permanen' &&
+      grant.unlockedUntil === 'permanen' &&
+      ((target.targetMode === 'all' && grantKey === 'all') ||
+        (target.targetMode === 'selected' &&
+          target.featureKeys.includes(grantKey as LockableFeatureKey)));
+    if (matchesCode || matchesPermTarget) {
+      delete nextUnlocks[grantKey];
+      clearedRunning += 1;
+    }
+  }
+
+  const nextVouchers = [...store.vouchers];
+  if (target.status !== 'revoked') {
+    nextVouchers[idx] = {
+      ...target,
+      status: 'revoked',
+      revokedAt: nowIso,
+      revokedReason: wasUsed
+        ? 'Dimatikan oleh Superuser saat berjalan — kode & sisa aktif hangus'
+        : 'Dibatalkan oleh Superuser',
+    };
+  }
+  writeClientFeatureAccessStoreSync({
+    ...store,
+    vouchers: nextVouchers,
+    activeUnlocks: nextUnlocks,
+    updatedAt: nowIso,
+  });
+  return {
+    ok: true,
+    voucher: nextVouchers[idx],
+    vouchers: nextVouchers,
+    activeUnlocks: nextUnlocks,
+    clearedRunning,
+    serverNow: nowIso,
+  };
+}
+
+export async function clientTerminateActiveUnlock(
+  token: string,
+  payload: { featureKey?: string; voucherCode?: string; allRunning?: boolean }
+): Promise<{
+  ok: boolean;
+  terminatedCount: number;
+  activeUnlocks: Record<string, FeatureUnlockGrant>;
+  vouchers: FeatureVoucher[];
+  serverNow: string;
+}> {
+  assertSuperuserSessionToken(token);
+  const store = readClientFeatureAccessStoreSync();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const allRunning = Boolean(payload.allRunning);
+  const targetKey = String(payload.featureKey || '').trim();
+  const targetCode = String(payload.voucherCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+
+  const nextUnlocks: Record<string, FeatureUnlockGrant> = {};
+  const terminatedCodes = new Set<string>();
+  let terminatedCount = 0;
+
+  for (const [grantKey, grant] of Object.entries(store.activeUnlocks || {})) {
+    if (!grant) continue;
+    const grantCode = grant.voucherCode.trim().toUpperCase().replace(/\s+/g, '');
+    const kill =
+      allRunning ||
+      (targetKey && grantKey === targetKey) ||
+      (targetCode && grantCode === targetCode);
+    if (kill) {
+      terminatedCount += 1;
+      if (grantCode) terminatedCodes.add(grantCode);
+    } else {
+      nextUnlocks[grantKey] = grant;
+    }
+  }
+  if (targetCode) terminatedCodes.add(targetCode);
+
+  const nextVouchers = store.vouchers.map((v) => {
+    const codeNorm = v.code.trim().toUpperCase().replace(/\s+/g, '');
+    const isRunningUsed =
+      allRunning &&
+      v.status === 'used' &&
+      (v.unlockedUntil === 'permanen' ||
+        (Boolean(v.unlockedUntil) && Date.parse(String(v.unlockedUntil)) > nowMs));
+    if ((terminatedCodes.has(codeNorm) || isRunningUsed) && v.status !== 'revoked') {
+      return {
+        ...v,
+        status: 'revoked' as const,
+        revokedAt: nowIso,
+        revokedReason:
+          'Dimatikan oleh Superuser — kode & seluruh sisa masa aktif (termasuk permanen) hangus',
+      };
+    }
+    return v;
+  });
+
+  writeClientFeatureAccessStoreSync({
+    ...store,
+    activeUnlocks: nextUnlocks,
+    vouchers: nextVouchers,
+    updatedAt: nowIso,
+  });
+
+  return {
+    ok: true,
+    terminatedCount,
+    activeUnlocks: nextUnlocks,
+    vouchers: nextVouchers,
+    serverNow: nowIso,
+  };
 }
 
 export async function clientRedeemFeatureVoucher(payload: {
@@ -7739,7 +8612,7 @@ export async function clientRedeemFeatureVoucher(payload: {
   if (voucher.status === 'revoked') {
     throw new HttpApiError(
       409,
-      'Kode voucher ini telah dibatalkan oleh Superuser dan tidak berlaku.'
+      'Kode aktivasi ini telah dimatikan/dibatalkan oleh Superuser dan sudah hangus. Silakan beli kode aktivasi baru dari Develover.'
     );
   }
   const nowMs = Date.now();
@@ -7790,21 +8663,17 @@ export async function clientRedeemFeatureVoucher(payload: {
   };
   const nextVouchers = [...store.vouchers];
   nextVouchers[idx] = redeemedVoucher;
-  writeClientFeatureAccessStoreSync({
+  const updatedStore: ClientFeatureAccessStore = {
     ...store,
     vouchers: nextVouchers,
     activeUnlocks: nextUnlocks,
     updatedAt: nowIso,
-  });
+  };
+  writeClientFeatureAccessStoreSync(updatedStore);
   return {
     ok: true,
     redeemedVoucher,
     durationLabel,
-    featureAccess: {
-      lockedFeatures: store.lockedFeatures,
-      activeUnlocks: nextUnlocks,
-      developerContact: normalizeDeveloperContactConfig(store.developerContact),
-      serverNow: nowIso,
-    },
+    featureAccess: buildClientPublicFeatureAccess(updatedStore, nowIso),
   };
 }
