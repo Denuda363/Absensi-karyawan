@@ -6,6 +6,7 @@ import {
   KeyRound,
   ChevronLeft,
   ChevronRight,
+  ShoppingBag,
 } from 'lucide-react';
 import {
   AppActiveStatusSummary,
@@ -41,6 +42,7 @@ interface SidebarProps {
   featureAccess?: FeatureAccessSnapshot | null;
   appActiveSummary?: AppActiveStatusSummary;
   onOpenSuperuserVault?: () => void;
+  onOpenBuyActivation?: () => void;
 }
 
 const SIDEBAR_COLLAPSED_KEY = 'kp_sidebar_collapsed';
@@ -107,6 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   featureAccess = null,
   appActiveSummary,
   onOpenSuperuserVault,
+  onOpenBuyActivation,
 }) => {
   const hasAnyAdmin = isAttendanceAdmin || isFinanceAdmin;
   const financeRoleTitle =
@@ -410,27 +413,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }`}
       >
         {isCompact ? (
-          <div
-            onMouseEnter={(e) =>
-              showFloatingTooltip(e.currentTarget, adminStatusTitle)
-            }
-            onMouseLeave={() => setTooltip(null)}
-            onClick={(e) => {
-              if (isSuperuser && e.detail >= 3 && onOpenSuperuserVault) {
-                onOpenSuperuserVault();
-                onCloseMobile();
+          <div className="space-y-1.5">
+            <div
+              onMouseEnter={(e) =>
+                showFloatingTooltip(e.currentTarget, adminStatusTitle)
               }
-            }}
-            title={`${adminStatusTitle} — ${adminStatusSub}`}
-            className="app-sidebar-footer-card w-11 h-11 mx-auto rounded-xl border border-slate-800/80 bg-slate-900/50 flex items-center justify-center relative"
-          >
-            <Theme3DIcon
-              name="shield"
-              themeId={themeId}
-              size="sm"
-              active={hasAnyAdmin}
-              tone={hasAnyAdmin ? 'vivid' : 'muted'}
-            />
+              onMouseLeave={() => setTooltip(null)}
+              onClick={(e) => {
+                if (isSuperuser && e.detail >= 3 && onOpenSuperuserVault) {
+                  onOpenSuperuserVault();
+                  onCloseMobile();
+                }
+              }}
+              title={`${adminStatusTitle} — ${adminStatusSub}`}
+              className="app-sidebar-footer-card w-11 h-11 mx-auto rounded-xl border border-slate-800/80 bg-slate-900/50 flex items-center justify-center relative"
+            >
+              <Theme3DIcon
+                name="shield"
+                themeId={themeId}
+                size="sm"
+                active={hasAnyAdmin}
+                tone={hasAnyAdmin ? 'vivid' : 'muted'}
+              />
+            </div>
+            {appActiveSummary && onOpenBuyActivation && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenBuyActivation();
+                  onCloseMobile();
+                }}
+                onMouseEnter={(e) =>
+                  showFloatingTooltip(
+                    e.currentTarget,
+                    `Masa Aktif (${appActiveSummary.shortLabel}) · Beli / Perpanjang`
+                  )
+                }
+                onMouseLeave={() => setTooltip(null)}
+                onFocus={(e) =>
+                  showFloatingTooltip(
+                    e.currentTarget,
+                    `Masa Aktif (${appActiveSummary.shortLabel}) · Beli / Perpanjang`
+                  )
+                }
+                onBlur={() => setTooltip(null)}
+                aria-label="Beli atau Perpanjang Kode Aktivasi"
+                title={`Masa Aktif: ${appActiveSummary.shortLabel} — Klik untuk Beli / Perpanjang Kode`}
+                className={`w-11 h-11 mx-auto rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                  appActiveSummary.tone === 'locked'
+                    ? 'bg-rose-500/20 border-rose-400/40 text-rose-300 hover:bg-rose-500/30'
+                    : appActiveSummary.tone === 'voucher'
+                      ? 'bg-amber-500/15 border-amber-400/35 text-amber-300 hover:bg-amber-500/25'
+                      : 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/25'
+                }`}
+              >
+                <ShoppingBag className="w-4 h-4" />
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-1.5">
@@ -479,20 +518,39 @@ export const Sidebar: React.FC<SidebarProps> = ({
             {appActiveSummary && (
               <div
                 title={appActiveSummary.detailLabel}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-900/55 border border-slate-800/80 flex items-center justify-between gap-2 text-[10.5px]"
+                className="px-2.5 py-2 rounded-xl bg-slate-900/65 border border-slate-800/85 space-y-1.5"
               >
-                <span className="text-slate-400 truncate">Masa Aktif</span>
-                <span
-                  className={`font-mono font-bold tabular-nums truncate ${
-                    appActiveSummary.tone === 'locked'
-                      ? 'text-rose-300'
-                      : appActiveSummary.tone === 'voucher'
-                        ? 'text-amber-300'
-                        : 'text-emerald-300'
-                  }`}
-                >
-                  {appActiveSummary.shortLabel}
-                </span>
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="text-slate-400 truncate">Masa Aktif</span>
+                  <span
+                    className={`font-mono font-bold tabular-nums truncate ${
+                      appActiveSummary.tone === 'locked'
+                        ? 'text-rose-300'
+                        : appActiveSummary.tone === 'voucher'
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                    }`}
+                  >
+                    {appActiveSummary.shortLabel}
+                  </span>
+                </div>
+                {onOpenBuyActivation && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenBuyActivation();
+                      onCloseMobile();
+                    }}
+                    className="w-full min-h-[30px] px-2.5 py-1 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <ShoppingBag className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      {appActiveSummary.tone === 'locked'
+                        ? 'Beli Kode Aktivasi'
+                        : 'Beli / Perpanjang Kode'}
+                    </span>
+                  </button>
+                )}
               </div>
             )}
           </div>

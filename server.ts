@@ -12895,6 +12895,14 @@ async function startServer() {
       voucher.durationValue
     );
 
+    const globalGrant = nextUnlocks['all'];
+    const globalExpMs =
+      globalGrant &&
+      globalGrant.unlockedUntil &&
+      globalGrant.unlockedUntil !== 'permanen'
+        ? Date.parse(globalGrant.unlockedUntil)
+        : 0;
+
     let canonicalUnlockedUntil = '';
     for (const targetKey of targetKeys) {
       const existingGrant = nextUnlocks[targetKey];
@@ -12904,16 +12912,21 @@ async function startServer() {
         existingGrant.unlockedUntil !== 'permanen'
           ? Date.parse(existingGrant.unlockedUntil)
           : 0;
-      const baseMs =
-        existingGrant?.unlockedUntil === 'permanen'
-          ? nowMs
-          : Number.isFinite(existingExpMs) && existingExpMs > nowMs
-            ? existingExpMs
-            : nowMs;
-      const unlockedUntil =
-        existingGrant?.unlockedUntil === 'permanen'
-          ? 'permanen'
-          : addVoucherDurationMs(baseMs, voucher.durationUnit, voucher.durationValue);
+      const isAlreadyPerm =
+        existingGrant?.unlockedUntil === 'permanen' ||
+        (targetKey !== 'all' && globalGrant?.unlockedUntil === 'permanen');
+      const baseMs = isAlreadyPerm
+        ? nowMs
+        : Math.max(
+            nowMs,
+            Number.isFinite(existingExpMs) && existingExpMs > nowMs ? existingExpMs : 0,
+            targetKey !== 'all' && Number.isFinite(globalExpMs) && globalExpMs > nowMs
+              ? globalExpMs
+              : 0
+          );
+      const unlockedUntil = isAlreadyPerm
+        ? 'permanen'
+        : addVoucherDurationMs(baseMs, voucher.durationUnit, voucher.durationValue);
       canonicalUnlockedUntil = unlockedUntil;
       nextUnlocks[targetKey] = {
         featureKey: targetKey,

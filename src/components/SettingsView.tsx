@@ -25,6 +25,7 @@ import {
   Save,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Trash2,
   Upload,
@@ -104,6 +105,8 @@ interface SettingsViewProps {
   isSuperuser?: boolean;
   onOpenAdminModeModal?: (scope?: 'auto' | 'attendance' | 'finance') => void;
   onOpenSuperuserVault?: () => void;
+  onOpenBuyActivation?: () => void;
+  onOpenRedeemModal?: () => void;
   featureAccess?: FeatureAccessSnapshot | null;
   nowTick?: number;
   onTestActivePeriodWarning?: (draftWarning: ActivePeriodWarningSettings) => void;
@@ -136,6 +139,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   isSuperuser = false,
   onOpenAdminModeModal,
   onOpenSuperuserVault,
+  onOpenBuyActivation,
+  onOpenRedeemModal,
   featureAccess = null,
   nowTick,
   onTestActivePeriodWarning,
@@ -3384,6 +3389,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-slate-900 border border-slate-700 text-slate-200">
                     Ambang: {formatActivePeriodWarningLead(activePeriodWarning.leadUnit, activePeriodWarning.leadValue)}
                   </span>
+                  {onOpenBuyActivation && (
+                    <button
+                      type="button"
+                      onClick={onOpenBuyActivation}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                      <span>Beli / Perpanjang Kode</span>
+                    </button>
+                  )}
+                  {onOpenRedeemModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenRedeemModal}
+                      className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                      <span>Masukkan Kode</span>
+                    </button>
+                  )}
                 </div>
               </div>
 

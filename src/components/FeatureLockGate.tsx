@@ -467,6 +467,7 @@ export const FeatureLockGate: React.FC<FeatureLockGateProps> = ({
           open={embeddedBuyOpen}
           featureAccess={featureAccess}
           preferredFeatureKey={featureKey}
+          nowTick={nowTick}
           onClose={() => {
             setEmbeddedBuyOpen(false);
             void refreshSavedOrderStatuses();

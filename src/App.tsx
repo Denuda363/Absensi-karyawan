@@ -805,6 +805,12 @@ function AppWorkspace() {
         onOpenSuperuserVault={
           isSuperuserSession ? () => setSuperuserVaultOpen(true) : undefined
         }
+        onOpenBuyActivation={() =>
+          setBuyModalState({
+            open: true,
+            preferredFeatureKey: effectiveFeatureKey,
+          })
+        }
       />
 
       <div className="flex-1 min-w-0 flex flex-col workspace-3d-canvas">
@@ -861,6 +867,10 @@ function AppWorkspace() {
                 <Clock className="w-3.5 h-3.5 shrink-0" />
               )}
               <span>Masa Aktif: {appActiveStatus.shortLabel}</span>
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                <ShoppingBag className="w-2.5 h-2.5 shrink-0" />
+                <span>Perpanjang</span>
+              </span>
             </button>
 
             <div className="hidden sm:block">
@@ -986,8 +996,13 @@ function AppWorkspace() {
             )}
             <span>Masa Aktif Aplikasi</span>
           </span>
-          <span className="font-mono font-bold tabular-nums truncate">
-            {appActiveStatus.shortLabel}
+          <span className="inline-flex items-center gap-1.5 min-w-0">
+            <span className="font-mono font-bold tabular-nums truncate">
+              {appActiveStatus.shortLabel}
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold shrink-0">
+              Beli / Perpanjang
+            </span>
           </span>
         </button>
 
@@ -1193,6 +1208,13 @@ function AppWorkspace() {
                     onOpenSuperuserVault={
                       isSuperuserSession ? () => setSuperuserVaultOpen(true) : undefined
                     }
+                    onOpenBuyActivation={() =>
+                      setBuyModalState({
+                        open: true,
+                        preferredFeatureKey: effectiveFeatureKey,
+                      })
+                    }
+                    onOpenRedeemModal={() => setGenericRedeemModalOpen(true)}
                     featureAccess={featureAccess}
                     nowTick={syncedNowMs}
                     onTestActivePeriodWarning={(draftWarning) =>
@@ -1550,6 +1572,7 @@ function AppWorkspace() {
           open={buyModalState.open}
           featureAccess={featureAccess}
           preferredFeatureKey={buyModalState.preferredFeatureKey}
+          nowTick={syncedNowMs}
           onClose={() =>
             setBuyModalState({ open: false, preferredFeatureKey: null })
           }

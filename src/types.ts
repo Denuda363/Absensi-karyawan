@@ -2326,6 +2326,82 @@ export function getAppActiveStatusSummary(
   };
 }
 
+export interface ExtendedUnlockPreview {
+  isExtension: boolean;
+  isPermanent: boolean;
+  currentExpiresAt: string | null;
+  estimatedUntil: string;
+}
+
+function addDurationToBaseMs(
+  baseMs: number,
+  unit: VoucherDurationUnit,
+  value: number
+): string {
+  if (unit === 'permanen') return 'permanen';
+  const qty = Math.max(1, Math.min(3650, Math.round(Number(value) || 1)));
+  const dt = new Date(baseMs);
+  if (unit === 'detik') dt.setTime(dt.getTime() + qty * 1000);
+  else if (unit === 'menit') dt.setTime(dt.getTime() + qty * 60_000);
+  else if (unit === 'jam') dt.setTime(dt.getTime() + qty * 3_600_000);
+  else if (unit === 'hari') dt.setDate(dt.getDate() + qty);
+  else if (unit === 'minggu') dt.setDate(dt.getDate() + qty * 7);
+  else if (unit === 'bulan') dt.setMonth(dt.getMonth() + qty);
+  else if (unit === 'tahun') dt.setFullYear(dt.getFullYear() + qty);
+  return dt.toISOString();
+}
+
+export function previewExtendedUnlockPeriod(
+  snapshot: FeatureAccessSnapshot | null | undefined,
+  plan: Pick<ActivationPricingPlan, 'targetMode' | 'featureKeys' | 'durationUnit' | 'durationValue'>,
+  nowMs: number = Date.now()
+): ExtendedUnlockPreview {
+  if (plan.durationUnit === 'permanen') {
+    return {
+      isExtension: false,
+      isPermanent: true,
+      currentExpiresAt: null,
+      estimatedUntil: 'permanen',
+    };
+  }
+
+  let existing: FeatureUnlockGrant | null = null;
+  if (plan.targetMode === 'all' || plan.featureKeys.length === 0) {
+    const g = snapshot?.activeUnlocks?.['all'];
+    if (g && isUnlockGrantActive(g, nowMs)) {
+      existing = g;
+    }
+  } else {
+    existing = getActiveUnlockGrantForFeature(plan.featureKeys[0], snapshot, nowMs);
+  }
+
+  if (existing?.unlockedUntil === 'permanen') {
+    return {
+      isExtension: true,
+      isPermanent: true,
+      currentExpiresAt: 'permanen',
+      estimatedUntil: 'permanen',
+    };
+  }
+
+  const expMs = existing ? Date.parse(existing.unlockedUntil) : 0;
+  if (existing && Number.isFinite(expMs) && expMs > nowMs) {
+    return {
+      isExtension: true,
+      isPermanent: false,
+      currentExpiresAt: existing.unlockedUntil,
+      estimatedUntil: addDurationToBaseMs(expMs, plan.durationUnit, plan.durationValue),
+    };
+  }
+
+  return {
+    isExtension: false,
+    isPermanent: false,
+    currentExpiresAt: null,
+    estimatedUntil: addDurationToBaseMs(nowMs, plan.durationUnit, plan.durationValue),
+  };
+}
+
 export type ActivePeriodWarningLeadUnit = 'detik' | 'menit' | 'jam' | 'hari';
 
 export interface ActivePeriodWarningSettings {

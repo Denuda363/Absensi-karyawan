@@ -8626,6 +8626,14 @@ export async function clientRedeemFeatureVoucher(payload: {
     voucher.durationUnit,
     voucher.durationValue
   );
+  const globalGrant = nextUnlocks['all'];
+  const globalExpMs =
+    globalGrant &&
+    globalGrant.unlockedUntil &&
+    globalGrant.unlockedUntil !== 'permanen'
+      ? Date.parse(globalGrant.unlockedUntil)
+      : 0;
+
   let canonicalUntil = '';
   for (const key of keys) {
     const existing = nextUnlocks[key];
@@ -8633,16 +8641,21 @@ export async function clientRedeemFeatureVoucher(payload: {
       existing && existing.unlockedUntil !== 'permanen'
         ? Date.parse(existing.unlockedUntil)
         : 0;
-    const baseMs =
-      existing?.unlockedUntil === 'permanen'
-        ? nowMs
-        : Number.isFinite(expMs) && expMs > nowMs
-          ? expMs
-          : nowMs;
-    const unlockedUntil =
-      existing?.unlockedUntil === 'permanen'
-        ? 'permanen'
-        : addClientVoucherDuration(baseMs, voucher.durationUnit, voucher.durationValue);
+    const isAlreadyPerm =
+      existing?.unlockedUntil === 'permanen' ||
+      (key !== 'all' && globalGrant?.unlockedUntil === 'permanen');
+    const baseMs = isAlreadyPerm
+      ? nowMs
+      : Math.max(
+          nowMs,
+          Number.isFinite(expMs) && expMs > nowMs ? expMs : 0,
+          key !== 'all' && Number.isFinite(globalExpMs) && globalExpMs > nowMs
+            ? globalExpMs
+            : 0
+        );
+    const unlockedUntil = isAlreadyPerm
+      ? 'permanen'
+      : addClientVoucherDuration(baseMs, voucher.durationUnit, voucher.durationValue);
     canonicalUntil = unlockedUntil;
     nextUnlocks[key] = {
       featureKey: key,

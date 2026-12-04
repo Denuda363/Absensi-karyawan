@@ -302,6 +302,8 @@ export interface LocalSavedBuyerOrderRef {
   planName: string;
   durationLabel: string;
   finalPrice: number;
+  buyerName?: string;
+  buyerCompany?: string;
   buyerContact: string;
   createdAt: string;
 }
@@ -333,7 +335,15 @@ export function loadLocalSavedBuyerOrders(): LocalSavedBuyerOrderRef[] {
 export function saveLocalBuyerOrderRef(
   order: Pick<
     ActivationPurchaseOrder,
-    'orderCode' | 'claimToken' | 'planName' | 'durationLabel' | 'finalPrice' | 'buyerContact' | 'createdAt'
+    | 'orderCode'
+    | 'claimToken'
+    | 'planName'
+    | 'durationLabel'
+    | 'finalPrice'
+    | 'buyerName'
+    | 'buyerCompany'
+    | 'buyerContact'
+    | 'createdAt'
   >
 ): LocalSavedBuyerOrderRef[] {
   if (!order.orderCode || !order.claimToken) {
@@ -346,6 +356,8 @@ export function saveLocalBuyerOrderRef(
     planName: order.planName,
     durationLabel: order.durationLabel,
     finalPrice: order.finalPrice,
+    buyerName: order.buyerName || undefined,
+    buyerCompany: order.buyerCompany || undefined,
     buyerContact: order.buyerContact,
     createdAt: order.createdAt || new Date().toISOString(),
   };
