@@ -77,6 +77,7 @@ const NAV_GROUPS: {
     items: [
       { id: 'panduan', label: 'Panduan Pengguna' },
       { id: 'log-aktivitas', label: 'Log Aktivitas' },
+      { id: 'kelola-kunci', label: 'Kelola Kunci & Kontak' },
       { id: 'pengaturan', label: 'Pengaturan' },
     ],
   },
@@ -256,7 +257,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {NAV_GROUPS.map((group, groupIndex) => {
           const visibleItems = group.items.filter((item) => {
-            if (item.id === 'log-aktivitas') {
+            if (item.id === 'log-aktivitas' || item.id === 'kelola-kunci') {
               return isSuperuser === true;
             }
             if (item.id === 'pengaturan' || item.id === 'surat-peringatan') {
@@ -298,10 +299,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     item.id === 'keuangan' ||
                     item.id === 'surat-peringatan' ||
                     item.id === 'log-aktivitas' ||
+                    item.id === 'kelola-kunci' ||
                     item.id === 'pengaturan';
                   const isSuperuserLocked =
                     !isSuperuser &&
                     item.id !== 'log-aktivitas' &&
+                    item.id !== 'kelola-kunci' &&
                     item.id !== 'profil-perusahaan' &&
                     isFeatureCurrentlyLocked(item.id as LockableFeatureKey, featureAccess);
                   const showLockBadge = isAdminGated || isSuperuserLocked;
@@ -507,8 +510,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onOpenSuperuserVault();
                     onCloseMobile();
                   }}
-                  title="Brankas Kunci Fitur & Voucher (Ctrl+Shift+L)"
-                  aria-label="Brankas Kunci Fitur & Voucher"
+                  title="Halaman Kelola Kunci & Kontak Developer (Ctrl+Shift+L)"
+                  aria-label="Halaman Kelola Kunci & Kontak Developer"
                   className="w-7 h-7 rounded-lg bg-slate-800/80 hover:bg-amber-500/20 text-amber-300 border border-slate-700/80 hover:border-amber-400/50 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
                   <KeyRound className="w-3.5 h-3.5" />

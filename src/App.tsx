@@ -97,7 +97,7 @@ import { PinLockoutBanner, usePinCooldown } from './components/PinLockoutBanner'
 import { PinVaultScanner } from './components/PinVaultScanner';
 import { ThemeSwitcherModal } from './components/ThemeSwitcherModal';
 import { Theme3DIcon } from './components/Theme3DIcon';
-import { SuperuserVaultModal } from './components/SuperuserVaultModal';
+import { SuperuserVaultView } from './components/SuperuserVaultView';
 import { FeatureLockGate, VoucherRedeemModal } from './components/FeatureLockGate';
 import { BuyActivationModal } from './components/BuyActivationModal';
 import {
@@ -121,7 +121,7 @@ import {
 
 function resolveFeatureKeyForNav(nav: NavSection): LockableFeatureKey | null {
   if (nav === 'profil-perusahaan') return 'pengaturan';
-  if (nav === 'log-aktivitas') return null;
+  if (nav === 'log-aktivitas' || nav === 'kelola-kunci') return null;
   return nav;
 }
 
@@ -169,6 +169,10 @@ const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   'log-aktivitas': {
     title: 'Log Aktivitas Sistem',
     subtitle: 'Jejak audit lengkap seluruh aktivitas pengguna, admin, transaksi, dan sistem',
+  },
+  'kelola-kunci': {
+    title: 'Kelola Kunci & Kontak Developer',
+    subtitle: 'Halaman mandiri Superuser untuk kunci fitur, voucher sekali pakai, harga paket, diskon promo, pesanan, & kontak resmi Developer',
   },
   pengaturan: {
     title: 'Pengaturan Sistem',
@@ -226,7 +230,6 @@ function AppWorkspace() {
   const [featureAccess, setFeatureAccess] = useState<FeatureAccessSnapshot | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState<number>(0);
-  const [superuserVaultOpen, setSuperuserVaultOpen] = useState<boolean>(false);
   const [redeemSubFeatureKey, setRedeemSubFeatureKey] =
     useState<LockableFeatureKey | null>(null);
   const [genericRedeemModalOpen, setGenericRedeemModalOpen] = useState<boolean>(false);
@@ -533,17 +536,11 @@ function AppWorkspace() {
   }, [hasTimedActiveGrant, activeWarningEval.triggered]);
 
   useEffect(() => {
-    if (!isSuperuserSession) {
-      setSuperuserVaultOpen(false);
-    }
-  }, [isSuperuserSession]);
-
-  useEffect(() => {
     if (!isSuperuserSession) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
         e.preventDefault();
-        setSuperuserVaultOpen((prev) => !prev);
+        setActiveNav((prev) => (prev === 'kelola-kunci' ? 'ringkasan' : 'kelola-kunci'));
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -703,7 +700,8 @@ function AppWorkspace() {
           prev === 'pengaturan' ||
           prev === 'surat-peringatan' ||
           prev === 'profil-perusahaan' ||
-          prev === 'log-aktivitas'
+          prev === 'log-aktivitas' ||
+          prev === 'kelola-kunci'
             ? 'ringkasan'
             : prev
         );
@@ -721,7 +719,10 @@ function AppWorkspace() {
         setActiveFinanceWorkspace(null);
         setIsSuperuserSession(false);
         setActiveNav((prev) =>
-          prev === 'rekap-gaji' || prev === 'keuangan' || prev === 'log-aktivitas'
+          prev === 'rekap-gaji' ||
+          prev === 'keuangan' ||
+          prev === 'log-aktivitas' ||
+          prev === 'kelola-kunci'
             ? 'ringkasan'
             : prev
         );
@@ -745,7 +746,8 @@ function AppWorkspace() {
         prev === 'pengaturan' ||
         prev === 'surat-peringatan' ||
         prev === 'profil-perusahaan' ||
-        prev === 'log-aktivitas'
+        prev === 'log-aktivitas' ||
+        prev === 'kelola-kunci'
           ? 'ringkasan'
           : prev
       );
@@ -774,9 +776,9 @@ function AppWorkspace() {
 
   const handleGuardedNavigate = useCallback(
     (nav: NavSection) => {
-      if (nav === 'log-aktivitas') {
+      if (nav === 'log-aktivitas' || nav === 'kelola-kunci') {
         if (!isSuperuserSession) return;
-        setActiveNav('log-aktivitas');
+        setActiveNav(nav);
         return;
       }
       const featureKey = resolveFeatureKeyForNav(nav);
@@ -838,9 +840,9 @@ function AppWorkspace() {
     );
 
   const effectiveNav: NavSection =
-    activeNav === 'log-aktivitas'
+    activeNav === 'log-aktivitas' || activeNav === 'kelola-kunci'
       ? isSuperuserSession
-        ? 'log-aktivitas'
+        ? activeNav
         : 'ringkasan'
       : activeRouteFeatureLocked
         ? activeNav === 'profil-perusahaan'
@@ -959,7 +961,7 @@ function AppWorkspace() {
         featureAccess={featureAccess}
         appActiveSummary={appActiveStatus}
         onOpenSuperuserVault={
-          isSuperuserSession ? () => setSuperuserVaultOpen(true) : undefined
+          isSuperuserSession ? () => handleGuardedNavigate('kelola-kunci') : undefined
         }
         onOpenBuyActivation={() =>
           setBuyModalState({
@@ -1187,10 +1189,10 @@ function AppWorkspace() {
               </span>
               <button
                 type="button"
-                onClick={() => setSuperuserVaultOpen(true)}
+                onClick={() => handleGuardedNavigate('kelola-kunci')}
                 className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 font-bold text-[11px] cursor-pointer"
               >
-                Kelola Kunci &amp; Voucher
+                Kelola Kunci &amp; Kontak
               </button>
             </div>
           )}
@@ -1345,6 +1347,16 @@ function AppWorkspace() {
                     />
                   )}
 
+                {effectiveNav === 'kelola-kunci' && isSuperuserSession && (
+                  <SuperuserVaultView
+                    adminToken={attendanceToken || financeToken}
+                    onAccessChanged={() => {
+                      void loadFeatureAccess();
+                      void loadData({ silent: true });
+                    }}
+                  />
+                )}
+
                 {effectiveNav === 'pengaturan' && isAttendanceAdmin && (
                   <SettingsView
                     employees={employees}
@@ -1361,9 +1373,6 @@ function AppWorkspace() {
                     financeToken={financeToken}
                     isSuperuser={isSuperuserSession}
                     onOpenAdminModeModal={handleOpenAdminModeModal}
-                    onOpenSuperuserVault={
-                      isSuperuserSession ? () => setSuperuserVaultOpen(true) : undefined
-                    }
                     onOpenBuyActivation={() =>
                       setBuyModalState({
                         open: true,
@@ -1438,6 +1447,7 @@ function AppWorkspace() {
                 effectiveNav === 'surat-peringatan' ||
                 effectiveNav === 'panduan' ||
                 effectiveNav === 'log-aktivitas' ||
+                effectiveNav === 'kelola-kunci' ||
                 effectiveNav === 'keuangan' ||
                 effectiveNav === 'rekap-gaji' ||
                 effectiveNav === 'pengaturan',
@@ -1997,18 +2007,6 @@ function AppWorkspace() {
             </div>
           </div>
         </div>
-      )}
-
-      {isSuperuserSession && (
-        <SuperuserVaultModal
-          open={superuserVaultOpen}
-          onClose={() => setSuperuserVaultOpen(false)}
-          adminToken={attendanceToken || financeToken}
-          onAccessChanged={() => {
-            void loadFeatureAccess();
-            void loadData({ silent: true });
-          }}
-        />
       )}
     </div>
   );

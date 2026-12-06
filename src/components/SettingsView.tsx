@@ -70,7 +70,6 @@ import {
   restoreDatabaseBackup,
   updateAppSettings,
 } from '../services/attendanceService';
-import { updateSuperuserDeveloperContacts } from '../services/featureLockService';
 import { changeAdminModePin, resetAdminModePinToDefault } from '../services/payrollService';
 import { lockDatabaseSession } from '../services/databaseService';
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
@@ -112,7 +111,6 @@ interface SettingsViewProps {
   financeToken?: string | null;
   isSuperuser?: boolean;
   onOpenAdminModeModal?: (scope?: 'auto' | 'attendance' | 'finance') => void;
-  onOpenSuperuserVault?: () => void;
   onOpenBuyActivation?: () => void;
   onOpenRedeemModal?: () => void;
   featureAccess?: FeatureAccessSnapshot | null;
@@ -150,7 +148,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   financeToken = null,
   isSuperuser = false,
   onOpenAdminModeModal,
-  onOpenSuperuserVault,
   onOpenBuyActivation,
   onOpenRedeemModal,
   featureAccess = null,
@@ -610,9 +607,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleResetActivePeriodWarning = () => {
     setActivePeriodWarning((prev) => ({
       ...DEFAULT_ACTIVE_PERIOD_WARNING_SETTINGS,
-      developerEmail: isSuperuser ? '' : prev.developerEmail,
-      developerWhatsApp: isSuperuser ? '' : prev.developerWhatsApp,
-      developerContactNote: isSuperuser ? '' : prev.developerContactNote,
+      developerEmail: prev.developerEmail,
+      developerWhatsApp: prev.developerWhatsApp,
+      developerContactNote: prev.developerContactNote,
     }));
     setWarningNotice(null);
   };
@@ -628,17 +625,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         showPopupReminder: true,
         pushToNotificationCenter: false,
       });
-      await updateAppSettings({ activePeriodWarning: normalized });
-      if (isSuperuser) {
-        await updateSuperuserDeveloperContacts(
-          {
-            email: normalized.developerEmail,
-            whatsapp: normalized.developerWhatsApp,
-            note: normalized.developerContactNote,
-          },
-          adminToken || attendanceToken || financeToken
-        );
-      }
+      const {
+        developerEmail: _omitEmail,
+        developerWhatsApp: _omitWa,
+        developerContactNote: _omitNote,
+        ...warningWithoutContacts
+      } = normalized;
+      await updateAppSettings({
+        activePeriodWarning: warningWithoutContacts as ActivePeriodWarningSettings,
+      });
       setActivePeriodWarning(normalized);
       await onRefresh();
       setWarningNotice({
@@ -2819,16 +2814,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {onOpenSuperuserVault && (
-                        <button
-                          type="button"
-                          onClick={onOpenSuperuserVault}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-amber-950 bg-amber-300 hover:bg-amber-400 rounded-xl shadow-xs cursor-pointer"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          <span>Kunci Fitur &amp; Voucher</span>
-                        </button>
-                      )}
                       {confirmResetPinTarget === 'all' ? (
                         <>
                           <button
@@ -3356,22 +3341,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     6. Peringatan Masa Aktif Aplikasi (Pop-up)
                   </h2>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    Peringatan masa aktif tampil <strong>hanya berbentuk Pop-up</strong>. Atur ambang waktu, pesan kustom, dan kontak Develover (khusus Superuser).
+                    Peringatan masa aktif tampil <strong>hanya berbentuk Pop-up</strong>. Atur ambang waktu dan pesan kustom yang muncul sebelum masa aktif berakhir.
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {isSuperuser && onOpenSuperuserVault && (
-                  <button
-                    type="button"
-                    onClick={onOpenSuperuserVault}
-                    className="btn-3d-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-100/90 border border-amber-300 rounded-xl hover:bg-amber-200 cursor-pointer"
-                  >
-                    <Lock className="w-3.5 h-3.5" />
-                    <span>Kelola Kunci &amp; Kontak</span>
-                  </button>
-                )}
                 {onTestActivePeriodWarning && (
                   <button
                     type="button"
@@ -3668,137 +3643,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
 
-                {isSuperuser ? (
-                  <div className="p-4 rounded-xl border border-amber-200 bg-amber-50/40 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900">
-                        Kontak Develover yang Dapat Dihubungi (Khusus Superuser)
-                      </span>
-                      {onOpenSuperuserVault && (
-                        <button
-                          type="button"
-                          onClick={onOpenSuperuserVault}
-                          className="text-[11px] font-semibold text-amber-800 hover:text-amber-950 underline cursor-pointer"
-                        >
-                          Atur di Brankas
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label
-                          htmlFor="warning-developer-email"
-                          className="block text-[11px] font-semibold text-slate-700 mb-1"
-                        >
-                          Email Develover
-                        </label>
-                        <div className="relative">
-                          <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            id="warning-developer-email"
-                            type="email"
-                            maxLength={120}
-                            value={activePeriodWarning.developerEmail}
-                            onChange={(e) =>
-                              handleUpdateWarningField('developerEmail', e.target.value)
-                            }
-                            placeholder="develover@perusahaan.com"
-                            className="w-full min-h-[40px] pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label
-                          htmlFor="warning-developer-wa"
-                          className="block text-[11px] font-semibold text-slate-700 mb-1"
-                        >
-                          No. WhatsApp Develover
-                        </label>
-                        <div className="relative">
-                          <MessageCircle className="w-3.5 h-3.5 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            id="warning-developer-wa"
-                            type="tel"
-                            maxLength={40}
-                            value={activePeriodWarning.developerWhatsApp}
-                            onChange={(e) =>
-                              handleUpdateWarningField('developerWhatsApp', e.target.value)
-                            }
-                            placeholder="081234567890"
-                            className="w-full min-h-[40px] pl-8 pr-3 py-1.5 text-xs font-mono border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="warning-developer-contact"
-                        className="block text-[11px] font-semibold text-slate-700 mb-1"
-                      >
-                        Catatan Tambahan Kontak (Opsional, maks. 140 karakter)
-                      </label>
-                      <input
-                        id="warning-developer-contact"
-                        type="text"
-                        maxLength={140}
-                        value={activePeriodWarning.developerContactNote}
-                        onChange={(e) =>
-                          handleUpdateWarningField('developerContactNote', e.target.value)
-                        }
-                        placeholder="Contoh: Jam layanan 08:00 - 21:00 WIB (Develover Denuda)"
-                        className="w-full min-h-[40px] px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-500"
-                      />
-                    </div>
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">
+                      Kontak Resmi Developer (Hanya Baca)
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
+                      Dikelola di Halaman Mandiri Superuser
+                    </span>
                   </div>
-                ) : (
-                  <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-900">
-                        Kontak Resmi Develover
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Pengelolaan kunci fitur, voucher aktivasi, harga paket, serta Email &amp; No. WhatsApp Developer berada di halaman terpisah <strong>Kelola Kunci &amp; Kontak</strong> (khusus Superuser).
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {resolvedDevContact.whatsapp ? (
+                      <a
+                        href={buildWhatsAppChatUrl(resolvedDevContact.whatsapp) || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WA: {resolvedDevContact.whatsapp}</span>
+                      </a>
+                    ) : null}
+                    {resolvedDevContact.email ? (
+                      <a
+                        href={`mailto:${resolvedDevContact.email}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>{resolvedDevContact.email}</span>
+                      </a>
+                    ) : null}
+                    {!resolvedDevContact.whatsapp && !resolvedDevContact.email && (
+                      <span className="text-[11px] text-slate-500 italic">
+                        Superuser belum menambahkan Email atau No. WhatsApp Developer.
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px] font-semibold">
-                        Diatur oleh Superuser
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                      Kontak Email &amp; No. WhatsApp Develover hanya dapat diubah oleh{' '}
-                      <strong>Superuser</strong>.
-                    </p>
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {resolvedDevContact.whatsapp ? (
-                        <a
-                          href={buildWhatsAppChatUrl(resolvedDevContact.whatsapp) || '#'}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
-                        >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          <span>WA: {resolvedDevContact.whatsapp}</span>
-                        </a>
-                      ) : null}
-                      {resolvedDevContact.email ? (
-                        <a
-                          href={`mailto:${resolvedDevContact.email}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-                        >
-                          <Mail className="w-3.5 h-3.5" />
-                          <span>{resolvedDevContact.email}</span>
-                        </a>
-                      ) : null}
-                      {!resolvedDevContact.whatsapp && !resolvedDevContact.email && (
-                        <span className="text-[11px] text-slate-500 italic">
-                          Superuser belum menambahkan Email atau No. WhatsApp Develover.
-                        </span>
-                      )}
-                    </div>
-                    {resolvedDevContact.note && (
-                      <div className="text-[11px] text-slate-600">{resolvedDevContact.note}</div>
                     )}
                   </div>
-                )}
+                  {resolvedDevContact.note && (
+                    <div className="text-[11px] text-slate-600">{resolvedDevContact.note}</div>
+                  )}
+                </div>
               </div>
 
               {/* Pratinjau Visual Pop-up */}

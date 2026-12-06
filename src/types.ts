@@ -23,6 +23,7 @@ export type NavSection =
   | 'profil-perusahaan'
   | 'pengaturan'
   | 'log-aktivitas'
+  | 'kelola-kunci'
   | 'panduan';
 
 export type AdminRoleScope = 'attendance' | 'finance' | 'both';

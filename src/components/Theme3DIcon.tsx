@@ -383,6 +383,22 @@ function renderInnerGlyph(
         </g>
       );
 
+    case 'kelola-kunci':
+      return (
+        <g>
+          <circle cx="15.8" cy="18.2" r="4.1" fill={fillS} fillOpacity="0.28" stroke={strokeP} strokeWidth="1.85" />
+          <circle cx="15.8" cy="18.2" r="1.4" fill={fillP} />
+          <path
+            d="M 19.9 18.2 H 28.4 M 25.2 18.2 V 21.6 M 28.2 18.2 V 22.8"
+            fill="none"
+            stroke={strokeP}
+            strokeWidth="1.95"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>
+      );
+
     case 'pengaturan':
       return (
         <g>
