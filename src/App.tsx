@@ -104,6 +104,14 @@ import {
   saveThemeId,
   SidebarCurveMode,
 } from './utils/themeRegistry';
+import {
+  AppFontStyleId,
+  applyFontPreferencesToDocument,
+  loadSavedFontSizePx,
+  loadSavedFontStyleId,
+  saveFontSizePx,
+  saveFontStyleId,
+} from './utils/fontRegistry';
 
 function resolveFeatureKeyForNav(nav: NavSection): LockableFeatureKey | null {
   if (nav === 'profil-perusahaan') return 'pengaturan';
@@ -189,6 +197,9 @@ function AppWorkspace() {
     loadSavedCurveMode(loadSavedThemeId())
   );
   const [themeModalOpen, setThemeModalOpen] = useState<boolean>(false);
+  const [themeModalInitialTab, setThemeModalInitialTab] = useState<'theme' | 'font'>('theme');
+  const [fontStyleId, setFontStyleId] = useState<AppFontStyleId>(() => loadSavedFontStyleId());
+  const [fontSizePx, setFontSizePx] = useState<number>(() => loadSavedFontSizePx());
   const activeTheme = useMemo(() => getThemeDefinition(themeId), [themeId]);
 
   // Hidden Superuser Feature Lock & Timed Voucher state
@@ -223,6 +234,12 @@ function AppWorkspace() {
     saveCurveMode(sidebarCurveMode);
     document.documentElement.dataset.sidebarStyle = sidebarCurveMode;
   }, [sidebarCurveMode]);
+
+  useEffect(() => {
+    saveFontStyleId(fontStyleId);
+    saveFontSizePx(fontSizePx);
+    applyFontPreferencesToDocument(fontStyleId, fontSizePx);
+  }, [fontStyleId, fontSizePx]);
   const {
     notifications,
     unreadCount,
@@ -605,16 +622,21 @@ function AppWorkspace() {
     [attendanceToken, financeToken]
   );
 
-  const handleOpenThemeModal = useCallback(() => {
-    if (
-      !isSuperuserSession &&
-      isFeatureCurrentlyLocked('ganti-tema', featureAccess, syncedNowMs)
-    ) {
-      setRedeemSubFeatureKey('ganti-tema');
-      return;
-    }
-    setThemeModalOpen(true);
-  }, [featureAccess, isSuperuserSession, syncedNowMs]);
+  const handleOpenThemeModal = useCallback(
+    (initialTab: 'theme' | 'font' = 'theme') => {
+      if (
+        initialTab === 'theme' &&
+        !isSuperuserSession &&
+        isFeatureCurrentlyLocked('ganti-tema', featureAccess, syncedNowMs)
+      ) {
+        setRedeemSubFeatureKey('ganti-tema');
+        return;
+      }
+      setThemeModalInitialTab(initialTab);
+      setThemeModalOpen(true);
+    },
+    [featureAccess, isSuperuserSession, syncedNowMs]
+  );
 
   const handleGuardedNavigate = useCallback(
     (nav: NavSection) => {
@@ -883,13 +905,13 @@ function AppWorkspace() {
 
             <button
               type="button"
-              onClick={handleOpenThemeModal}
-              aria-label={`Ganti tema tampilan (aktif: ${activeTheme.name})`}
-              title={`Tema aktif: ${activeTheme.name} — Klik untuk pilih tema & ikon 3D`}
+              onClick={() => handleOpenThemeModal('theme')}
+              aria-label={`Ganti tema & font tampilan (tema aktif: ${activeTheme.name})`}
+              title={`Tema aktif: ${activeTheme.name} — Klik untuk atur tema, ikon 3D & font`}
               className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2 sm:px-2.5 py-1 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl sm:rounded-lg hover:bg-slate-50 hover:border-slate-300 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Theme3DIcon name="theme" themeId={themeId} size="xs" active />
-              <span className="hidden md:inline">Tema</span>
+              <span className="hidden md:inline">Tema &amp; Font</span>
             </button>
 
             <NotificationBellButton
@@ -1226,6 +1248,10 @@ function AppWorkspace() {
                     }
                     initialGroup={settingsInitialGroup}
                     onConsumeInitialGroup={() => setSettingsInitialGroup(undefined)}
+                    fontStyleId={fontStyleId}
+                    onSelectFontStyle={setFontStyleId}
+                    fontSizePx={fontSizePx}
+                    onChangeFontSizePx={setFontSizePx}
                   />
                 )}
               </>
@@ -1527,6 +1553,11 @@ function AppWorkspace() {
         onSelectTheme={setThemeId}
         sidebarCurveMode={sidebarCurveMode}
         onChangeCurveMode={setSidebarCurveMode}
+        fontStyleId={fontStyleId}
+        onSelectFontStyle={setFontStyleId}
+        fontSizePx={fontSizePx}
+        onChangeFontSizePx={setFontSizePx}
+        initialTab={themeModalInitialTab}
       />
 
       {redeemSubFeatureKey && (

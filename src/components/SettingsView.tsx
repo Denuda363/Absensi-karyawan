@@ -28,6 +28,7 @@ import {
   ShoppingBag,
   Sparkles,
   Trash2,
+  Type,
   Upload,
   Users,
   Wallet,
@@ -75,6 +76,12 @@ import { lockDatabaseSession } from '../services/databaseService';
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
 import { CompanyProfileView } from './CompanyProfileView';
 import { PinLockoutBanner, usePinCooldown } from './PinLockoutBanner';
+import { FontCustomizerPanel } from './FontCustomizerPanel';
+import {
+  AppFontStyleId,
+  DEFAULT_FONT_SIZE_PX,
+  DEFAULT_FONT_STYLE_ID,
+} from '../utils/fontRegistry';
 
 export type SettingsGroup =
   | 'semua'
@@ -83,6 +90,7 @@ export type SettingsGroup =
   | 'profil-perusahaan'
   | 'keuangan-akun'
   | 'warna-matriks'
+  | 'tampilan-font'
   | 'peringatan-masa-aktif'
   | 'backup'
   | 'reset'
@@ -112,6 +120,10 @@ interface SettingsViewProps {
   onTestActivePeriodWarning?: (draftWarning: ActivePeriodWarningSettings) => void;
   initialGroup?: SettingsGroup;
   onConsumeInitialGroup?: () => void;
+  fontStyleId?: AppFontStyleId;
+  onSelectFontStyle?: (id: AppFontStyleId) => void;
+  fontSizePx?: number;
+  onChangeFontSizePx?: (px: number) => void;
 }
 
 interface ParsedBackupPreview {
@@ -146,6 +158,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onTestActivePeriodWarning,
   initialGroup,
   onConsumeInitialGroup,
+  fontStyleId = DEFAULT_FONT_STYLE_ID,
+  onSelectFontStyle,
+  fontSizePx = DEFAULT_FONT_SIZE_PX,
+  onChangeFontSizePx,
 }) => {
   const attendanceAccessActive = isAttendanceAdmin || isAdminMode;
   const financeAccessActive = isFinanceAdmin;
@@ -1141,6 +1157,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       icon: Palette,
     },
     {
+      id: 'tampilan-font',
+      label: 'Gaya & Ukuran Font',
+      desc: 'Pilih jenis huruf & skala teks layar',
+      icon: Type,
+    },
+    {
       id: 'peringatan-masa-aktif',
       label: 'Peringatan Masa Aktif',
       desc: 'Atur pengingat masa aktif, ambang waktu & pesan',
@@ -1178,6 +1200,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const showProfilLauncherInAll = activeGroup === 'semua';
   const showKeuanganAkun = activeGroup === 'semua' || activeGroup === 'keuangan-akun';
   const showWarnaMatriks = activeGroup === 'semua' || activeGroup === 'warna-matriks';
+  const showTampilanFont = activeGroup === 'semua' || activeGroup === 'tampilan-font';
   const showPeringatanMasaAktif =
     activeGroup === 'semua' || activeGroup === 'peringatan-masa-aktif';
   const showBackup = activeGroup === 'semua' || activeGroup === 'backup';
@@ -2381,6 +2404,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
             </form>
+          </section>
+        )}
+
+        {/* KELOMPOK TAMBAHAN: GAYA & UKURAN FONT */}
+        {showTampilanFont && onSelectFontStyle && onChangeFontSizePx && (
+          <section className="surface-3d rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex items-start gap-3">
+              <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center text-white shrink-0">
+                <Type className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  Gaya &amp; Ukuran Font Aplikasi
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Sesuaikan jenis huruf dan ukuran teks seluruh halaman aplikasi secara langsung.
+                </p>
+              </div>
+            </div>
+            <div className="p-4 sm:p-6">
+              <FontCustomizerPanel
+                fontStyleId={fontStyleId}
+                onSelectFontStyle={onSelectFontStyle}
+                fontSizePx={fontSizePx}
+                onChangeFontSizePx={onChangeFontSizePx}
+              />
+            </div>
           </section>
         )}
 

@@ -568,19 +568,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onCloseMobile();
                 }}
                 onMouseEnter={(e) =>
-                  showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`, {
+                  showFloatingTooltip(e.currentTarget, `Tema & Font (${activeThemeName})`, {
                     locked: themeLocked,
                   })
                 }
                 onMouseLeave={() => setTooltip(null)}
                 onFocus={(e) =>
-                  showFloatingTooltip(e.currentTarget, `Ganti Tema (${activeThemeName})`, {
+                  showFloatingTooltip(e.currentTarget, `Tema & Font (${activeThemeName})`, {
                     locked: themeLocked,
                   })
                 }
                 onBlur={() => setTooltip(null)}
-                aria-label="Ganti Tema Tampilan"
-                title={`Ganti Tema (${activeThemeName})`}
+                aria-label="Ganti Tema & Font Tampilan"
+                title={`Tema & Font (${activeThemeName})`}
                 className="app-sidebar-theme-btn relative w-11 h-11 mx-auto flex items-center justify-center text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-colors cursor-pointer"
               >
                 <Theme3DIcon name="theme" themeId={themeId} size="sm" active />
@@ -596,7 +596,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <Theme3DIcon name="theme" themeId={themeId} size="xs" active />
-                  <span className="truncate">Tema: {activeThemeName}</span>
+                  <span className="truncate">Tema &amp; Font: {activeThemeName}</span>
                 </span>
                 <span className="flex items-center gap-1 shrink-0">
                   {themeLocked && <Lock className="w-3 h-3 text-amber-400" />}
