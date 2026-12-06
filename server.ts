@@ -185,29 +185,79 @@ function sanitizeProofPhotoDataUrlServer(raw?: unknown): string | undefined {
   return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s) ? s : undefined;
 }
 
+const VALID_ATTENDANCE_STATUS_TAGS_SERVER: readonly AttendanceData['status'][] = [
+  'hadir',
+  'terlambat',
+  'izin_terlambat',
+  'pulang_cepat',
+  'izin',
+  'sakit',
+  'alpha',
+  'libur',
+];
+
 function unpackShiftFromNotesServer(rawNotes: string): {
   notes: string;
   shiftName?: string;
+  statusTag?: AttendanceData['status'];
 } {
-  const text = String(rawNotes || '');
-  const match = text.match(/\s*\[Shift:\s*([^\]]+)\]\s*$/);
-  if (!match) return { notes: text.trim() };
-  const shiftName = match[1].trim().slice(0, 40);
-  const notes = text.slice(0, match.index).trim();
-  return { notes, ...(shiftName ? { shiftName } : {}) };
+  let text = String(rawNotes || '').trim();
+  let shiftName: string | undefined;
+  let statusTag: AttendanceData['status'] | undefined;
+
+  while (true) {
+    const shiftMatch = text.match(/\s*\[Shift:\s*([^\]]+)\]\s*$/i);
+    if (shiftMatch) {
+      if (!shiftName) {
+        const cleanShift = shiftMatch[1].trim().slice(0, 40);
+        if (cleanShift) shiftName = cleanShift;
+      }
+      text = text.slice(0, shiftMatch.index).trim();
+      continue;
+    }
+    const statusMatch = text.match(/\s*\[Status:\s*([^\]]+)\]\s*$/i);
+    if (statusMatch) {
+      const candidate = statusMatch[1].trim().toLowerCase() as AttendanceData['status'];
+      if (!statusTag && VALID_ATTENDANCE_STATUS_TAGS_SERVER.includes(candidate)) {
+        statusTag = candidate;
+      }
+      text = text.slice(0, statusMatch.index).trim();
+      continue;
+    }
+    break;
+  }
+
+  return {
+    notes: text,
+    ...(shiftName ? { shiftName } : {}),
+    ...(statusTag ? { statusTag } : {}),
+  };
 }
 
-function packNotesWithShiftServer(notes: string, shiftName?: string): string {
+function packNotesWithShiftServer(
+  notes: string,
+  shiftName?: string,
+  encodedStatus?: AttendanceData['status']
+): string {
   const cleanNotes = unpackShiftFromNotesServer(notes).notes;
   const cleanShift = String(shiftName || '')
     .trim()
     .replace(/[\[\]]/g, '')
     .slice(0, 40);
-  if (!cleanShift) return cleanNotes.slice(0, 300);
-  const tag = `[Shift: ${cleanShift}]`;
-  if (!cleanNotes) return tag;
-  const maxNoteLen = Math.max(0, 300 - tag.length - 1);
-  return `${cleanNotes.slice(0, maxNoteLen)} ${tag}`.trim();
+  const cleanStatus =
+    encodedStatus && VALID_ATTENDANCE_STATUS_TAGS_SERVER.includes(encodedStatus)
+      ? encodedStatus
+      : undefined;
+  const tags = [
+    cleanShift ? `[Shift: ${cleanShift}]` : '',
+    cleanStatus ? `[Status: ${cleanStatus}]` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (!tags) return cleanNotes.slice(0, 300);
+  if (!cleanNotes) return tags;
+  const maxNoteLen = Math.max(0, 300 - tags.length - 1);
+  return `${cleanNotes.slice(0, maxNoteLen)} ${tags}`.trim();
 }
 
 interface ShiftConfigData {
@@ -3085,6 +3135,8 @@ CREATE TABLE IF NOT EXISTS public.attendance_records (
 ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS late_reason VARCHAR(300);
 ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS late_proof_photo TEXT;
 ALTER TABLE public.attendance_records ADD COLUMN IF NOT EXISTS sick_note_photo TEXT;
+ALTER TABLE public.attendance_records DROP CONSTRAINT IF EXISTS attendance_records_status_check;
+ALTER TABLE public.attendance_records ADD CONSTRAINT attendance_records_status_check CHECK (status IN ('hadir','terlambat','izin_terlambat','pulang_cepat','izin','sakit','alpha','libur'));
 
 CREATE TABLE IF NOT EXISTS public.late_settlements (
   id VARCHAR(128) PRIMARY KEY,
@@ -3403,50 +3455,77 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
   if (r2.error) failed.push({ tableName: 'employees', error: r2.error });
   else synced.push({ tableName: 'employees', rowCount: r2.rowCount });
 
-  const attByKey = new Map<string, Record<string, unknown>>();
+  const attSourceByKey = new Map<string, AttendanceData>();
   for (const a of db.attendanceRecords) {
     const key = `${a.employeeId}__${a.date}`;
-    attByKey.set(key, {
-      id: a.id,
-      employee_id: a.employeeId,
-      employee_name: a.employeeName,
-      attendance_date: a.date,
-      status: a.status,
-      check_in: a.checkIn || '',
-      check_out: a.checkOut || '',
-      overtime_hours: Number(a.overtimeHours || 0),
-      notes: packNotesWithShiftServer(a.notes || '', a.shiftName),
-      late_reason: a.lateReason || null,
-      late_proof_photo: sanitizeProofPhotoDataUrlServer(a.lateProofPhoto) || null,
-      sick_note_photo: sanitizeProofPhotoDataUrlServer(a.sickNotePhoto) || null,
-      late_permit_reason: a.latePermitReason || null,
-      late_permit_estimated_arrival: a.latePermitEstimatedArrival || null,
-      late_permit_approved_by: a.latePermitApprovedBy || null,
-      recorded_by: a.recordedBy || 'Admin HR',
-      created_at: a.createdAt || nowIso,
-      updated_at: a.updatedAt || nowIso,
-    });
+    attSourceByKey.set(key, a);
   }
-  const attRows = Array.from(attByKey.values());
-  let r3 = await upsertRowsSupabase(
-    sb,
-    'attendance_records',
-    attRows,
-    'employee_id,attendance_date'
-  );
-  if (
-    r3.error &&
-    /(late_reason|late_proof_photo|sick_note_photo|PGRST204|column .* does not exist)/i.test(r3.error)
-  ) {
-    const legacyAttRows = attRows.map(
-      ({ late_reason: _lr, late_proof_photo: _lpp, sick_note_photo: _snp, ...rest }) => rest
-    );
+  const uniqueAttList = Array.from(attSourceByKey.values());
+  const buildAttRowsPayload = (opts: {
+    stripOptionalCols: boolean;
+    encodeUnsupportedStatus: boolean;
+  }): Record<string, unknown>[] =>
+    uniqueAttList.map((a) => {
+      const shouldEncodeStatus =
+        opts.encodeUnsupportedStatus &&
+        (a.status === 'pulang_cepat' || a.status === 'izin_terlambat');
+      const row: Record<string, unknown> = {
+        id: a.id,
+        employee_id: a.employeeId,
+        employee_name: a.employeeName,
+        attendance_date: a.date,
+        status: shouldEncodeStatus ? 'hadir' : a.status,
+        check_in: a.checkIn || '',
+        check_out: a.checkOut || '',
+        overtime_hours: Number(a.overtimeHours || 0),
+        notes: packNotesWithShiftServer(
+          a.notes || '',
+          a.shiftName,
+          shouldEncodeStatus ? a.status : undefined
+        ),
+        late_permit_reason: a.latePermitReason || null,
+        late_permit_estimated_arrival: a.latePermitEstimatedArrival || null,
+        late_permit_approved_by: a.latePermitApprovedBy || null,
+        recorded_by: a.recordedBy || 'Admin HR',
+        created_at: a.createdAt || nowIso,
+        updated_at: a.updatedAt || nowIso,
+      };
+      if (!opts.stripOptionalCols) {
+        row.late_reason = a.lateReason || null;
+        row.late_proof_photo = sanitizeProofPhotoDataUrlServer(a.lateProofPhoto) || null;
+        row.sick_note_photo = sanitizeProofPhotoDataUrlServer(a.sickNotePhoto) || null;
+      }
+      return row;
+    });
+
+  let stripOptionalCols = false;
+  let encodeUnsupportedStatus = false;
+  let r3: { rowCount: number; error?: string } = { rowCount: 0 };
+  for (let attempt = 0; attempt < 3; attempt++) {
     r3 = await upsertRowsSupabase(
       sb,
       'attendance_records',
-      legacyAttRows,
+      buildAttRowsPayload({ stripOptionalCols, encodeUnsupportedStatus }),
       'employee_id,attendance_date'
     );
+    if (!r3.error) break;
+    if (
+      !stripOptionalCols &&
+      /(late_reason|late_proof_photo|sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+        r3.error
+      )
+    ) {
+      stripOptionalCols = true;
+      continue;
+    }
+    if (
+      !encodeUnsupportedStatus &&
+      /(attendance_records_status_check|23514|violates check constraint)/i.test(r3.error)
+    ) {
+      encodeUnsupportedStatus = true;
+      continue;
+    }
+    break;
   }
   if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
   else synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
@@ -4077,7 +4156,7 @@ async function pullAttendanceModuleFromSupabase(cfg: DatabaseConnectionConfigDat
           employeeId: String(a.employee_id),
           employeeName: String(a.employee_name || ''),
           date: String(a.attendance_date || '').slice(0, 10),
-          status: (a.status as AttendanceData['status']) || 'hadir',
+          status: unpacked.statusTag || (a.status as AttendanceData['status']) || 'hadir',
           ...(unpacked.shiftName ? { shiftName: unpacked.shiftName } : {}),
           checkIn: String(a.check_in || ''),
           checkOut: String(a.check_out || ''),
@@ -4782,7 +4861,7 @@ async function pullAllSupabaseToLocal(): Promise<{
             employeeId: String(a.employee_id),
             employeeName: String(a.employee_name || ''),
             date: String(a.attendance_date || '').slice(0, 10),
-            status: (a.status as AttendanceData['status']) || 'hadir',
+            status: unpacked.statusTag || (a.status as AttendanceData['status']) || 'hadir',
             ...(unpacked.shiftName ? { shiftName: unpacked.shiftName } : {}),
             checkIn: String(a.check_in || ''),
             checkOut: String(a.check_out || ''),

@@ -1059,7 +1059,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     const activeShift = record?.shiftName
       ? resolveAttendanceShift(employee, settings?.shifts, record.shiftName)
       : dayDefaultShift;
-    setInputShiftName(activeShift.shiftName);
+    setInputShiftName(
+      isEmployeeShiftAssigned(activeShift.shiftName) ? activeShift.shiftName : ''
+    );
 
     if (record) {
       setInputStatus(record.status);
@@ -1067,7 +1069,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         record.checkIn ||
           (record.status === 'izin_terlambat' ? '' : activeShift.shiftStart)
       );
-      setInputCheckOut(record.checkOut || activeShift.shiftEnd);
+      setInputCheckOut(
+        record.checkOut ||
+          (record.status === 'pulang_cepat' && activeShift.shiftEnd
+            ? addMinutesToTime(activeShift.shiftEnd, -60)
+            : activeShift.shiftEnd)
+      );
       setInputOvertimeHours(String(record.overtimeHours || 0));
       setInputNotes(record.notes || '');
       setInputLateReason(record.lateReason || '');
@@ -1976,7 +1983,13 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       : '';
                     const colorPair =
                       effectiveCode === 'H'
-                        ? matrixColors.hadir
+                        ? rec?.status === 'terlambat'
+                          ? matrixColors.terlambat
+                          : rec?.status === 'izin_terlambat'
+                          ? matrixColors.izinTerlambat
+                          : rec?.status === 'pulang_cepat'
+                          ? matrixColors.pulangCepat
+                          : matrixColors.hadir
                         : effectiveCode === 'I'
                         ? matrixColors.izin
                         : effectiveCode === 'S'
@@ -2001,6 +2014,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         } ${
                           rec?.status === 'terlambat'
                             ? 'border-amber-200'
+                            : rec?.status === 'pulang_cepat'
+                            ? 'border-orange-200'
                             : rec?.status === 'alpha'
                             ? 'border-red-200'
                             : 'border-slate-200'
@@ -2060,6 +2075,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                               [
                                 { act: 'hadir' as const, code: 'H', title: 'Hadir', pair: matrixColors.hadir },
                                 { act: 'terlambat' as const, code: 'T', title: 'Terlambat', pair: matrixColors.terlambat },
+                                { act: 'pulang_cepat' as const, code: 'P', title: 'Pulang Cepat', pair: matrixColors.pulangCepat },
                                 { act: 'izin' as const, code: 'I', title: 'Izin', pair: matrixColors.izin },
                                 { act: 'sakit' as const, code: 'S', title: 'Sakit', pair: matrixColors.sakit },
                                 { act: 'alpha' as const, code: 'A', title: 'Alpha', pair: matrixColors.alpha },
@@ -3863,7 +3879,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           if (
                             activeInputShiftInfo &&
                             activeInputShiftInfo.shiftEnd &&
-                            (inputStatus === 'hadir' || inputStatus === 'pulang_cepat')
+                            /^\d{2}:\d{2}$/.test(nextCheckOut) &&
+                            inputStatus === 'hadir'
                           ) {
                             const earlyEval = evaluateEarlyLeave(
                               nextCheckOut,
@@ -3872,13 +3889,6 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                             );
                             if (earlyEval.isEarlyLeave) {
                               setInputStatus('pulang_cepat');
-                            } else if (inputStatus === 'pulang_cepat') {
-                              const lateEval = evaluateLateness(
-                                inputCheckIn,
-                                activeInputShiftInfo.shiftStart,
-                                activeInputShiftInfo.lateToleranceMinutes
-                              );
-                              setInputStatus(lateEval.isLate ? 'terlambat' : 'hadir');
                             }
                           }
                         }}

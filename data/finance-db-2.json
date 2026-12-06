@@ -2,17 +2,6 @@
   "workspaceId": "akun_2",
   "accounts": [
     {
-      "id": "ak2_acc_cash_main",
-      "name": "Kas Tunai Operasional 2",
-      "kind": "cash",
-      "bankName": "Kas Tunai",
-      "accountNumber": "-",
-      "holderName": "Kasir Unit 2",
-      "openingBalance": 0,
-      "workspaceId": "akun_2",
-      "createdAt": "2026-12-02T04:01:43.776+00:00"
-    },
-    {
       "id": "ak2_acc_bank_bca",
       "name": "BCA Operasional 2",
       "kind": "rekening",
@@ -33,54 +22,25 @@
       "openingBalance": 0,
       "workspaceId": "akun_2",
       "createdAt": "2026-12-02T04:01:43.776+00:00"
+    },
+    {
+      "id": "ak2_acc_cash_main",
+      "name": "Kas Tunai Operasional 2",
+      "kind": "cash",
+      "bankName": "Kas Tunai",
+      "accountNumber": "-",
+      "holderName": "Kasir Unit 2",
+      "openingBalance": 0,
+      "workspaceId": "akun_2",
+      "createdAt": "2026-12-02T04:01:43.776+00:00"
     }
   ],
   "categories": [
-    {
-      "id": "ak2_fcat_inc_cash",
-      "name": "Penjualan Tunai & Kas Harian",
-      "type": "pendapatan",
-      "description": "Penerimaan penjualan tunai / kas harian operasional",
-      "workspaceId": "akun_2",
-      "createdAt": "2026-12-02T04:01:43.776+00:00"
-    },
-    {
-      "id": "ak2_fcat_inc_transfer",
-      "name": "Penjualan Transfer & Invoice",
-      "type": "pendapatan",
-      "description": "Pembayaran invoice klien dan transfer rekening bank perusahaan",
-      "workspaceId": "akun_2",
-      "createdAt": "2026-12-02T04:01:43.776+00:00"
-    },
-    {
-      "id": "ak2_fcat_inc_other",
-      "name": "Pendapatan Lain-lain",
-      "type": "pendapatan",
-      "description": "Pendapatan jasa tambahan, komisi, atau pengembalian dana",
-      "workspaceId": "akun_2",
-      "createdAt": "2026-12-02T04:01:43.776+00:00"
-    },
     {
       "id": "ak2_fcat_exp_gaji",
       "name": "Gaji & Tunjangan Karyawan",
       "type": "pengeluaran",
       "description": "Pembayaran gaji bulanan, lembur, tunjangan, dan bonus karyawan",
-      "workspaceId": "akun_2",
-      "createdAt": "2026-12-02T04:01:43.776+00:00"
-    },
-    {
-      "id": "ak2_fcat_exp_operasional",
-      "name": "Operasional & ATK Kantor",
-      "type": "pengeluaran",
-      "description": "Kebutuhan alat tulis kantor, perlengkapan toko, dan operasional harian",
-      "workspaceId": "akun_2",
-      "createdAt": "2026-12-02T04:01:43.776+00:00"
-    },
-    {
-      "id": "ak2_fcat_exp_utilitas",
-      "name": "Listrik, Air & Internet",
-      "type": "pengeluaran",
-      "description": "Tagihan listrik PLN, PDAM, telepon, dan jaringan internet kantor",
       "workspaceId": "akun_2",
       "createdAt": "2026-12-02T04:01:43.776+00:00"
     },
@@ -93,10 +53,18 @@
       "createdAt": "2026-12-02T04:01:43.776+00:00"
     },
     {
-      "id": "ak2_fcat_exp_stok",
-      "name": "Pembelian Stok & Supplier",
+      "id": "ak2_fcat_exp_operasional",
+      "name": "Operasional & ATK Kantor",
       "type": "pengeluaran",
-      "description": "Pengadaan barang dagang, bahan baku, dan pelunasan supplier",
+      "description": "Kebutuhan alat tulis kantor, perlengkapan toko, dan operasional harian",
+      "workspaceId": "akun_2",
+      "createdAt": "2026-12-02T04:01:43.776+00:00"
+    },
+    {
+      "id": "ak2_fcat_exp_pajak",
+      "name": "Pajak, Iuran & Legalitas",
+      "type": "pengeluaran",
+      "description": "Pembayaran pajak perusahaan, retribusi, dan biaya perizinan",
       "workspaceId": "akun_2",
       "createdAt": "2026-12-02T04:01:43.776+00:00"
     },
@@ -109,35 +77,47 @@
       "createdAt": "2026-12-02T04:01:43.776+00:00"
     },
     {
-      "id": "ak2_fcat_exp_pajak",
-      "name": "Pajak, Iuran & Legalitas",
+      "id": "ak2_fcat_exp_stok",
+      "name": "Pembelian Stok & Supplier",
       "type": "pengeluaran",
-      "description": "Pembayaran pajak perusahaan, retribusi, dan biaya perizinan",
+      "description": "Pengadaan barang dagang, bahan baku, dan pelunasan supplier",
+      "workspaceId": "akun_2",
+      "createdAt": "2026-12-02T04:01:43.776+00:00"
+    },
+    {
+      "id": "ak2_fcat_exp_utilitas",
+      "name": "Listrik, Air & Internet",
+      "type": "pengeluaran",
+      "description": "Tagihan listrik PLN, PDAM, telepon, dan jaringan internet kantor",
+      "workspaceId": "akun_2",
+      "createdAt": "2026-12-02T04:01:43.776+00:00"
+    },
+    {
+      "id": "ak2_fcat_inc_cash",
+      "name": "Penjualan Tunai & Kas Harian",
+      "type": "pendapatan",
+      "description": "Penerimaan penjualan tunai / kas harian operasional",
+      "workspaceId": "akun_2",
+      "createdAt": "2026-12-02T04:01:43.776+00:00"
+    },
+    {
+      "id": "ak2_fcat_inc_other",
+      "name": "Pendapatan Lain-lain",
+      "type": "pendapatan",
+      "description": "Pendapatan jasa tambahan, komisi, atau pengembalian dana",
+      "workspaceId": "akun_2",
+      "createdAt": "2026-12-02T04:01:43.776+00:00"
+    },
+    {
+      "id": "ak2_fcat_inc_transfer",
+      "name": "Penjualan Transfer & Invoice",
+      "type": "pendapatan",
+      "description": "Pembayaran invoice klien dan transfer rekening bank perusahaan",
       "workspaceId": "akun_2",
       "createdAt": "2026-12-02T04:01:43.776+00:00"
     }
   ],
-  "transactions": [
-    {
-      "id": "ak2_ftx_1796186230936_q4zwz",
-      "date": "2026-12-02",
-      "type": "pendapatan",
-      "method": "transfer",
-      "categoryId": "ak2_fcat_inc_cash",
-      "categoryName": "Penjualan Tunai & Kas Harian",
-      "accountId": "ak2_acc_bank_bca",
-      "title": "jhghjg",
-      "counterparty": "",
-      "bankAccount": "BCA Operasional 2 (BCA 002-774-5200)",
-      "referenceNo": "",
-      "amount": 5000000,
-      "notes": "",
-      "recordedBy": "Admin Mode",
-      "workspaceId": "akun_2",
-      "createdAt": "2026-12-02T04:37:10.936+00:00",
-      "updatedAt": "2026-12-02T04:37:10.936+00:00"
-    }
-  ],
+  "transactions": [],
   "transfers": [],
   "obosEntries": []
 }

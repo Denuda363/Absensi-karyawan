@@ -1121,34 +1121,79 @@ export function formatEmployeeShiftForDisplay(
   };
 }
 
-export function packNotesWithShift(notes: string, shiftName?: string): string {
+const VALID_NOTE_STATUS_TAGS: readonly AttendanceStatus[] = [
+  'hadir',
+  'terlambat',
+  'izin_terlambat',
+  'pulang_cepat',
+  'izin',
+  'sakit',
+  'alpha',
+  'libur',
+];
+
+export function packNotesWithShift(
+  notes: string,
+  shiftName?: string,
+  encodedStatus?: AttendanceStatus
+): string {
   const unpacked = unpackShiftFromNotes(notes);
   const cleanNotes = unpacked.notes;
   const cleanShift = String(shiftName || '')
     .trim()
     .replace(/[\[\]]/g, '')
     .slice(0, 40);
-  if (!cleanShift) return cleanNotes.slice(0, 300);
-  const tag = `[Shift: ${cleanShift}]`;
-  if (!cleanNotes) return tag;
-  const maxNoteLen = Math.max(0, 300 - tag.length - 1);
-  return `${cleanNotes.slice(0, maxNoteLen)} ${tag}`.trim();
+  const cleanStatus =
+    encodedStatus && VALID_NOTE_STATUS_TAGS.includes(encodedStatus)
+      ? encodedStatus
+      : undefined;
+  const tags = [
+    cleanShift ? `[Shift: ${cleanShift}]` : '',
+    cleanStatus ? `[Status: ${cleanStatus}]` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+  if (!tags) return cleanNotes.slice(0, 300);
+  if (!cleanNotes) return tags;
+  const maxNoteLen = Math.max(0, 300 - tags.length - 1);
+  return `${cleanNotes.slice(0, maxNoteLen)} ${tags}`.trim();
 }
 
 export function unpackShiftFromNotes(rawNotes: string): {
   notes: string;
   shiftName?: string;
+  statusTag?: AttendanceStatus;
 } {
-  const text = String(rawNotes || '');
-  const match = text.match(/\s*\[Shift:\s*([^\]]+)\]\s*$/);
-  if (!match) {
-    return { notes: text.trim() };
+  let text = String(rawNotes || '').trim();
+  let shiftName: string | undefined;
+  let statusTag: AttendanceStatus | undefined;
+
+  while (true) {
+    const shiftMatch = text.match(/\s*\[Shift:\s*([^\]]+)\]\s*$/i);
+    if (shiftMatch) {
+      if (!shiftName) {
+        const cleanShift = shiftMatch[1].trim().slice(0, 40);
+        if (cleanShift) shiftName = cleanShift;
+      }
+      text = text.slice(0, shiftMatch.index).trim();
+      continue;
+    }
+    const statusMatch = text.match(/\s*\[Status:\s*([^\]]+)\]\s*$/i);
+    if (statusMatch) {
+      const candidate = statusMatch[1].trim().toLowerCase() as AttendanceStatus;
+      if (!statusTag && VALID_NOTE_STATUS_TAGS.includes(candidate)) {
+        statusTag = candidate;
+      }
+      text = text.slice(0, statusMatch.index).trim();
+      continue;
+    }
+    break;
   }
-  const shiftName = match[1].trim().slice(0, 40);
-  const notes = text.slice(0, match.index).trim();
+
   return {
-    notes,
+    notes: text,
     ...(shiftName ? { shiftName } : {}),
+    ...(statusTag ? { statusTag } : {}),
   };
 }
 

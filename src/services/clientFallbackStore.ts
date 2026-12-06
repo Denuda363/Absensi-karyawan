@@ -1684,50 +1684,81 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
     if (r2.error) failed.push({ tableName: 'employees', error: r2.error });
     else synced.push({ tableName: 'employees', rowCount: r2.rowCount });
 
-    const attByKey = new Map<string, Record<string, unknown>>();
+    const attSourceByKey = new Map<string, AttendanceRecord>();
     for (const a of db.attendanceRecords) {
       const key = `${a.employeeId}__${a.date}`;
-      attByKey.set(key, {
-        id: a.id,
-        employee_id: a.employeeId,
-        employee_name: a.employeeName,
-        attendance_date: a.date,
-        status: a.status,
-        check_in: a.checkIn || '',
-        check_out: a.checkOut || '',
-        overtime_hours: Number(a.overtimeHours || 0),
-        notes: packNotesWithShift(a.notes || '', a.shiftName),
-        late_reason: a.lateReason || null,
-        late_proof_photo: a.lateProofPhoto ? sanitizeProofPhotoDataUrl(a.lateProofPhoto) || null : null,
-        sick_note_photo: a.sickNotePhoto ? sanitizeProofPhotoDataUrl(a.sickNotePhoto) || null : null,
-        late_permit_reason: a.latePermitReason || null,
-        late_permit_estimated_arrival: a.latePermitEstimatedArrival || null,
-        late_permit_approved_by: a.latePermitApprovedBy || null,
-        recorded_by: a.recordedBy || 'Admin HR',
-        created_at: a.createdAt || nowIso,
-        updated_at: a.updatedAt || nowIso,
-      });
+      attSourceByKey.set(key, a);
     }
-    const attRows = Array.from(attByKey.values());
-    let r3 = await upsertBrowserSupabase(
-      sb,
-      'attendance_records',
-      attRows,
-      'employee_id,attendance_date'
-    );
-    if (
-      r3.error &&
-      /(late_reason|late_proof_photo|sick_note_photo|PGRST204|column .* does not exist)/i.test(r3.error)
-    ) {
-      const legacyRows = attRows.map(
-        ({ late_reason: _lr, late_proof_photo: _lpp, sick_note_photo: _snp, ...rest }) => rest
-      );
+    const uniqueAttList = Array.from(attSourceByKey.values());
+    const buildAttRowsPayload = (opts: {
+      stripOptionalCols: boolean;
+      encodeUnsupportedStatus: boolean;
+    }): Record<string, unknown>[] =>
+      uniqueAttList.map((a) => {
+        const shouldEncodeStatus =
+          opts.encodeUnsupportedStatus &&
+          (a.status === 'pulang_cepat' || a.status === 'izin_terlambat');
+        const row: Record<string, unknown> = {
+          id: a.id,
+          employee_id: a.employeeId,
+          employee_name: a.employeeName,
+          attendance_date: a.date,
+          status: shouldEncodeStatus ? 'hadir' : a.status,
+          check_in: a.checkIn || '',
+          check_out: a.checkOut || '',
+          overtime_hours: Number(a.overtimeHours || 0),
+          notes: packNotesWithShift(
+            a.notes || '',
+            a.shiftName,
+            shouldEncodeStatus ? a.status : undefined
+          ),
+          late_permit_reason: a.latePermitReason || null,
+          late_permit_estimated_arrival: a.latePermitEstimatedArrival || null,
+          late_permit_approved_by: a.latePermitApprovedBy || null,
+          recorded_by: a.recordedBy || 'Admin HR',
+          created_at: a.createdAt || nowIso,
+          updated_at: a.updatedAt || nowIso,
+        };
+        if (!opts.stripOptionalCols) {
+          row.late_reason = a.lateReason || null;
+          row.late_proof_photo = a.lateProofPhoto
+            ? sanitizeProofPhotoDataUrl(a.lateProofPhoto) || null
+            : null;
+          row.sick_note_photo = a.sickNotePhoto
+            ? sanitizeProofPhotoDataUrl(a.sickNotePhoto) || null
+            : null;
+        }
+        return row;
+      });
+
+    let stripOptionalCols = false;
+    let encodeUnsupportedStatus = false;
+    let r3: { rowCount: number; error?: string } = { rowCount: 0 };
+    for (let attempt = 0; attempt < 3; attempt++) {
       r3 = await upsertBrowserSupabase(
         sb,
         'attendance_records',
-        legacyRows,
+        buildAttRowsPayload({ stripOptionalCols, encodeUnsupportedStatus }),
         'employee_id,attendance_date'
       );
+      if (!r3.error) break;
+      if (
+        !stripOptionalCols &&
+        /(late_reason|late_proof_photo|sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+          r3.error
+        )
+      ) {
+        stripOptionalCols = true;
+        continue;
+      }
+      if (
+        !encodeUnsupportedStatus &&
+        /(attendance_records_status_check|23514|violates check constraint)/i.test(r3.error)
+      ) {
+        encodeUnsupportedStatus = true;
+        continue;
+      }
+      break;
     }
     if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
     else synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
@@ -2160,7 +2191,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
           employeeId: String(a.employee_id),
           employeeName: String(a.employee_name || ''),
           date: String(a.attendance_date || '').slice(0, 10),
-          status: (a.status as AttendanceStatus) || 'hadir',
+          status: unpacked.statusTag || (a.status as AttendanceStatus) || 'hadir',
           ...(unpacked.shiftName ? { shiftName: unpacked.shiftName } : {}),
           checkIn: String(a.check_in || ''),
           checkOut: String(a.check_out || ''),
@@ -2670,7 +2701,7 @@ async function pullBrowserScopeFromSupabase(
             employeeId: String(a.employee_id),
             employeeName: String(a.employee_name || ''),
             date: String(a.attendance_date || '').slice(0, 10),
-            status: (a.status as AttendanceStatus) || 'hadir',
+            status: unpacked.statusTag || (a.status as AttendanceStatus) || 'hadir',
             ...(unpacked.shiftName ? { shiftName: unpacked.shiftName } : {}),
             checkIn: String(a.check_in || ''),
             checkOut: String(a.check_out || ''),

@@ -103,6 +103,8 @@ function buildPostgresScript(
     `ALTER TABLE ${t('attendance_records')} ADD COLUMN IF NOT EXISTS late_reason VARCHAR(300);`,
     `ALTER TABLE ${t('attendance_records')} ADD COLUMN IF NOT EXISTS late_proof_photo TEXT;`,
     `ALTER TABLE ${t('attendance_records')} ADD COLUMN IF NOT EXISTS sick_note_photo TEXT;`,
+    `ALTER TABLE ${t('attendance_records')} DROP CONSTRAINT IF EXISTS attendance_records_status_check;`,
+    `ALTER TABLE ${t('attendance_records')} ADD CONSTRAINT attendance_records_status_check CHECK (status IN ('hadir','terlambat','izin_terlambat','pulang_cepat','izin','sakit','alpha','libur'));`,
     ``,
     `CREATE TABLE IF NOT EXISTS ${t('late_settlements')} (`,
     `  id VARCHAR(128) PRIMARY KEY,`,
