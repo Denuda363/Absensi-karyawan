@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   ActivePeriodWarningSettings,
+  AppAppearanceSettings,
   AppSettings,
   AttendanceRecord,
   buildWhatsAppChatUrl,
@@ -40,11 +41,15 @@ import {
   LockableFeatureKey,
   NavSection,
   normalizeActivePeriodWarningSettings,
+  normalizeAppAppearanceSettings,
   normalizeFinanceWorkspaces,
   resolveDeveloperContact,
   WarningLetter,
 } from './types';
-import { fetchDatabaseState } from './services/attendanceService';
+import {
+  fetchDatabaseState,
+  updateAppearanceSettings,
+} from './services/attendanceService';
 import { fetchFeatureAccess } from './services/featureLockService';
 import {
   clearAllAdminTokens,
@@ -107,6 +112,7 @@ import {
 import {
   AppFontStyleId,
   applyFontPreferencesToDocument,
+  clampFontSizePx,
   loadSavedFontSizePx,
   loadSavedFontStyleId,
   saveFontSizePx,
@@ -201,6 +207,20 @@ function AppWorkspace() {
   const [fontStyleId, setFontStyleId] = useState<AppFontStyleId>(() => loadSavedFontStyleId());
   const [fontSizePx, setFontSizePx] = useState<number>(() => loadSavedFontSizePx());
   const activeTheme = useMemo(() => getThemeDefinition(themeId), [themeId]);
+  const latestAppearanceRef = useRef<{
+    themeId: AppThemeId;
+    sidebarCurveMode: SidebarCurveMode;
+    fontStyleId: AppFontStyleId;
+    fontSizePx: number;
+  }>({
+    themeId,
+    sidebarCurveMode,
+    fontStyleId,
+    fontSizePx,
+  });
+  const pendingAppearanceSaveAtRef = useRef<number>(0);
+  const pendingAppearanceSaveTimerRef = useRef<number | null>(null);
+  const lastAppliedRemoteAppearanceUpdatedAtRef = useRef<string>('');
 
   // Hidden Superuser Feature Lock & Timed Voucher state
   const [featureAccess, setFeatureAccess] = useState<FeatureAccessSnapshot | null>(null);
@@ -240,6 +260,113 @@ function AppWorkspace() {
     saveFontSizePx(fontSizePx);
     applyFontPreferencesToDocument(fontStyleId, fontSizePx);
   }, [fontStyleId, fontSizePx]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingAppearanceSaveTimerRef.current !== null) {
+        window.clearTimeout(pendingAppearanceSaveTimerRef.current);
+      }
+    };
+  }, []);
+
+  const applyRemoteAppearance = useCallback((rawAppearance?: AppAppearanceSettings) => {
+    if (!rawAppearance || !rawAppearance.updatedAt) return;
+    if (Date.now() - pendingAppearanceSaveAtRef.current < 1500) return;
+    const next = normalizeAppAppearanceSettings(rawAppearance);
+    const cur = latestAppearanceRef.current;
+    const sameValues =
+      cur.themeId === next.themeId &&
+      cur.sidebarCurveMode === next.sidebarCurveMode &&
+      cur.fontStyleId === next.fontStyleId &&
+      cur.fontSizePx === next.fontSizePx;
+    if (
+      sameValues &&
+      next.updatedAt &&
+      next.updatedAt === lastAppliedRemoteAppearanceUpdatedAtRef.current
+    ) {
+      return;
+    }
+    lastAppliedRemoteAppearanceUpdatedAtRef.current = next.updatedAt || '';
+    latestAppearanceRef.current = {
+      themeId: next.themeId,
+      sidebarCurveMode: next.sidebarCurveMode,
+      fontStyleId: next.fontStyleId,
+      fontSizePx: next.fontSizePx,
+    };
+    setThemeId((prev) => (prev === next.themeId ? prev : next.themeId));
+    setSidebarCurveMode((prev) =>
+      prev === next.sidebarCurveMode ? prev : next.sidebarCurveMode
+    );
+    setFontStyleId((prev) => (prev === next.fontStyleId ? prev : next.fontStyleId));
+    setFontSizePx((prev) => (prev === next.fontSizePx ? prev : next.fontSizePx));
+  }, []);
+
+  const scheduleAppearanceSync = useCallback(
+    (patch: Partial<Omit<AppAppearanceSettings, 'updatedAt'>>, debounceMs = 40) => {
+      const merged = {
+        themeId: patch.themeId ?? latestAppearanceRef.current.themeId,
+        sidebarCurveMode: patch.sidebarCurveMode ?? latestAppearanceRef.current.sidebarCurveMode,
+        fontStyleId: patch.fontStyleId ?? latestAppearanceRef.current.fontStyleId,
+        fontSizePx:
+          patch.fontSizePx !== undefined
+            ? clampFontSizePx(patch.fontSizePx)
+            : latestAppearanceRef.current.fontSizePx,
+      };
+      latestAppearanceRef.current = merged;
+      if (patch.themeId !== undefined) setThemeId(merged.themeId);
+      if (patch.sidebarCurveMode !== undefined) setSidebarCurveMode(merged.sidebarCurveMode);
+      if (patch.fontStyleId !== undefined) setFontStyleId(merged.fontStyleId);
+      if (patch.fontSizePx !== undefined) setFontSizePx(merged.fontSizePx);
+
+      pendingAppearanceSaveAtRef.current = Date.now();
+      if (pendingAppearanceSaveTimerRef.current !== null) {
+        window.clearTimeout(pendingAppearanceSaveTimerRef.current);
+      }
+      pendingAppearanceSaveTimerRef.current = window.setTimeout(() => {
+        pendingAppearanceSaveTimerRef.current = null;
+        const snapshot = { ...latestAppearanceRef.current };
+        pendingAppearanceSaveAtRef.current = Date.now();
+        void updateAppearanceSettings(snapshot)
+          .then((saved) => {
+            lastAppliedRemoteAppearanceUpdatedAtRef.current = saved.updatedAt || '';
+            setSettings((prev) => ({
+              ...prev,
+              appearance: saved,
+            }));
+          })
+          .catch(() => undefined);
+      }, debounceMs);
+    },
+    []
+  );
+
+  const handleSelectTheme = useCallback(
+    (id: AppThemeId) => {
+      scheduleAppearanceSync({ themeId: id }, 40);
+    },
+    [scheduleAppearanceSync]
+  );
+
+  const handleChangeCurveMode = useCallback(
+    (mode: SidebarCurveMode) => {
+      scheduleAppearanceSync({ sidebarCurveMode: mode }, 40);
+    },
+    [scheduleAppearanceSync]
+  );
+
+  const handleSelectFontStyle = useCallback(
+    (id: AppFontStyleId) => {
+      scheduleAppearanceSync({ fontStyleId: id }, 40);
+    },
+    [scheduleAppearanceSync]
+  );
+
+  const handleChangeFontSizePx = useCallback(
+    (px: number) => {
+      scheduleAppearanceSync({ fontSizePx: clampFontSizePx(px) }, 320);
+    },
+    [scheduleAppearanceSync]
+  );
   const {
     notifications,
     unreadCount,
@@ -301,6 +428,7 @@ function AppWorkspace() {
       setWarningLetters(state.warningLetters ?? []);
       if (state.settings) {
         setSettings(state.settings);
+        applyRemoteAppearance(state.settings.appearance);
       }
       setLoadError(null);
     } catch (err) {
@@ -312,7 +440,7 @@ function AppWorkspace() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyRemoteAppearance]);
 
   const applyFeatureAccessSnapshot = useCallback((snap: FeatureAccessSnapshot) => {
     setFeatureAccess(snap);
@@ -362,6 +490,9 @@ function AppWorkspace() {
     const syncWhenVisible = () => {
       if (document.visibilityState === 'visible') {
         void loadFeatureAccess();
+        if (Date.now() - pendingAppearanceSaveAtRef.current >= 1800) {
+          void loadData({ silent: true });
+        }
       }
     };
     const interval = window.setInterval(syncWhenVisible, 12_000);
@@ -370,7 +501,7 @@ function AppWorkspace() {
       window.clearInterval(interval);
       window.removeEventListener('focus', syncWhenVisible);
     };
-  }, [loadFeatureAccess]);
+  }, [loadData, loadFeatureAccess]);
 
   const syncedNowMs = nowTick + serverTimeOffsetMs;
 
@@ -446,6 +577,9 @@ function AppWorkspace() {
               ? remoteSettings.shifts
               : prev.shifts,
         }));
+        if (remoteSettings.appearance) {
+          applyRemoteAppearance(remoteSettings.appearance);
+        }
         notifyScopeRefresh('database', 'firestore');
       },
       onEmployees: (remoteEmployees, { isInitial }) => {
@@ -484,7 +618,7 @@ function AppWorkspace() {
       },
     });
     return () => unsub();
-  }, [activeDbEngine, fbUser]);
+  }, [activeDbEngine, applyRemoteAppearance, fbUser]);
 
   const unloggedTodayCount = useMemo(() => {
     const today = getTodayDateStr();
@@ -1249,9 +1383,9 @@ function AppWorkspace() {
                     initialGroup={settingsInitialGroup}
                     onConsumeInitialGroup={() => setSettingsInitialGroup(undefined)}
                     fontStyleId={fontStyleId}
-                    onSelectFontStyle={setFontStyleId}
+                    onSelectFontStyle={handleSelectFontStyle}
                     fontSizePx={fontSizePx}
-                    onChangeFontSizePx={setFontSizePx}
+                    onChangeFontSizePx={handleChangeFontSizePx}
                   />
                 )}
               </>
@@ -1550,13 +1684,13 @@ function AppWorkspace() {
         open={themeModalOpen}
         onClose={() => setThemeModalOpen(false)}
         themeId={themeId}
-        onSelectTheme={setThemeId}
+        onSelectTheme={handleSelectTheme}
         sidebarCurveMode={sidebarCurveMode}
-        onChangeCurveMode={setSidebarCurveMode}
+        onChangeCurveMode={handleChangeCurveMode}
         fontStyleId={fontStyleId}
-        onSelectFontStyle={setFontStyleId}
+        onSelectFontStyle={handleSelectFontStyle}
         fontSizePx={fontSizePx}
-        onChangeFontSizePx={setFontSizePx}
+        onChangeFontSizePx={handleChangeFontSizePx}
         initialTab={themeModalInitialTab}
       />
 

@@ -1,5 +1,6 @@
 import {
   ActivePeriodWarningSettings,
+  AppAppearanceSettings,
   AppSettings,
   ATTENDANCE_STATUS_META,
   AttendanceRecord,
@@ -10,6 +11,7 @@ import {
   LateSettlement,
   LateSettlementMethod,
   MatrixColorSettings,
+  normalizeAppAppearanceSettings,
   ResetDataMode,
   ResetDataResult,
   ShiftConfig,
@@ -23,6 +25,7 @@ import {
   deleteWarningLetterFirestore,
   pushAllLocalStateToFirestore,
   resetFirestoreData,
+  syncAppearanceToFirestore,
   syncAppSettingsToFirestore,
   upsertAttendanceFirestore,
   upsertEmployeeFirestore,
@@ -48,6 +51,7 @@ import {
   clientGetBackupPayload,
   clientResetApplicationData,
   clientRestoreDatabaseBackup,
+  clientUpdateAppearanceSettings,
   clientUpdateAppSettings,
   clientUpdateAttendanceRecord,
   clientUpdateEmployee,
@@ -527,6 +531,7 @@ export async function updateAppSettings(payload: {
   matrixColors?: Partial<MatrixColorSettings>;
   financeWorkspaces?: FinanceWorkspaceConfig[];
   activePeriodWarning?: Partial<ActivePeriodWarningSettings>;
+  appearance?: Partial<AppAppearanceSettings>;
   syncEmployees?: boolean;
 }): Promise<AppSettings> {
   const updated = await executeApiWithFallback(
@@ -607,6 +612,30 @@ export async function updateAppSettings(payload: {
   }
 
   return updated;
+}
+
+export async function updateAppearanceSettings(
+  payload: Partial<Omit<AppAppearanceSettings, 'updatedAt'>>
+): Promise<AppAppearanceSettings> {
+  const res = await executeApiWithFallback<{ appearance: AppAppearanceSettings }>(
+    () =>
+      fetch('/api/appearance', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }),
+    async () => ({
+      appearance: await clientUpdateAppearanceSettings(payload),
+    })
+  );
+  const normalized = normalizeAppAppearanceSettings(res?.appearance ?? payload);
+  notifyLocalScopeMutation('attendance', 'update_appearance');
+  if (isFirestoreEngineActive()) {
+    void syncAppearanceToFirestore(normalized).catch(() => undefined);
+  }
+  return normalized;
 }
 
 export async function downloadBackupJson(): Promise<void> {

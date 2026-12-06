@@ -1,3 +1,6 @@
+import type { AppThemeId, SidebarCurveMode } from './utils/themeRegistry';
+import type { AppFontStyleId } from './utils/fontRegistry';
+
 export type AttendanceStatus =
   | 'hadir'
   | 'terlambat'
@@ -271,6 +274,80 @@ export function normalizeFinanceWorkspaces(
   });
 }
 
+export interface AppAppearanceSettings {
+  themeId: AppThemeId;
+  sidebarCurveMode: SidebarCurveMode;
+  fontStyleId: AppFontStyleId;
+  fontSizePx: number;
+  updatedAt?: string;
+}
+
+export const VALID_APP_THEME_IDS: readonly AppThemeId[] = [
+  'executive-light',
+  'lumen-glass',
+  'emerald-aurora',
+  'royal-amethyst',
+  'sunset-amber',
+  'nordic-ice',
+  'sakura-rose',
+  'cyber-teal',
+];
+
+export const VALID_APP_FONT_STYLE_IDS: readonly AppFontStyleId[] = [
+  'jakarta-dm',
+  'inter-clean',
+  'poppins-nunito',
+  'outfit-manrope',
+  'ibm-plex',
+  'space-grotesk',
+  'serif-editorial',
+  'system-native',
+];
+
+export const DEFAULT_APP_APPEARANCE_SETTINGS: AppAppearanceSettings = {
+  themeId: 'executive-light',
+  sidebarCurveMode: 'standard',
+  fontStyleId: 'jakarta-dm',
+  fontSizePx: 16,
+  updatedAt: '',
+};
+
+export function normalizeAppAppearanceSettings(raw?: unknown): AppAppearanceSettings {
+  const src =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Partial<AppAppearanceSettings>)
+      : {};
+  const themeId: AppThemeId =
+    typeof src.themeId === 'string' &&
+    (VALID_APP_THEME_IDS as readonly string[]).includes(src.themeId)
+      ? (src.themeId as AppThemeId)
+      : DEFAULT_APP_APPEARANCE_SETTINGS.themeId;
+  const sidebarCurveMode: SidebarCurveMode =
+    src.sidebarCurveMode === 'curved' || src.sidebarCurveMode === 'standard'
+      ? src.sidebarCurveMode
+      : DEFAULT_APP_APPEARANCE_SETTINGS.sidebarCurveMode;
+  const fontStyleId: AppFontStyleId =
+    typeof src.fontStyleId === 'string' &&
+    (VALID_APP_FONT_STYLE_IDS as readonly string[]).includes(src.fontStyleId)
+      ? (src.fontStyleId as AppFontStyleId)
+      : DEFAULT_APP_APPEARANCE_SETTINGS.fontStyleId;
+  const rawPx = Number(src.fontSizePx ?? DEFAULT_APP_APPEARANCE_SETTINGS.fontSizePx);
+  const clampedPx = Number.isFinite(rawPx)
+    ? Math.min(20, Math.max(13, Math.round(rawPx * 2) / 2))
+    : DEFAULT_APP_APPEARANCE_SETTINGS.fontSizePx;
+  const updatedAt =
+    typeof src.updatedAt === 'string' && src.updatedAt.trim()
+      ? src.updatedAt.trim().slice(0, 64)
+      : '';
+  return {
+    themeId,
+    sidebarCurveMode,
+    fontStyleId,
+    fontSizePx: clampedPx,
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
 export interface AppSettings {
   companyName: string;
   companySubtitle: string;
@@ -281,6 +358,7 @@ export interface AppSettings {
   matrixColors?: MatrixColorSettings;
   financeWorkspaces?: FinanceWorkspaceConfig[];
   activePeriodWarning?: ActivePeriodWarningSettings;
+  appearance?: AppAppearanceSettings;
 }
 
 export type LateSettlementMethod = 'tambahan_jam_kerja' | 'potongan_gaji';

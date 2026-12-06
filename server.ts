@@ -517,6 +517,101 @@ function normalizeActivePeriodWarningServer(
   };
 }
 
+type AppThemeIdServer =
+  | 'executive-light'
+  | 'lumen-glass'
+  | 'emerald-aurora'
+  | 'royal-amethyst'
+  | 'sunset-amber'
+  | 'nordic-ice'
+  | 'sakura-rose'
+  | 'cyber-teal';
+
+type SidebarCurveModeServer = 'standard' | 'curved';
+
+type AppFontStyleIdServer =
+  | 'jakarta-dm'
+  | 'inter-clean'
+  | 'poppins-nunito'
+  | 'outfit-manrope'
+  | 'ibm-plex'
+  | 'space-grotesk'
+  | 'serif-editorial'
+  | 'system-native';
+
+interface AppAppearanceSettingsData {
+  themeId: AppThemeIdServer;
+  sidebarCurveMode: SidebarCurveModeServer;
+  fontStyleId: AppFontStyleIdServer;
+  fontSizePx: number;
+  updatedAt?: string;
+}
+
+const VALID_THEME_IDS_SERVER: readonly AppThemeIdServer[] = [
+  'executive-light',
+  'lumen-glass',
+  'emerald-aurora',
+  'royal-amethyst',
+  'sunset-amber',
+  'nordic-ice',
+  'sakura-rose',
+  'cyber-teal',
+];
+
+const VALID_FONT_STYLE_IDS_SERVER: readonly AppFontStyleIdServer[] = [
+  'jakarta-dm',
+  'inter-clean',
+  'poppins-nunito',
+  'outfit-manrope',
+  'ibm-plex',
+  'space-grotesk',
+  'serif-editorial',
+  'system-native',
+];
+
+const DEFAULT_APPEARANCE_SERVER: AppAppearanceSettingsData = {
+  themeId: 'executive-light',
+  sidebarCurveMode: 'standard',
+  fontStyleId: 'jakarta-dm',
+  fontSizePx: 16,
+};
+
+function normalizeAppearanceServer(raw?: unknown): AppAppearanceSettingsData {
+  const src =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Partial<AppAppearanceSettingsData>)
+      : {};
+  const themeId: AppThemeIdServer =
+    typeof src.themeId === 'string' &&
+    (VALID_THEME_IDS_SERVER as readonly string[]).includes(src.themeId)
+      ? (src.themeId as AppThemeIdServer)
+      : DEFAULT_APPEARANCE_SERVER.themeId;
+  const sidebarCurveMode: SidebarCurveModeServer =
+    src.sidebarCurveMode === 'curved' || src.sidebarCurveMode === 'standard'
+      ? src.sidebarCurveMode
+      : DEFAULT_APPEARANCE_SERVER.sidebarCurveMode;
+  const fontStyleId: AppFontStyleIdServer =
+    typeof src.fontStyleId === 'string' &&
+    (VALID_FONT_STYLE_IDS_SERVER as readonly string[]).includes(src.fontStyleId)
+      ? (src.fontStyleId as AppFontStyleIdServer)
+      : DEFAULT_APPEARANCE_SERVER.fontStyleId;
+  const rawPx = Number(src.fontSizePx ?? DEFAULT_APPEARANCE_SERVER.fontSizePx);
+  const clampedPx = Number.isFinite(rawPx)
+    ? Math.min(20, Math.max(13, Math.round(rawPx * 2) / 2))
+    : DEFAULT_APPEARANCE_SERVER.fontSizePx;
+  const updatedAt =
+    typeof src.updatedAt === 'string' && src.updatedAt.trim()
+      ? src.updatedAt.trim().slice(0, 64)
+      : '';
+  return {
+    themeId,
+    sidebarCurveMode,
+    fontStyleId,
+    fontSizePx: clampedPx,
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+}
+
 function unpackAppSettingsFromSupabaseRow(
   row: Record<string, unknown>,
   fallback: AppSettingsData
@@ -547,6 +642,10 @@ function unpackAppSettingsFromSupabaseRow(
     typeof rawProfile._activePeriodWarning === 'object'
       ? normalizeActivePeriodWarningServer(rawProfile._activePeriodWarning)
       : fallback.activePeriodWarning;
+  const embeddedAppearance =
+    rawProfile && rawProfile._appearance && typeof rawProfile._appearance === 'object'
+      ? normalizeAppearanceServer(rawProfile._appearance)
+      : fallback.appearance;
   return normalizeSettings({
     companyName: String(row.company_name || fallback.companyName),
     companySubtitle: String(row.company_subtitle || fallback.companySubtitle),
@@ -557,6 +656,7 @@ function unpackAppSettingsFromSupabaseRow(
     matrixColors: normalizeMatrixColors(embeddedMatrixColors),
     financeWorkspaces: embeddedFinanceWorkspaces,
     activePeriodWarning: embeddedActivePeriodWarning,
+    appearance: embeddedAppearance,
   });
 }
 
@@ -570,6 +670,7 @@ interface AppSettingsData {
   matrixColors: MatrixColorSettingsData;
   financeWorkspaces: FinanceWorkspaceConfigData[];
   activePeriodWarning: ActivePeriodWarningSettingsData;
+  appearance: AppAppearanceSettingsData;
 }
 
 interface LateSettlementData {
@@ -711,6 +812,7 @@ function buildDefaultSettings(): AppSettingsData {
     matrixColors: normalizeMatrixColors(),
     financeWorkspaces: normalizeFinanceWorkspacesServer(),
     activePeriodWarning: normalizeActivePeriodWarningServer(),
+    appearance: normalizeAppearanceServer(),
   };
 }
 
@@ -1086,6 +1188,13 @@ function normalizeSettings(rawSettings: Partial<AppSettingsData> | undefined): A
       ? (rawSettings.companyProfile as unknown as Record<string, unknown>)._activePeriodWarning
       : undefined;
 
+  const embeddedAppearance =
+    rawSettings.companyProfile &&
+    typeof rawSettings.companyProfile === 'object' &&
+    '_appearance' in (rawSettings.companyProfile as unknown as Record<string, unknown>)
+      ? (rawSettings.companyProfile as unknown as Record<string, unknown>)._appearance
+      : undefined;
+
   return {
     companyName: String(rawSettings.companyName || defaults.companyName).trim().slice(0, 60) || defaults.companyName,
     companySubtitle: String(rawSettings.companySubtitle || defaults.companySubtitle).trim().slice(0, 60) || defaults.companySubtitle,
@@ -1106,6 +1215,7 @@ function normalizeSettings(rawSettings: Partial<AppSettingsData> | undefined): A
     activePeriodWarning: normalizeActivePeriodWarningServer(
       rawSettings.activePeriodWarning || embeddedActivePeriodWarning
     ),
+    appearance: normalizeAppearanceServer(rawSettings.appearance || embeddedAppearance),
   };
 }
 
@@ -3429,6 +3539,7 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
         _mealAllowancePerDay: db.settings.mealAllowancePerDay,
         _financeWorkspaces: normalizeFinanceWorkspacesServer(db.settings.financeWorkspaces),
         _activePeriodWarning: normalizeActivePeriodWarningServer(db.settings.activePeriodWarning),
+        _appearance: normalizeAppearanceServer(db.settings.appearance),
       },
       updated_at: nowIso,
     },
@@ -7258,6 +7369,14 @@ async function startServer() {
         })
       : prevWarning;
 
+    const nextAppearance = body.appearance
+      ? normalizeAppearanceServer({
+          ...db.settings.appearance,
+          ...body.appearance,
+          updatedAt: new Date().toISOString(),
+        })
+      : normalizeAppearanceServer(db.settings.appearance);
+
     const nextSettings = normalizeSettings({
       companyName: body.companyName !== undefined ? body.companyName : db.settings.companyName,
       companySubtitle:
@@ -7275,6 +7394,7 @@ async function startServer() {
       matrixColors: mergedMatrixColors,
       financeWorkspaces: mergedFinanceWorkspaces,
       activePeriodWarning: mergedActivePeriodWarning,
+      appearance: nextAppearance,
     });
 
     db.settings = nextSettings;
@@ -7348,6 +7468,48 @@ async function startServer() {
       afterSnapshot: nextSettings as unknown as Record<string, unknown>,
     });
     res.json(db.settings);
+  });
+
+  app.put('/api/appearance', (req, res) => {
+    const db = readDb();
+    const prevAppearance = normalizeAppearanceServer(db.settings.appearance);
+    const body =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as Partial<AppAppearanceSettingsData>)
+        : {};
+    const nextAppearance = normalizeAppearanceServer({
+      themeId: body.themeId !== undefined ? body.themeId : prevAppearance.themeId,
+      sidebarCurveMode:
+        body.sidebarCurveMode !== undefined
+          ? body.sidebarCurveMode
+          : prevAppearance.sidebarCurveMode,
+      fontStyleId: body.fontStyleId !== undefined ? body.fontStyleId : prevAppearance.fontStyleId,
+      fontSizePx: body.fontSizePx !== undefined ? body.fontSizePx : prevAppearance.fontSizePx,
+      updatedAt: new Date().toISOString(),
+    });
+    const changed =
+      prevAppearance.themeId !== nextAppearance.themeId ||
+      prevAppearance.sidebarCurveMode !== nextAppearance.sidebarCurveMode ||
+      prevAppearance.fontStyleId !== nextAppearance.fontStyleId ||
+      prevAppearance.fontSizePx !== nextAppearance.fontSizePx ||
+      !prevAppearance.updatedAt;
+    if (changed) {
+      db.settings = {
+        ...db.settings,
+        appearance: nextAppearance,
+      };
+      writeDb(db);
+      appendActivityLog(req, {
+        category: 'pengaturan',
+        action: 'appearance_updated',
+        summary: `Mengubah tampilan global aplikasi (Tema: ${nextAppearance.themeId}, Font: ${nextAppearance.fontStyleId} ${nextAppearance.fontSizePx}px).`,
+        entityType: 'settings',
+        entityId: 'appearance',
+        entityLabel: `${nextAppearance.themeId} · ${nextAppearance.fontStyleId}`,
+        statusCode: 200,
+      });
+    }
+    res.json({ appearance: db.settings.appearance });
   });
 
   app.get('/api/backup', requireAttendanceAdminAuth, (req, res) => {

@@ -108,7 +108,7 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
                 Tema, Sidebar &amp; Gaya Font
               </h3>
               <p className="text-[11px] text-slate-400 truncate">
-                Atur warna tema, bentuk sidebar, pilihan jenis huruf &amp; ukuran font
+                Atur warna tema, sidebar, gaya &amp; ukuran font (sinkron otomatis ke semua perangkat)
               </p>
             </div>
           </div>

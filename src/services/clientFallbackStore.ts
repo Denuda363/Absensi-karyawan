@@ -11,6 +11,7 @@ import {
   ActivityLogEntry,
   ActivityLogFilter,
   ActivityLogListResponse,
+  AppAppearanceSettings,
   AppSettings,
   AttendanceRecord,
   AttendanceStatus,
@@ -52,6 +53,7 @@ import {
   LockableFeatureKey,
   MatrixColorSettings,
   normalizeActivePeriodWarningSettings,
+  normalizeAppAppearanceSettings,
   normalizeBpjsMode,
   normalizeDeveloperContactConfig,
   normalizeFinanceWorkspaces,
@@ -344,6 +346,7 @@ function buildDefaultSettings(): AppSettings {
     companyProfile: buildDefaultCompanyProfile(),
     matrixColors: normalizeMatrixColors(),
     activePeriodWarning: normalizeActivePeriodWarningSettings(),
+    appearance: normalizeAppAppearanceSettings(),
   };
 }
 
@@ -461,6 +464,14 @@ function normalizeSettings(rawSettings: Partial<AppSettings> | undefined): AppSe
           ._activePeriodWarning as Partial<ActivePeriodWarningSettings>)
       : undefined;
 
+  const embeddedAppearance =
+    rawSettings.companyProfile &&
+    typeof rawSettings.companyProfile === 'object' &&
+    '_appearance' in (rawSettings.companyProfile as unknown as Record<string, unknown>)
+      ? ((rawSettings.companyProfile as unknown as Record<string, unknown>)
+          ._appearance as Partial<AppAppearanceSettings>)
+      : undefined;
+
   return {
     companyName:
       String(rawSettings.companyName || defaults.companyName).trim().slice(0, 60) ||
@@ -483,6 +494,7 @@ function normalizeSettings(rawSettings: Partial<AppSettings> | undefined): AppSe
     activePeriodWarning: normalizeActivePeriodWarningSettings(
       rawSettings.activePeriodWarning || embeddedActivePeriodWarning
     ),
+    appearance: normalizeAppAppearanceSettings(rawSettings.appearance || embeddedAppearance),
   };
 }
 
@@ -1655,6 +1667,7 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
           _mealAllowancePerDay: db.settings.mealAllowancePerDay ?? 10000,
           _financeWorkspaces: normalizeFinanceWorkspaces(db.settings.financeWorkspaces),
           _activePeriodWarning: normalizeActivePeriodWarningSettings(db.settings.activePeriodWarning),
+          _appearance: normalizeAppAppearanceSettings(db.settings.appearance),
         },
         updated_at: nowIso,
       },
@@ -2148,6 +2161,10 @@ async function pullAllFromSupabaseBrowser(): Promise<{
                 rawCp._activePeriodWarning as Partial<ActivePeriodWarningSettings>
               )
             : curAtt.settings.activePeriodWarning,
+        appearance:
+          rawCp && rawCp._appearance && typeof rawCp._appearance === 'object'
+            ? normalizeAppAppearanceSettings(rawCp._appearance as Partial<AppAppearanceSettings>)
+            : curAtt.settings.appearance,
       });
       attChanged = true;
     }
@@ -2671,6 +2688,12 @@ async function pullBrowserScopeFromSupabase(
                         rawCp._activePeriodWarning as Partial<ActivePeriodWarningSettings>
                       )
                     : prev.settings.activePeriodWarning,
+                appearance:
+                  rawCp && rawCp._appearance && typeof rawCp._appearance === 'object'
+                    ? normalizeAppAppearanceSettings(
+                        rawCp._appearance as Partial<AppAppearanceSettings>
+                      )
+                    : prev.settings.appearance,
               });
             })()
           : prev.settings,
@@ -3942,6 +3965,7 @@ export async function clientUpdateAppSettings(payload: {
   matrixColors?: Partial<MatrixColorSettings>;
   financeWorkspaces?: FinanceWorkspaceConfig[];
   activePeriodWarning?: Partial<ActivePeriodWarningSettings>;
+  appearance?: Partial<AppAppearanceSettings>;
   syncEmployees?: boolean;
 }): Promise<AppSettings> {
   await ensureClientHydratedOnce();
@@ -3975,6 +3999,13 @@ export async function clientUpdateAppSettings(payload: {
           : prevWarning.developerContactNote,
       })
     : prevWarning;
+  const nextAppearance = payload.appearance
+    ? normalizeAppAppearanceSettings({
+        ...db.settings.appearance,
+        ...payload.appearance,
+        updatedAt: new Date().toISOString(),
+      })
+    : normalizeAppAppearanceSettings(db.settings.appearance);
   const nextSettings = normalizeSettings({
     companyName: payload.companyName !== undefined ? payload.companyName : db.settings.companyName,
     companySubtitle:
@@ -3996,6 +4027,7 @@ export async function clientUpdateAppSettings(payload: {
       ? payload.financeWorkspaces
       : db.settings.financeWorkspaces,
     activePeriodWarning: mergedActivePeriodWarning,
+    appearance: nextAppearance,
   });
   db.settings = nextSettings;
   if (payload.syncEmployees) {
@@ -4055,6 +4087,51 @@ export async function clientUpdateAppSettings(payload: {
     },
   });
   return db.settings;
+}
+
+export async function clientUpdateAppearanceSettings(
+  payload: Partial<Omit<AppAppearanceSettings, 'updatedAt'>>
+): Promise<AppAppearanceSettings> {
+  await ensureClientHydratedOnce();
+  const db = readAttendanceDbSync();
+  const prevAppearance = normalizeAppAppearanceSettings(db.settings.appearance);
+  const nextAppearance = normalizeAppAppearanceSettings({
+    themeId: payload.themeId !== undefined ? payload.themeId : prevAppearance.themeId,
+    sidebarCurveMode:
+      payload.sidebarCurveMode !== undefined
+        ? payload.sidebarCurveMode
+        : prevAppearance.sidebarCurveMode,
+    fontStyleId:
+      payload.fontStyleId !== undefined ? payload.fontStyleId : prevAppearance.fontStyleId,
+    fontSizePx:
+      payload.fontSizePx !== undefined ? payload.fontSizePx : prevAppearance.fontSizePx,
+    updatedAt: new Date().toISOString(),
+  });
+  const changed =
+    prevAppearance.themeId !== nextAppearance.themeId ||
+    prevAppearance.sidebarCurveMode !== nextAppearance.sidebarCurveMode ||
+    prevAppearance.fontStyleId !== nextAppearance.fontStyleId ||
+    prevAppearance.fontSizePx !== nextAppearance.fontSizePx ||
+    !prevAppearance.updatedAt;
+  if (changed) {
+    db.settings = {
+      ...db.settings,
+      appearance: nextAppearance,
+    };
+    writeAttendanceDbSync(db);
+    appendClientActivityLog({
+      category: 'pengaturan',
+      action: 'appearance_updated',
+      severity: 'info',
+      summary: `Mengubah tampilan global aplikasi (Tema: ${nextAppearance.themeId}, Font: ${nextAppearance.fontStyleId} ${nextAppearance.fontSizePx}px).`,
+      entityType: 'settings',
+      entityId: 'appearance',
+      entityLabel: `${nextAppearance.themeId} · ${nextAppearance.fontStyleId}`,
+      httpMethod: 'PUT',
+      endpoint: '/api/appearance',
+    });
+  }
+  return db.settings.appearance ?? nextAppearance;
 }
 
 export async function clientGetBackupPayload(): Promise<Record<string, unknown>> {

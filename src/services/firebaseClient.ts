@@ -40,6 +40,7 @@ import {
   FinanceTransfer,
   LateSettlement,
   normalizeActivePeriodWarningSettings,
+  normalizeAppAppearanceSettings,
   packNotesWithShift,
   PayrollAdjustment,
   PayrollMonthlyStatus,
@@ -419,6 +420,7 @@ function buildAppSettingsDocData(settings: AppSettings) {
     companyProfile,
     ...(settings.matrixColors ? { matrixColors: settings.matrixColors } : {}),
     activePeriodWarning: normalizeActivePeriodWarningSettings(settings.activePeriodWarning),
+    appearance: normalizeAppAppearanceSettings(settings.appearance),
     updatedAt: serverTimestamp(),
   };
 }
@@ -1332,6 +1334,13 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
               ),
             }
           : {}),
+        ...(d.appearance
+          ? {
+              appearance: normalizeAppAppearanceSettings(
+                d.appearance as AppSettings['appearance']
+              ),
+            }
+          : {}),
       };
     }
   } catch (error) {
@@ -1789,6 +1798,25 @@ export async function syncAppSettingsToFirestore(settings: AppSettings): Promise
   }
 }
 
+export async function syncAppearanceToFirestore(
+  appearance: AppSettings['appearance']
+): Promise<void> {
+  if (!getVerifiedCurrentUser()) return;
+  const path = 'appSettings/primary';
+  try {
+    await setDoc(
+      doc(db, 'appSettings', 'primary'),
+      {
+        appearance: normalizeAppAppearanceSettings(appearance),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function upsertEmployeeFirestore(emp: Employee): Promise<void> {
   const u = getVerifiedCurrentUser();
   if (!u) return;
@@ -2159,6 +2187,13 @@ export function subscribeFirestoreRealtime(
                 ? {
                     activePeriodWarning: normalizeActivePeriodWarningSettings(
                       d.activePeriodWarning as AppSettings['activePeriodWarning']
+                    ),
+                  }
+                : {}),
+              ...(d.appearance
+                ? {
+                    appearance: normalizeAppAppearanceSettings(
+                      d.appearance as AppSettings['appearance']
                     ),
                   }
                 : {}),
