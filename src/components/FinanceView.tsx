@@ -16,6 +16,7 @@ import {
   GitCompareArrows,
   Landmark,
   Layers,
+  Lock,
   Pencil,
   Plus,
   Printer,
@@ -34,6 +35,7 @@ import {
   AppSettings,
   AttendanceRecord,
   Employee,
+  FeatureAccessSnapshot,
   FinanceAccount,
   FinanceAccountKind,
   FinanceCategory,
@@ -52,7 +54,9 @@ import {
   getCurrentYearMonth,
   getDaysInMonth,
   getTodayDateStr,
+  isSubFeatureLocked,
   LateSettlement,
+  LockableFeatureKey,
   normalizeFinanceWorkspaces,
   PayrollDatabaseState,
 } from '../types';
@@ -80,7 +84,7 @@ import {
   updateFinanceTransaction,
 } from '../services/financeService';
 import { subscribeRealtimeScopes } from '../services/realtimeService';
-import { recordExportPrintActivity } from '../services/activityLogService';
+import { recordClientActivity, recordExportPrintActivity } from '../services/activityLogService';
 import {
   calculateEmployeePayroll,
   EmployeePayrollCalculation,
@@ -96,6 +100,9 @@ interface FinanceViewProps {
   lateSettlements?: LateSettlement[];
   financeWorkspaceAccess?: FinanceWorkspaceAccess;
   isSuperuser?: boolean;
+  featureAccess?: FeatureAccessSnapshot | null;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
   onExitAdminMode: () => void;
 }
 
@@ -187,8 +194,42 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   lateSettlements = [],
   financeWorkspaceAccess = 'akun_1',
   isSuperuser = false,
+  featureAccess = null,
+  nowTick,
+  onRequestFeatureUnlock,
   onExitAdminMode,
 }) => {
+  const isFinTxLocked = isSubFeatureLocked(
+    'keuangan-transaksi',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isFinTransferLocked = isSubFeatureLocked(
+    'keuangan-transfer',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isFinObosLocked = isSubFeatureLocked(
+    'keuangan-obos',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isFinAcctCatLocked = isSubFeatureLocked(
+    'keuangan-akun-kategori',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isFinExportLocked = isSubFeatureLocked(
+    'keuangan-ekspor',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+
   const wsConfigs = useMemo(
     () => normalizeFinanceWorkspaces(settings.financeWorkspaces),
     [settings.financeWorkspaces]
@@ -2041,6 +2082,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     presetMethod?: FinancePaymentMethod,
     presetCategoryId?: string
   ) => {
+    if (isFinTxLocked) {
+      onRequestFeatureUnlock?.('keuangan-transaksi');
+      return;
+    }
     const wsTarget: FinanceWorkspaceId = effectiveMutationWorkspace;
     const wsCats =
       effectiveWorkspace === 'all'
@@ -2092,6 +2137,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const openEditTxModal = (tx: FinanceTransaction) => {
+    if (isFinTxLocked) {
+      onRequestFeatureUnlock?.('keuangan-transaksi');
+      return;
+    }
     const wsTarget: FinanceWorkspaceId = tx.workspaceId || effectiveMutationWorkspace;
     if (effectiveWorkspace === 'all') {
       setTargetMutationWorkspace(wsTarget);
@@ -2171,6 +2220,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
 
     if (nextMode === 'obos') {
+      if (isFinObosLocked) {
+        onRequestFeatureUnlock?.('keuangan-obos');
+        return;
+      }
       setTxModalMode('obos');
       const nextDefaultLedgerType: FinanceTransactionType =
         obosEntryType === 'masuk' ? 'pendapatan' : 'pengeluaran';
@@ -2529,6 +2582,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   );
 
   const openCreateObosModal = (presetType: FinanceObosEntryType = 'masuk') => {
+    if (isFinObosLocked) {
+      onRequestFeatureUnlock?.('keuangan-obos');
+      return;
+    }
     const wsTarget: FinanceWorkspaceId = effectiveMutationWorkspace;
     setEditingTx(null);
     setEditingObos(null);
@@ -2547,6 +2604,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const openEditObosModal = (entry: FinanceObosEntry) => {
+    if (isFinObosLocked) {
+      onRequestFeatureUnlock?.('keuangan-obos');
+      return;
+    }
     const wsTarget: FinanceWorkspaceId = entry.workspaceId || effectiveMutationWorkspace;
     if (effectiveWorkspace === 'all') {
       setTargetMutationWorkspace(wsTarget);
@@ -3006,6 +3067,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const openTransferModal = (preset: TransferPreset = 'cash-to-bank') => {
+    if (isFinTransferLocked) {
+      onRequestFeatureUnlock?.('keuangan-transfer');
+      return;
+    }
     setTrDate(getTodayDateStr());
     setTrAmount(0);
     setTrRefNo('');
@@ -3064,11 +3129,39 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   };
 
+  const requestDeleteTx = (tx: FinanceTransaction) => {
+    if (isFinTxLocked) {
+      onRequestFeatureUnlock?.('keuangan-transaksi');
+      return;
+    }
+    setDeletingTxTarget(tx);
+  };
+
+  const requestDeleteTransfer = (tr: FinanceTransfer) => {
+    if (isFinTransferLocked) {
+      onRequestFeatureUnlock?.('keuangan-transfer');
+      return;
+    }
+    setDeletingTransferTarget(tr);
+  };
+
+  const requestDeleteObos = (entry: FinanceObosEntry) => {
+    if (isFinObosLocked) {
+      onRequestFeatureUnlock?.('keuangan-obos');
+      return;
+    }
+    setDeletingObosTarget(entry);
+  };
+
   const handleConfirmDelete = async () => {
     setDeletingItem(true);
     setErrorMessage(null);
     try {
       if (deletingTxTarget) {
+        if (isFinTxLocked) {
+          onRequestFeatureUnlock?.('keuangan-transaksi');
+          return;
+        }
         await deleteFinanceTransaction(
           adminToken,
           deletingTxTarget.id,
@@ -3090,6 +3183,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         setBannerMessage(`Transaksi "${deletingTxTarget.title}" telah dihapus.`);
         setDeletingTxTarget(null);
       } else if (deletingTransferTarget) {
+        if (isFinTransferLocked) {
+          onRequestFeatureUnlock?.('keuangan-transfer');
+          return;
+        }
         await deleteFinanceTransfer(
           adminToken,
           deletingTransferTarget.id,
@@ -3113,6 +3210,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         );
         setDeletingTransferTarget(null);
       } else if (deletingObosTarget) {
+        if (isFinObosLocked) {
+          onRequestFeatureUnlock?.('keuangan-obos');
+          return;
+        }
         await deleteFinanceObosEntry(
           adminToken,
           deletingObosTarget.id,
@@ -3145,6 +3246,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   // Manage Accounts & Categories Modal Helpers
   const openManageModal = (initialTab: ManageModalTab = 'rekening') => {
+    if (isFinAcctCatLocked) {
+      onRequestFeatureUnlock?.('keuangan-akun-kategori');
+      return;
+    }
     setManageTab(initialTab);
     setManageError(null);
     setNewCatName('');
@@ -3375,6 +3480,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const handleExportExcel = async () => {
+    if (isFinExportLocked) {
+      onRequestFeatureUnlock?.('keuangan-ekspor');
+      return;
+    }
     setExportingExcel(true);
     setErrorMessage(null);
     try {
@@ -3421,6 +3530,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const handleExportCsv = () => {
+    if (isFinExportLocked) {
+      onRequestFeatureUnlock?.('keuangan-ekspor');
+      return;
+    }
     const includeWorkspaceCol = effectiveWorkspace === 'all';
     const header = [
       'No',
@@ -3495,6 +3608,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const handleExportComparisonCsv = () => {
+    if (isFinExportLocked) {
+      onRequestFeatureUnlock?.('keuangan-ekspor');
+      return;
+    }
     if (!workspaceComparison) return;
     const ws1Name = getWorkspaceLabel('akun_1');
     const ws2Name = getWorkspaceLabel('akun_2');
@@ -3580,6 +3697,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   };
 
   const handleRestoreFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isFinExportLocked) {
+      onRequestFeatureUnlock?.('keuangan-ekspor');
+      if (restoreInputRef.current) restoreInputRef.current.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file) return;
     setRestoring(true);
@@ -3682,7 +3804,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       </button>
       <button
         type="button"
-        onClick={() => setDeletingTxTarget(tx)}
+        onClick={() => requestDeleteTx(tx)}
         title="Hapus transaksi"
         className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer"
       >
@@ -3740,7 +3862,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 onClick={() => openCreateTxModal('pendapatan', 'transfer')}
                 className="px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
+                {isFinTxLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="truncate">Pendapatan</span>
               </button>
 
@@ -3749,7 +3875,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 onClick={() => openCreateTxModal('pengeluaran', 'cash')}
                 className="px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 shadow-[0_2px_0_#9f1239,0_6px_12px_-4px_rgba(225,29,72,0.4)] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
+                {isFinTxLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="truncate">Pengeluaran</span>
               </button>
 
@@ -3758,7 +3888,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 onClick={() => openTransferModal('cash-to-bank')}
                 className="btn-3d-primary px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                {isFinTransferLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <ArrowLeftRight className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="truncate">Pindah Dana</span>
               </button>
 
@@ -3767,7 +3901,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 onClick={() => openManageModal('rekening')}
                 className="px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-slate-100 bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
-                <FolderCog className="w-3.5 h-3.5 shrink-0" />
+                {isFinAcctCatLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <FolderCog className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="truncate">Rekening</span>
               </button>
             </div>
@@ -4247,7 +4385,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 disabled={exportingExcel}
                 className="px-3 py-2 sm:py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
+                {isFinExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                )}
                 <span>{exportingExcel ? 'Menyiapkan...' : 'Excel (.xlsx)'}</span>
               </button>
 
@@ -4256,21 +4398,38 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 onClick={handleExportCsv}
                 className="px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
+                {isFinExportLocked && (
+                  <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                )}
                 <span>CSV</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setBackupModalOpen(true)}
+                onClick={() => {
+                  if (isFinExportLocked) {
+                    onRequestFeatureUnlock?.('keuangan-ekspor');
+                    return;
+                  }
+                  setBackupModalOpen(true);
+                }}
                 className="px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
-                <Download className="w-3.5 h-3.5" />
+                {isFinExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
                 <span>Backup</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
+                  if (isFinExportLocked) {
+                    onRequestFeatureUnlock?.('keuangan-ekspor');
+                    return;
+                  }
                   recordExportPrintActivity({
                     action: 'print_finance_report',
                     summary: `Mencetak laporan keuangan (${
@@ -4289,7 +4448,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 }}
                 className="px-3 py-2 sm:py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
-                <Printer className="w-3.5 h-3.5" />
+                {isFinExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5" />
+                )}
                 <span>Cetak</span>
               </button>
             </div>
@@ -4348,14 +4511,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setLedgerTab('rekapan-obos')}
+                  onClick={() => {
+                    if (isFinObosLocked) {
+                      onRequestFeatureUnlock?.('keuangan-obos');
+                      return;
+                    }
+                    setLedgerTab('rekapan-obos');
+                  }}
                   className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     ledgerTab === 'rekapan-obos'
                       ? 'bg-amber-400 text-slate-950 shadow-xs'
                       : 'text-amber-800 bg-amber-50 hover:bg-amber-100'
                   }`}
                 >
-                  <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                  {isFinObosLocked ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                  ) : (
+                    <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span>Rekapan Obos ({obosSummary.totalEntryCount})</span>
                 </button>
                 {isSuperuser && effectiveWorkspace === 'all' && workspaceComparison && (
@@ -6754,7 +6927,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                               <span className="truncate">{tr.notes || 'Mutasi internal'}</span>
                               <button
                                 type="button"
-                                onClick={() => setDeletingTransferTarget(tr)}
+                                onClick={() => requestDeleteTransfer(tr)}
                                 title="Hapus perpindahan dana"
                                 className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer no-print shrink-0"
                               >
@@ -6800,7 +6973,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                               <td className="py-3 px-4 text-right whitespace-nowrap no-print">
                                 <button
                                   type="button"
-                                  onClick={() => setDeletingTransferTarget(tr)}
+                                  onClick={() => requestDeleteTransfer(tr)}
                                   title="Hapus perpindahan dana"
                                   className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer"
                                 >
@@ -7184,7 +7357,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => setDeletingObosTarget(item.rawObos!)}
+                                        onClick={() => requestDeleteObos(item.rawObos!)}
                                         title="Hapus entri rekapan obos"
                                         className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer"
                                       >
@@ -10081,7 +10254,29 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={() => downloadFinanceBackupJson(adminToken, effectiveWorkspace)}
+                  onClick={() => {
+                    if (isFinExportLocked) {
+                      onRequestFeatureUnlock?.('keuangan-ekspor');
+                      return;
+                    }
+                    void downloadFinanceBackupJson(adminToken, effectiveWorkspace).then(() => {
+                      recordClientActivity({
+                        action: 'client_backup_downloaded',
+                        category: 'backup_reset',
+                        actionKind: 'export',
+                        summary: `Mengunduh backup JSON Keuangan (${
+                          effectiveWorkspace === 'all'
+                            ? 'Semua Akun'
+                            : getWorkspaceLabel(effectiveWorkspace)
+                        }).`,
+                        entityType: 'finance_backup',
+                        entityLabel: effectiveWorkspace,
+                        ...(effectiveWorkspace !== 'all'
+                          ? { financeWorkspaceId: effectiveWorkspace }
+                          : {}),
+                      });
+                    });
+                  }}
                   className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />

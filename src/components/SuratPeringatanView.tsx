@@ -11,6 +11,7 @@ import {
   FileText,
   FileWarning,
   Loader2,
+  Lock,
   Plus,
   Printer,
   RotateCcw,
@@ -25,7 +26,10 @@ import {
   calculateEarlyLeaveMinutes,
   calculateLatenessMinutes,
   Employee,
+  FeatureAccessSnapshot,
   getTodayDateStr,
+  isSubFeatureLocked,
+  LockableFeatureKey,
   resolveAttendanceShift,
   WARNING_VIOLATION_PRESETS,
   WarningLetter,
@@ -50,6 +54,10 @@ interface SuratPeringatanViewProps {
   onRefresh: (options?: { silent?: boolean }) => Promise<void> | void;
   isAttendanceAdmin: boolean;
   onRequestAttendanceAdmin: () => void;
+  featureAccess?: FeatureAccessSnapshot | null;
+  isSuperuser?: boolean;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
 interface KopDefaults {
@@ -211,7 +219,23 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
   onRefresh,
   isAttendanceAdmin,
   onRequestAttendanceAdmin,
+  featureAccess = null,
+  isSuperuser = false,
+  nowTick,
+  onRequestFeatureUnlock,
 }) => {
+  const manageSpLocked = isSubFeatureLocked(
+    'sp-kelola',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const printSpLocked = isSubFeatureLocked(
+    'sp-cetak',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
   const sheetRef = useRef<HTMLDivElement>(null);
   const initialKop = useMemo(() => loadSavedKopDefaults(settings), [settings]);
   const todayStr = useMemo(() => getTodayDateStr(), []);
@@ -595,6 +619,10 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
   };
 
   const handleSave = async () => {
+    if (manageSpLocked) {
+      onRequestFeatureUnlock?.('sp-kelola');
+      return;
+    }
     if (!isAttendanceAdmin) {
       onRequestAttendanceAdmin();
       return;
@@ -667,6 +695,10 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
   };
 
   const handleDeleteArchive = async (id: string) => {
+    if (manageSpLocked) {
+      onRequestFeatureUnlock?.('sp-kelola');
+      return;
+    }
     if (!isAttendanceAdmin) {
       onRequestAttendanceAdmin();
       return;
@@ -694,6 +726,10 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
   };
 
   const handlePrint = () => {
+    if (printSpLocked) {
+      onRequestFeatureUnlock?.('sp-cetak');
+      return;
+    }
     recordExportPrintActivity({
       action: 'print_warning_letter',
       summary: `Mencetak Surat Peringatan (${level}) No. ${letterNumber || '-'} untuk ${employeeName || 'Karyawan'} (${activePaperSpec.shortLabel}).`,
@@ -712,6 +748,10 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
   };
 
   const handleExportPdf = async () => {
+    if (printSpLocked) {
+      onRequestFeatureUnlock?.('sp-cetak');
+      return;
+    }
     if (!sheetRef.current) return;
     setExportingPdf(true);
     setFeedback(null);
@@ -838,7 +878,11 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
             onClick={handlePrint}
             className="btn-3d-secondary min-h-[38px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5 text-slate-600" />
+            {printSpLocked ? (
+              <Lock className="w-3.5 h-3.5 text-amber-500" />
+            ) : (
+              <Printer className="w-3.5 h-3.5 text-slate-600" />
+            )}
             <span>Cetak {activePaperSpec.shortLabel}</span>
           </button>
 
@@ -850,6 +894,8 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
           >
             {exportingPdf ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : printSpLocked ? (
+              <Lock className="w-3.5 h-3.5 text-amber-500" />
             ) : (
               <Download className="w-3.5 h-3.5 text-blue-600" />
             )}
@@ -864,6 +910,8 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
           >
             {saving ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : manageSpLocked ? (
+              <Lock className="w-3.5 h-3.5 text-amber-300" />
             ) : (
               <Save className="w-3.5 h-3.5" />
             )}
@@ -1816,11 +1864,21 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(wl.id)}
+                          onClick={() => {
+                            if (manageSpLocked) {
+                              onRequestFeatureUnlock?.('sp-kelola');
+                              return;
+                            }
+                            setConfirmDeleteId(wl.id);
+                          }}
                           aria-label={`Hapus ${wl.letterNumber}`}
                           className="min-h-[34px] px-2.5 py-1 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 rounded-xl whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          {manageSpLocked ? (
+                            <Lock className="w-3.5 h-3.5 text-amber-500" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
                           <span>Hapus</span>
                         </button>
                       ))}

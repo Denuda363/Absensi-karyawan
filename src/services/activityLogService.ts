@@ -1,18 +1,23 @@
 import {
+  ActivityLogActionKind,
+  ActivityLogCategory,
   ActivityLogFilter,
   ActivityLogListResponse,
+  ActivityLogSeverity,
   FinanceWorkspaceId,
 } from '../types';
 import {
+  auditFetch,
   executeApiWithFallback,
   getAttendanceAdminToken,
+  getClientAuditLocation,
   getFinanceAdminToken,
   HttpApiError,
 } from './apiClient';
 import {
   clientClearActivityLogs,
   clientFetchActivityLogs,
-  clientRecordExportPrintActivity,
+  clientRecordActivity,
 } from './clientFallbackStore';
 
 export type ExportPrintActivityAction =
@@ -24,7 +29,18 @@ export type ExportPrintActivityAction =
   | 'export_finance_csv'
   | 'print_finance_report'
   | 'export_report_csv'
-  | 'print_schedule';
+  | 'print_schedule'
+  | 'export_guide_pdf'
+  | 'print_guide_book';
+
+export type ClientActivityAction =
+  | ExportPrintActivityAction
+  | 'client_navigation_view'
+  | 'client_theme_changed'
+  | 'client_font_changed'
+  | 'client_feature_gate_blocked'
+  | 'client_backup_downloaded'
+  | 'client_modal_opened';
 
 export async function fetchActivityLogs(
   token: string,
@@ -33,6 +49,9 @@ export async function fetchActivityLogs(
   const params = new URLSearchParams();
   if (filter.search?.trim()) params.set('search', filter.search.trim());
   if (filter.category && filter.category !== 'all') params.set('category', filter.category);
+  if (filter.actionKind && filter.actionKind !== 'all') {
+    params.set('actionKind', filter.actionKind);
+  }
   if (filter.severity && filter.severity !== 'all') params.set('severity', filter.severity);
   if (filter.actorRole && filter.actorRole !== 'all') params.set('actorRole', filter.actorRole);
   if (filter.financeWorkspaceId && filter.financeWorkspaceId !== 'all') {
@@ -49,7 +68,7 @@ export async function fetchActivityLogs(
   try {
     return await executeApiWithFallback<ActivityLogListResponse>(
       () =>
-        fetch(url, {
+        auditFetch(url, {
           headers: {
             'X-Admin-Token': token,
             'X-Attendance-Token': token,
@@ -72,7 +91,7 @@ export async function clearActivityLogs(
 ): Promise<{ ok: boolean; clearedCount: number }> {
   return executeApiWithFallback<{ ok: boolean; clearedCount: number }>(
     () =>
-      fetch('/api/activity-logs', {
+      auditFetch('/api/activity-logs', {
         method: 'DELETE',
         headers: {
           'Content-Type': 'application/json',
@@ -86,9 +105,13 @@ export async function clearActivityLogs(
   );
 }
 
-export function recordExportPrintActivity(payload: {
-  action: ExportPrintActivityAction;
+export function recordClientActivity(payload: {
+  action: ClientActivityAction;
   summary: string;
+  category?: ActivityLogCategory;
+  actionKind?: ActivityLogActionKind;
+  severity?: ActivityLogSeverity;
+  locationContext?: string;
   entityType?: string;
   entityId?: string;
   entityLabel?: string;
@@ -104,20 +127,51 @@ export function recordExportPrintActivity(payload: {
   if (finToken) headers['X-Finance-Token'] = finToken;
   if (attToken || finToken) headers['X-Admin-Token'] = attToken || finToken;
 
+  const locationContext = payload.locationContext || getClientAuditLocation();
+
   void executeApiWithFallback<{ ok: boolean }>(
     () =>
-      fetch('/api/activity-logs', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-      }),
+      auditFetch(
+        '/api/activity-logs',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...payload,
+            locationContext,
+          }),
+        },
+        locationContext
+      ),
     async () => {
-      await clientRecordExportPrintActivity({
+      await clientRecordActivity({
         ...payload,
+        locationContext,
         attendanceToken: attToken,
         financeToken: finToken,
       });
       return { ok: true };
     }
   ).catch(() => undefined);
+}
+
+export function recordExportPrintActivity(payload: {
+  action: ExportPrintActivityAction;
+  summary: string;
+  entityType?: string;
+  entityId?: string;
+  entityLabel?: string;
+  financeWorkspaceId?: FinanceWorkspaceId;
+  locationContext?: string;
+  metadata?: Record<string, unknown>;
+}): void {
+  const actionKind: ActivityLogActionKind = payload.action.startsWith('print_')
+    ? 'print'
+    : 'export';
+  recordClientActivity({
+    ...payload,
+    category: 'ekspor_cetak',
+    actionKind,
+    severity: 'info',
+  });
 }

@@ -32,10 +32,13 @@ import {
   Employee,
   EmployeeFixedDeductionItem,
   EmployeeSalaryProfile,
+  FeatureAccessSnapshot,
   formatIndonesianMonth,
   getCurrentYearMonth,
   getTodayDateStr,
+  isSubFeatureLocked,
   LateSettlement,
+  LockableFeatureKey,
   PayrollAdjustmentType,
   PayrollDatabaseState,
   PayrollPaymentMethod,
@@ -71,7 +74,7 @@ import {
   SearchableEmployeeOption,
   SearchableEmployeeSelect,
 } from './SearchableEmployeeSelect';
-import { recordExportPrintActivity } from '../services/activityLogService';
+import { recordClientActivity, recordExportPrintActivity } from '../services/activityLogService';
 import { PinLockoutBanner, usePinCooldown } from './PinLockoutBanner';
 
 interface PayrollRecapViewProps {
@@ -81,6 +84,9 @@ interface PayrollRecapViewProps {
   settings: AppSettings;
   adminToken?: string | null;
   isSuperuser?: boolean;
+  featureAccess?: FeatureAccessSnapshot | null;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
 const DEFAULT_PAYROLL_SETTINGS: PayrollSettings = {
@@ -123,7 +129,29 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   settings,
   adminToken,
   isSuperuser = false,
+  featureAccess = null,
+  nowTick,
+  onRequestFeatureUnlock,
 }) => {
+  const isPayrollProfileLocked = isSubFeatureLocked(
+    'gaji-profil-kenaikan',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isPayrollBonusPayLocked = isSubFeatureLocked(
+    'gaji-bonus-bayar',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isPayrollExportLocked = isSubFeatureLocked(
+    'gaji-slip-ekspor',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+
   const manualLockedRef = useRef<boolean>(false);
   // Security Gate State (token lives strictly in React memory; cleared on lock/unmount)
   const [payrollToken, setPayrollToken] = useState<string | null>(null);
@@ -528,6 +556,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     row: EmployeePayrollCalculation,
     initialTab: 'gaji' | 'potongan' = 'gaji'
   ) => {
+    if (isPayrollProfileLocked) {
+      onRequestFeatureUnlock?.('gaji-profil-kenaikan');
+      return;
+    }
     setEditingProfileEmp(row.employee);
     setProfileModalTab(initialTab);
     setNewFixedDedTitle('');
@@ -617,6 +649,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     preselectEmpId?: string,
     defaultType: PayrollAdjustmentType = 'bonus'
   ) => {
+    if (isPayrollBonusPayLocked) {
+      onRequestFeatureUnlock?.('gaji-bonus-bayar');
+      return;
+    }
     setAdjEmpId(
       preselectEmpId ||
         (empFilter !== 'all' ? empFilter : activeEmployees[0]?.id || '')
@@ -671,6 +707,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   };
 
   const handleDeleteAdjustment = async (id: string) => {
+    if (isPayrollBonusPayLocked) {
+      onRequestFeatureUnlock?.('gaji-bonus-bayar');
+      return;
+    }
     if (!payrollToken) return;
     setDeletingAdjId(id);
     try {
@@ -711,6 +751,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   );
 
   const openRaiseModal = (preselectEmpId?: string) => {
+    if (isPayrollProfileLocked) {
+      onRequestFeatureUnlock?.('gaji-profil-kenaikan');
+      return;
+    }
     const targetId =
       preselectEmpId ||
       (empFilter !== 'all' ? empFilter : activeEmployees[0]?.id || '');
@@ -799,6 +843,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   };
 
   const handleDeleteRaise = async (id: string) => {
+    if (isPayrollProfileLocked) {
+      onRequestFeatureUnlock?.('gaji-profil-kenaikan');
+      return;
+    }
     if (!payrollToken) return;
     setDeletingRaiseId(id);
     try {
@@ -820,6 +868,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     employeeId: string,
     nextStatus: PayrollRecordStatus
   ) => {
+    if (isPayrollBonusPayLocked) {
+      onRequestFeatureUnlock?.('gaji-bonus-bayar');
+      return;
+    }
     if (!payrollToken || nextStatus === 'dibayar') return;
     setUpdatingStatusKey(employeeId);
     try {
@@ -842,6 +894,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
 
   const handleSavePayrollSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPayrollProfileLocked) {
+      onRequestFeatureUnlock?.('gaji-profil-kenaikan');
+      return;
+    }
     if (!payrollToken) return;
     setSavingSettings(true);
     try {
@@ -861,6 +917,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   };
 
   const handleExportExcel = async () => {
+    if (isPayrollExportLocked) {
+      onRequestFeatureUnlock?.('gaji-slip-ekspor');
+      return;
+    }
     if (!payrollData) return;
     setExportingExcel(true);
     try {
@@ -899,6 +959,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   };
 
   const handleExportCsv = () => {
+    if (isPayrollExportLocked) {
+      onRequestFeatureUnlock?.('gaji-slip-ekspor');
+      return;
+    }
     const header = [
       'Kode',
       'Nama Karyawan',
@@ -970,10 +1034,30 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
     });
   };
 
+  const openPayslipModal = (row: EmployeePayrollCalculation) => {
+    if (isPayrollExportLocked) {
+      onRequestFeatureUnlock?.('gaji-slip-ekspor');
+      return;
+    }
+    setPayslipRow(row);
+  };
+
   const handleDownloadPayrollBackup = async () => {
+    if (isPayrollExportLocked) {
+      onRequestFeatureUnlock?.('gaji-slip-ekspor');
+      return;
+    }
     if (!payrollToken) return;
     try {
       await downloadPayrollBackupJson(payrollToken);
+      recordClientActivity({
+        action: 'client_backup_downloaded',
+        category: 'backup_reset',
+        actionKind: 'export',
+        summary: 'Mengunduh file backup JSON data Rekap Gaji.',
+        entityType: 'payroll_backup',
+        entityLabel: selectedMonth,
+      });
       setBannerMessage('Backup rahasia data gaji berhasil diunduh.');
     } catch (err) {
       if (err instanceof PayrollUnauthorizedError) {
@@ -985,6 +1069,11 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
   };
 
   const handleRestorePayrollFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isPayrollExportLocked) {
+      onRequestFeatureUnlock?.('gaji-slip-ekspor');
+      if (restoreInputRef.current) restoreInputRef.current.value = '';
+      return;
+    }
     const file = e.target.files?.[0];
     if (!file || !payrollToken) return;
     setRestoringBackup(true);
@@ -1171,18 +1260,38 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
           <div className="relative grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full lg:w-auto shrink-0">
             <button
               type="button"
-              onClick={() => setSettingsModalOpen(true)}
+              onClick={() => {
+                if (isPayrollProfileLocked) {
+                  onRequestFeatureUnlock?.('gaji-profil-kenaikan');
+                  return;
+                }
+                setSettingsModalOpen(true);
+              }}
               className="px-3 py-2 sm:py-1.5 text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] text-slate-100 rounded-xl transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
+              {isPayrollProfileLocked ? (
+                <Lock className="w-3.5 h-3.5 text-amber-300" />
+              ) : (
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+              )}
               <span>Aturan &amp; Tarif</span>
             </button>
             <button
               type="button"
-              onClick={() => setBackupModalOpen(true)}
+              onClick={() => {
+                if (isPayrollExportLocked) {
+                  onRequestFeatureUnlock?.('gaji-slip-ekspor');
+                  return;
+                }
+                setBackupModalOpen(true);
+              }}
               className="px-3 py-2 sm:py-1.5 text-xs font-semibold bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 shadow-[0_2px_0_#020617] text-slate-100 rounded-xl transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Settings2 className="w-3.5 h-3.5" />
+              {isPayrollExportLocked ? (
+                <Lock className="w-3.5 h-3.5 text-amber-300" />
+              ) : (
+                <Settings2 className="w-3.5 h-3.5" />
+              )}
               <span>Backup Gaji</span>
             </button>
             <button
@@ -1343,7 +1452,11 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                 onClick={() => openRaiseModal()}
                 className="btn-3d-secondary px-3 py-2 text-xs font-semibold text-slate-800 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <TrendingUp className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                {isPayrollProfileLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <TrendingUp className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                )}
                 <span className="truncate">Naik Gaji</span>
               </button>
               <button
@@ -1351,7 +1464,11 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                 onClick={() => openAdjustmentModal()}
                 className="btn-3d-primary px-3 py-2 text-xs font-semibold text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
+                {isPayrollBonusPayLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="truncate">Bonus / Potongan</span>
               </button>
               <button
@@ -1360,7 +1477,11 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                 disabled={exportingExcel || filteredRows.length === 0}
                 className="px-3 py-2 text-xs font-semibold bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.35)] disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none text-white rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
               >
-                <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                {isPayrollExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                ) : (
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span>{exportingExcel ? 'Menyiapkan...' : 'Excel (.xlsx)'}</span>
               </button>
               <button
@@ -1369,7 +1490,11 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                 disabled={filteredRows.length === 0}
                 className="btn-3d-secondary px-3 py-2 text-xs font-semibold disabled:opacity-50 text-slate-700 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <Download className="w-3.5 h-3.5 shrink-0" />
+                {isPayrollExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span>CSV</span>
               </button>
             </div>
@@ -1603,7 +1728,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setPayslipRow(row)}
+                          onClick={() => openPayslipModal(row)}
                           className="min-h-[38px] px-2 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
                         >
                           Slip
@@ -1863,7 +1988,7 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                           <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => setPayslipRow(row)}
+                              onClick={() => openPayslipModal(row)}
                               className="px-2.5 py-1.5 text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white rounded-lg cursor-pointer"
                             >
                               Slip
@@ -2149,6 +2274,10 @@ export const PayrollRecapView: React.FC<PayrollRecapViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (isPayrollExportLocked) {
+                      onRequestFeatureUnlock?.('gaji-slip-ekspor');
+                      return;
+                    }
                     recordExportPrintActivity({
                       action: 'export_payroll_excel',
                       summary: `Mencetak / menyimpan PDF Slip Gaji ${payslipRow.employee.name} periode ${selectedMonth}.`,

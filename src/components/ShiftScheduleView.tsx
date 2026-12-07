@@ -41,6 +41,7 @@ import {
   AttendanceRecord,
   calculateDurationHours,
   Employee,
+  FeatureAccessSnapshot,
   formatIndonesianDate,
   getActiveWeekDates,
   getDayOfWeekFromDateStr,
@@ -52,6 +53,8 @@ import {
   HARI_WEEKDAYS,
   isEmployeeOffDay,
   isEmployeeOffOnShiftDay,
+  isSubFeatureLocked,
+  LockableFeatureKey,
   NavSection,
   ShiftConfig,
 } from '../types';
@@ -96,6 +99,10 @@ interface ShiftScheduleViewProps {
   onRequestAttendanceAdmin?: () => void;
   canExportJpgWa?: boolean;
   onRequestExportJpgWaUnlock?: () => void;
+  featureAccess?: FeatureAccessSnapshot | null;
+  isSuperuser?: boolean;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
 type ShiftSubTab = 'harian' | 'roster' | 'mingguan' | 'preview';
@@ -216,7 +223,21 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   onRequestAttendanceAdmin,
   canExportJpgWa = true,
   onRequestExportJpgWaUnlock,
+  featureAccess = null,
+  isSuperuser = false,
+  nowTick,
+  onRequestFeatureUnlock,
 }) => {
+  const isShiftEditLocked = isSubFeatureLocked(
+    'jadwal-shift-edit',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isJpgWaLocked =
+    featureAccess != null
+      ? isSubFeatureLocked('ekspor-jpg-wa', featureAccess, isSuperuser, nowTick)
+      : !canExportJpgWa;
   const today = getTodayDateStr();
   const [selectedWeekRefDate, setSelectedWeekRefDate] = useState<string>(() => getTodayDateStr());
   const activeWeekDates = useMemo(
@@ -521,6 +542,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
   // Daily roster modal handlers
   const openDailyMemberModal = (shift: ShiftConfig, dayIndex: number) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah anggota shift.'
@@ -548,6 +573,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     dayIndex: number,
     options?: { autoAddToDailyModal?: boolean; preferredShiftId?: string }
   ) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk memindahkan hari/tanggal libur.'
@@ -776,6 +805,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   };
 
   const openSickModal = (dateStr?: string) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengatur karyawan yang sakit.'
@@ -970,6 +1003,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     makeSick: boolean,
     initialNotes = ''
   ) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin || !dateStr) return;
     setQuickTogglingSickEmpId(emp.id);
     setDailyModalError(null);
@@ -1238,6 +1275,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     dayIndex: number,
     emp: Employee
   ) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah.'
@@ -1278,6 +1319,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     shift: ShiftConfig,
     dayIndex: number
   ) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah.'
@@ -1319,6 +1364,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
   // Copy one day's entire shift setup (all shifts) to other weekdays
   const openCopyDayModal = (sourceDayIndex: number) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk menyalin jadwal.'
@@ -1392,6 +1441,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
   // Open Create Shift Modal
   const openCreateShiftModal = () => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk membuat shift baru.'
@@ -1411,6 +1464,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
   // Open Edit Shift Modal
   const openEditShiftModal = (shift: ShiftConfig) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk mengubah shift.'
@@ -1530,6 +1587,10 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
   // Delete Shift flow
   const openDeleteShiftModal = (shift: ShiftConfig) => {
+    if (isShiftEditLocked) {
+      onRequestFeatureUnlock?.('jadwal-shift-edit');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat jadwal. Masuk Mode Admin Absensi untuk menghapus shift.'
@@ -1668,8 +1729,12 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     dayIndex?: number,
     formatOverride?: 'cetak' | 'karyawan'
   ) => {
-    if (!canExportJpgWa) {
-      onRequestExportJpgWaUnlock?.();
+    if (isJpgWaLocked) {
+      if (onRequestFeatureUnlock) {
+        onRequestFeatureUnlock('ekspor-jpg-wa');
+      } else {
+        onRequestExportJpgWaUnlock?.();
+      }
       return;
     }
     setExportingJpg(true);
@@ -1739,8 +1804,12 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
     dayIndex?: number,
     formatOverride?: 'cetak' | 'karyawan'
   ) => {
-    if (!canExportJpgWa) {
-      onRequestExportJpgWaUnlock?.();
+    if (isJpgWaLocked) {
+      if (onRequestFeatureUnlock) {
+        onRequestFeatureUnlock('ekspor-jpg-wa');
+      } else {
+        onRequestExportJpgWaUnlock?.();
+      }
       return;
     }
     if (activeWaPreviewUrlRef.current) {
@@ -1900,6 +1969,14 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   };
 
   const handlePrintSchedule = (dayIndex?: number) => {
+    if (isJpgWaLocked) {
+      if (onRequestFeatureUnlock) {
+        onRequestFeatureUnlock('ekspor-jpg-wa');
+      } else {
+        onRequestExportJpgWaUnlock?.();
+      }
+      return;
+    }
     if (typeof dayIndex === 'number') {
       flushSync(() => {
         setPrintOverrideDayIndex(dayIndex);
@@ -2166,7 +2243,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                   onClick={() => openCreateShiftModal()}
                   className="btn-3d-primary touch-press px-3 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
                 >
-                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  {isShiftEditLocked ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span className="truncate">Buat Shift</span>
                 </button>
                 <button
@@ -2180,7 +2261,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                   }
                   className="touch-press px-3 py-2 text-xs font-semibold text-purple-900 bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-xl inline-flex items-center justify-center gap-1.5 cursor-pointer min-h-[40px]"
                 >
-                  <HeartPulse className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                  {isShiftEditLocked ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  ) : (
+                    <HeartPulse className="w-3.5 h-3.5 text-purple-700 shrink-0" />
+                  )}
                   <span className="truncate">Atur Sakit</span>
                 </button>
               </>
@@ -2241,7 +2326,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
               disabled={exportingJpg || exportingExcel || loading}
               className="px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-sky-800 bg-sky-50 hover:bg-sky-100 border border-sky-200 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
             >
-              {!canExportJpgWa ? (
+              {isJpgWaLocked ? (
                 <Lock className="w-3.5 h-3.5 text-amber-600" />
               ) : (
                 <FileImage className="w-3.5 h-3.5" />
@@ -2260,7 +2345,7 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
               disabled={exportingJpg || exportingExcel || loading}
               className="px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-white bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
             >
-              {!canExportJpgWa ? (
+              {isJpgWaLocked ? (
                 <Lock className="w-3.5 h-3.5 text-amber-200" />
               ) : (
                 <MessageCircle className="w-3.5 h-3.5" />
@@ -2276,7 +2361,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
               onClick={() => handlePrintSchedule()}
               className="px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
             >
-              <Printer className="w-3.5 h-3.5" />
+              {isJpgWaLocked ? (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <Printer className="w-3.5 h-3.5" />
+              )}
               <span>
                 {selectedWeekdayFilter === 'ALL'
                   ? 'Cetak Jadwal'

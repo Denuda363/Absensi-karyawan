@@ -451,6 +451,36 @@ export const SuperuserVaultView: React.FC<SuperuserVaultViewProps> = ({
     }
   };
 
+  const handleBulkGroupLocks = async (groupName: string, locked: boolean) => {
+    if (savingLocks) return;
+    const groupKeys = LOCKABLE_FEATURES.filter((f) => f.group === groupName).map(
+      (f) => f.key
+    );
+    if (groupKeys.length === 0) return;
+    setSavingLocks(true);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const updated = await updateSuperuserFeatureLocks(
+        { featureKeys: groupKeys, locked },
+        adminToken
+      );
+      setControls(updated);
+      onAccessChanged?.();
+      setNoticeMsg(
+        `Grup "${groupName}" (${groupKeys.length} fitur) berhasil ${
+          locked ? 'dikunci' : 'dibuka kembali'
+        }.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal memperbarui penguncian grup.'
+      );
+    } finally {
+      setSavingLocks(false);
+    }
+  };
+
   const handleToggleSelectedFeatureForVoucher = (key: LockableFeatureKey) => {
     setSelectedFeatureKeys((prev) =>
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
@@ -1236,14 +1266,41 @@ export const SuperuserVaultView: React.FC<SuperuserVaultViewProps> = ({
                   });
                   if (items.length === 0) return null;
 
+                  const groupAllItems = LOCKABLE_FEATURES.filter((f) => f.group === groupName);
+                  const lockedInGroup = groupAllItems.filter(
+                    (f) => controls?.lockedFeatures?.[f.key]
+                  ).length;
+
                   return (
                     <div
                       key={groupName}
                       className="rounded-2xl bg-white border border-slate-200 overflow-hidden h-fit"
                     >
-                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600 flex items-center justify-between">
-                        <span>{groupName}</span>
-                        <span className="font-mono text-slate-500">{items.length} Fitur</span>
+                      <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                          <span>{groupName}</span>
+                          <span className="font-mono text-slate-500">
+                            {lockedInGroup}/{groupAllItems.length} Terkunci
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={savingLocks}
+                            onClick={() => void handleBulkGroupLocks(groupName, true)}
+                            className="px-2 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-[10px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            Kunci Grup
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingLocks}
+                            onClick={() => void handleBulkGroupLocks(groupName, false)}
+                            className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[10px] font-bold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                          >
+                            Buka Grup
+                          </button>
+                        </div>
                       </div>
                       <div className="divide-y divide-slate-100">
                         {items.map((feat) => {
@@ -1259,7 +1316,16 @@ export const SuperuserVaultView: React.FC<SuperuserVaultViewProps> = ({
                               className="p-3.5 sm:px-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 hover:bg-slate-50/60 transition-colors"
                             >
                               <div className="min-w-0 space-y-0.5">
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase tracking-wider border ${
+                                      feat.scopeKind === 'page'
+                                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                        : 'bg-sky-50 text-sky-700 border-sky-200'
+                                    }`}
+                                  >
+                                    {feat.scopeKind === 'page' ? 'Halaman' : 'Sub-Fitur'}
+                                  </span>
                                   <span className="text-xs sm:text-[13px] font-bold text-slate-900">
                                     {feat.label}
                                   </span>
@@ -1552,39 +1618,70 @@ export const SuperuserVaultView: React.FC<SuperuserVaultViewProps> = ({
                     </div>
 
                     {targetMode === 'selected' && (
-                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {LOCKABLE_FEATURES.map((feat) => {
-                          const checked = selectedFeatureKeys.includes(feat.key);
-                          const lockedNow = Boolean(controls?.lockedFeatures?.[feat.key]);
+                      <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 max-h-72 overflow-y-auto space-y-3">
+                        {FEATURE_GROUPS.map((groupName) => {
+                          const groupFeats = LOCKABLE_FEATURES.filter((f) => f.group === groupName);
+                          const allGroupSelected = groupFeats.every((f) =>
+                            selectedFeatureKeys.includes(f.key)
+                          );
                           return (
-                            <label
-                              key={feat.key}
-                              className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
-                                checked
-                                  ? 'bg-indigo-600 text-white border-indigo-600 font-semibold'
-                                  : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() =>
-                                  handleToggleSelectedFeatureForVoucher(feat.key)
-                                }
-                                className="sr-only"
-                              />
-                              <span className="w-4 h-4 rounded border flex items-center justify-center shrink-0 border-current/40">
-                                {checked && <Check className="w-3 h-3" />}
-                              </span>
-                              <span className="truncate flex-1">{feat.label}</span>
-                              {lockedNow && (
-                                <Lock
-                                  className={`w-3 h-3 shrink-0 ${
-                                    checked ? 'text-amber-300' : 'text-rose-500'
-                                  }`}
-                                />
-                              )}
-                            </label>
+                            <div key={groupName} className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 px-1">
+                                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-600">
+                                  {groupName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const keys = groupFeats.map((f) => f.key);
+                                    setSelectedFeatureKeys((prev) =>
+                                      allGroupSelected
+                                        ? prev.filter((k) => !keys.includes(k))
+                                        : Array.from(new Set([...prev, ...keys]))
+                                    );
+                                  }}
+                                  className="text-[10.5px] font-bold text-indigo-700 hover:underline cursor-pointer"
+                                >
+                                  {allGroupSelected ? 'Hapus Grup' : 'Pilih Grup'}
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {groupFeats.map((feat) => {
+                                  const checked = selectedFeatureKeys.includes(feat.key);
+                                  const lockedNow = Boolean(controls?.lockedFeatures?.[feat.key]);
+                                  return (
+                                    <label
+                                      key={feat.key}
+                                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-[11.5px] cursor-pointer transition-colors ${
+                                        checked
+                                          ? 'bg-indigo-600 text-white border-indigo-600 font-semibold'
+                                          : 'bg-white text-slate-700 border-slate-200 hover:border-indigo-300'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          handleToggleSelectedFeatureForVoucher(feat.key)
+                                        }
+                                        className="sr-only"
+                                      />
+                                      <span className="w-4 h-4 rounded border flex items-center justify-center shrink-0 border-current/40">
+                                        {checked && <Check className="w-3 h-3" />}
+                                      </span>
+                                      <span className="truncate flex-1">{feat.label}</span>
+                                      {lockedNow && (
+                                        <Lock
+                                          className={`w-3 h-3 shrink-0 ${
+                                            checked ? 'text-amber-300' : 'text-rose-500'
+                                          }`}
+                                        />
+                                      )}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           );
                         })}
                       </div>
@@ -2064,27 +2161,56 @@ export const SuperuserVaultView: React.FC<SuperuserVaultViewProps> = ({
                       </button>
                     </div>
                     {planTargetMode === 'selected' && (
-                      <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 max-h-36 overflow-y-auto grid grid-cols-1 gap-1">
-                        {LOCKABLE_FEATURES.map((f) => {
-                          const checked = planFeatureKeys.includes(f.key);
+                      <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 max-h-56 overflow-y-auto space-y-2.5">
+                        {FEATURE_GROUPS.map((groupName) => {
+                          const groupFeats = LOCKABLE_FEATURES.filter((f) => f.group === groupName);
+                          const allChecked = groupFeats.every((f) => planFeatureKeys.includes(f.key));
                           return (
-                            <label
-                              key={f.key}
-                              className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer py-0.5"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() =>
-                                  setPlanFeatureKeys((prev) =>
-                                    prev.includes(f.key)
-                                      ? prev.filter((k) => k !== f.key)
-                                      : [...prev, f.key]
-                                  )
-                                }
-                              />
-                              <span>{f.label}</span>
-                            </label>
+                            <div key={groupName} className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                  {groupName}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const keys = groupFeats.map((f) => f.key);
+                                    setPlanFeatureKeys((prev) =>
+                                      allChecked
+                                        ? prev.filter((k) => !keys.includes(k))
+                                        : Array.from(new Set([...prev, ...keys]))
+                                    );
+                                  }}
+                                  className="text-[10px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                                >
+                                  {allChecked ? 'Hapus Grup' : 'Pilih Grup'}
+                                </button>
+                              </div>
+                              <div className="grid grid-cols-1 gap-1">
+                                {groupFeats.map((f) => {
+                                  const checked = planFeatureKeys.includes(f.key);
+                                  return (
+                                    <label
+                                      key={f.key}
+                                      className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer py-0.5"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() =>
+                                          setPlanFeatureKeys((prev) =>
+                                            prev.includes(f.key)
+                                              ? prev.filter((k) => k !== f.key)
+                                              : [...prev, f.key]
+                                          )
+                                        }
+                                      />
+                                      <span className="truncate">{f.label}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           );
                         })}
                       </div>

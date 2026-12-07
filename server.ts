@@ -1755,17 +1755,41 @@ function writeSecurityConfig(cfg: SecurityConfigData): void {
 
 type LockableFeatureKeyServer =
   | 'ringkasan'
+  | 'ringkasan-analitik'
   | 'matriks'
+  | 'matriks-input'
+  | 'matriks-ekspor'
+  | 'matriks-warna'
   | 'jadwal-shift'
+  | 'jadwal-shift-edit'
+  | 'ekspor-jpg-wa'
   | 'jadwal-libur'
+  | 'karyawan-kelola'
   | 'rekap'
+  | 'rekap-penyelesaian'
+  | 'rekap-ekspor'
   | 'surat-peringatan'
+  | 'sp-kelola'
+  | 'sp-cetak'
   | 'keuangan'
+  | 'keuangan-transaksi'
+  | 'keuangan-transfer'
+  | 'keuangan-obos'
+  | 'keuangan-akun-kategori'
+  | 'keuangan-ekspor'
   | 'rekap-gaji'
-  | 'panduan'
-  | 'pengaturan'
+  | 'gaji-profil-kenaikan'
+  | 'gaji-bonus-bayar'
+  | 'gaji-slip-ekspor'
   | 'ganti-tema'
-  | 'ekspor-jpg-wa';
+  | 'ganti-font'
+  | 'profil-perusahaan'
+  | 'panduan'
+  | 'panduan-ekspor'
+  | 'pengaturan'
+  | 'pengaturan-database'
+  | 'pengaturan-backup-reset'
+  | 'pengaturan-keamanan-pin';
 
 type VoucherDurationUnitServer =
   | 'detik'
@@ -1779,17 +1803,41 @@ type VoucherDurationUnitServer =
 
 const VALID_LOCKABLE_FEATURE_KEYS_SERVER: readonly LockableFeatureKeyServer[] = [
   'ringkasan',
+  'ringkasan-analitik',
   'matriks',
+  'matriks-input',
+  'matriks-ekspor',
+  'matriks-warna',
   'jadwal-shift',
-  'jadwal-libur',
-  'rekap',
-  'surat-peringatan',
-  'keuangan',
-  'rekap-gaji',
-  'panduan',
-  'pengaturan',
-  'ganti-tema',
+  'jadwal-shift-edit',
   'ekspor-jpg-wa',
+  'jadwal-libur',
+  'karyawan-kelola',
+  'rekap',
+  'rekap-penyelesaian',
+  'rekap-ekspor',
+  'surat-peringatan',
+  'sp-kelola',
+  'sp-cetak',
+  'keuangan',
+  'keuangan-transaksi',
+  'keuangan-transfer',
+  'keuangan-obos',
+  'keuangan-akun-kategori',
+  'keuangan-ekspor',
+  'rekap-gaji',
+  'gaji-profil-kenaikan',
+  'gaji-bonus-bayar',
+  'gaji-slip-ekspor',
+  'ganti-tema',
+  'ganti-font',
+  'profil-perusahaan',
+  'panduan',
+  'panduan-ekspor',
+  'pengaturan',
+  'pengaturan-database',
+  'pengaturan-backup-reset',
+  'pengaturan-keamanan-pin',
 ];
 
 const VALID_VOUCHER_UNITS_SERVER: readonly VoucherDurationUnitServer[] = [
@@ -3949,6 +3997,11 @@ const lastScopePullAt: Record<'attendance' | 'payroll' | 'finance', number> = {
 const inFlightScopePulls: Partial<Record<'attendance' | 'payroll' | 'finance', Promise<void>>> = {};
 let lastFeatureAccessPullAt = 0;
 let inFlightFeatureAccessPull: Promise<void> | null = null;
+let lastActivityLogsPullAt = 0;
+let lastActivityLogsWriteAt = 0;
+let inFlightActivityLogsPull: Promise<void> | null = null;
+let activityLogsSyncTimer: NodeJS.Timeout | null = null;
+let activityLogsClearedBeforeIso = '';
 let activeSupabaseDeleteCount = 0;
 const pendingSupabaseScopes = new Set<'attendance' | 'payroll' | 'finance' | 'security'>();
 let supabaseSyncTimer: NodeJS.Timeout | null = null;
@@ -4016,6 +4069,204 @@ function canonicalFeatureAccessSignature(db: FeatureAccessDatabaseServer): strin
     promos: db.promos,
     purchaseOrders: db.purchaseOrders,
   });
+}
+
+function mergeActivityLogListsServer(
+  localLogs: ActivityLogEntryServer[],
+  remoteLogs: ActivityLogEntryServer[],
+  clearedBeforeIso: string = ''
+): ActivityLogEntryServer[] {
+  const clearCutoffMs = clearedBeforeIso ? Date.parse(clearedBeforeIso) : 0;
+  const hasCutoff = Number.isFinite(clearCutoffMs) && clearCutoffMs > 0;
+  const byId = new Map<string, ActivityLogEntryServer>();
+
+  const ingest = (list: ActivityLogEntryServer[]) => {
+    for (const item of list) {
+      if (!item || typeof item !== 'object' || !item.id || !item.timestamp) continue;
+      if (hasCutoff) {
+        const tsMs = Date.parse(item.timestamp);
+        if (Number.isFinite(tsMs) && tsMs < clearCutoffMs && item.action !== 'activity_logs_cleared') {
+          continue;
+        }
+      }
+      if (!byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+  };
+
+  ingest(localLogs);
+  ingest(remoteLogs);
+
+  return Array.from(byId.values())
+    .sort((a, b) => {
+      const ta = Date.parse(b.timestamp || '') || 0;
+      const tb = Date.parse(a.timestamp || '') || 0;
+      return ta - tb;
+    })
+    .slice(0, MAX_ACTIVITY_LOGS);
+}
+
+function compactLogsForSupabaseSync(logs: ActivityLogEntryServer[]): ActivityLogEntryServer[] {
+  return logs.slice(0, 1000).map((item, idx) => {
+    if (idx < 250) return item;
+    const { beforeSnapshot: _b, afterSnapshot: _a, ...compact } = item;
+    return compact;
+  });
+}
+
+async function syncActivityLogsModuleToSupabase(cfg?: DatabaseConnectionConfigData): Promise<void> {
+  const activeCfg = cfg || readDatabaseConfig();
+  if (
+    activeCfg.engine !== 'supabase' ||
+    !activeCfg.supabaseUrl ||
+    !getEffectiveSupabaseApiKey(activeCfg)
+  ) {
+    return;
+  }
+  try {
+    const sb = getSupabaseClientForConfig(activeCfg);
+    const localLogs = readActivityLogs();
+    const nowIso = new Date().toISOString();
+    lastActivityLogsWriteAt = Date.now();
+    await upsertRowsSupabase(sb, 'app_settings', [
+      {
+        id: 'activity_logs_v1',
+        company_name: 'ACTIVITY_LOGS_V1',
+        company_subtitle: 'SYSTEM_AUDIT_TRAIL',
+        late_deduction_per_minute: 0,
+        shifts: [],
+        company_profile: {
+          logs: compactLogsForSupabaseSync(localLogs),
+          clearedBeforeIso: activityLogsClearedBeforeIso,
+          updatedAt: nowIso,
+        },
+        updated_at: nowIso,
+      },
+    ]);
+    lastActivityLogsWriteAt = Date.now();
+  } catch {
+    // Non-blocking remote audit sync
+  }
+}
+
+function queueActivityLogsSyncToSupabase(): void {
+  if (isBootHydratingSupabase) return;
+  try {
+    const cfg = readDatabaseConfig();
+    if (cfg.engine !== 'supabase' || !cfg.supabaseUrl || !getEffectiveSupabaseApiKey(cfg)) {
+      return;
+    }
+  } catch {
+    return;
+  }
+  lastActivityLogsWriteAt = Date.now();
+  if (activityLogsSyncTimer) return;
+  activityLogsSyncTimer = setTimeout(() => {
+    activityLogsSyncTimer = null;
+    void syncActivityLogsModuleToSupabase();
+  }, 600);
+}
+
+async function pullActivityLogsFromSupabase(cfg: DatabaseConnectionConfigData): Promise<boolean> {
+  const sb = getSupabaseClientForConfig(cfg);
+  const res = await sb
+    .from('app_settings')
+    .select('id, company_profile, updated_at')
+    .eq('id', 'activity_logs_v1')
+    .limit(1);
+  if (res.error) return false;
+  const rows = res.data || [];
+  const localLogs = readActivityLogs();
+  if (rows.length === 0) {
+    if (localLogs.length > 0) {
+      await syncActivityLogsModuleToSupabase(cfg);
+    }
+    return false;
+  }
+  const row = rows[0] as Record<string, unknown>;
+  const profile = row.company_profile as
+    | { logs?: unknown; clearedBeforeIso?: unknown }
+    | null
+    | undefined;
+  if (!profile || typeof profile !== 'object') return false;
+
+  const remoteCleared =
+    typeof profile.clearedBeforeIso === 'string' ? profile.clearedBeforeIso : '';
+  if (
+    remoteCleared &&
+    (!activityLogsClearedBeforeIso || remoteCleared > activityLogsClearedBeforeIso)
+  ) {
+    activityLogsClearedBeforeIso = remoteCleared;
+  }
+
+  const remoteLogs = Array.isArray(profile.logs)
+    ? (profile.logs as ActivityLogEntryServer[])
+    : [];
+  const merged = mergeActivityLogListsServer(
+    localLogs,
+    remoteLogs,
+    activityLogsClearedBeforeIso
+  );
+
+  const localTopIds = localLogs.slice(0, 60).map((l) => l.id).join(',');
+  const mergedTopIds = merged.slice(0, 60).map((l) => l.id).join(',');
+  const changedLocally = localLogs.length !== merged.length || localTopIds !== mergedTopIds;
+
+  if (changedLocally) {
+    const prevBoot = isBootHydratingSupabase;
+    isBootHydratingSupabase = true;
+    try {
+      writeActivityLogs(merged);
+    } finally {
+      isBootHydratingSupabase = prevBoot;
+    }
+  }
+
+  const remoteIds = new Set(remoteLogs.map((l) => l.id));
+  const hasLocalAhead = merged.slice(0, 100).some((l) => !remoteIds.has(l.id));
+  if (hasLocalAhead) {
+    void syncActivityLogsModuleToSupabase(cfg);
+  }
+
+  return changedLocally;
+}
+
+async function ensureActivityLogsFreshFromSupabase(maxAgeMs: number = 900): Promise<void> {
+  const cfg = readDatabaseConfig();
+  if (cfg.engine !== 'supabase' || !cfg.supabaseUrl || !getEffectiveSupabaseApiKey(cfg)) {
+    return;
+  }
+  if (Date.now() - lastActivityLogsWriteAt < 1200) {
+    return;
+  }
+  if (Date.now() - lastActivityLogsPullAt < maxAgeMs) {
+    return;
+  }
+  if (inFlightActivityLogsPull) {
+    await inFlightActivityLogsPull;
+    return;
+  }
+  let run: Promise<void> | null = null;
+  run = (async () => {
+    try {
+      await Promise.race([
+        (async () => {
+          await pullActivityLogsFromSupabase(cfg);
+          lastActivityLogsPullAt = Date.now();
+        })(),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    } catch {
+      // Non-blocking audit pull
+    } finally {
+      if (run && inFlightActivityLogsPull === run) {
+        inFlightActivityLogsPull = null;
+      }
+    }
+  })();
+  inFlightActivityLogsPull = run;
+  await run;
 }
 
 async function syncFeatureAccessModuleToSupabase(cfg?: DatabaseConnectionConfigData): Promise<{
@@ -4703,6 +4954,8 @@ async function syncRemoteChangesFromSupabase(triggerLabel: string): Promise<void
     canonicalFinanceSignature(readFinanceDb('akun_2'));
   const prevSecJson = JSON.stringify(readSecurityConfig());
   const prevFaSig = canonicalFeatureAccessSignature(readFeatureAccessDb());
+  const prevLogsCount = readActivityLogs().length;
+  const prevLogTopId = readActivityLogs()[0]?.id || '';
 
   try {
     await pullAllSupabaseToLocal();
@@ -4717,12 +4970,14 @@ async function syncRemoteChangesFromSupabase(triggerLabel: string): Promise<void
     canonicalFinanceSignature(readFinanceDb('akun_2'));
   const nextSecJson = JSON.stringify(readSecurityConfig());
   const nextFaSig = canonicalFeatureAccessSignature(readFeatureAccessDb());
+  const nextLogs = readActivityLogs();
 
   const now = Date.now();
   lastScopePullAt.attendance = now;
   lastScopePullAt.payroll = now;
   lastScopePullAt.finance = now;
   lastFeatureAccessPullAt = now;
+  lastActivityLogsPullAt = now;
 
   if (prevAttSig !== nextAttSig) {
     broadcastRealtimeEvent('attendance', triggerLabel);
@@ -4735,6 +4990,9 @@ async function syncRemoteChangesFromSupabase(triggerLabel: string): Promise<void
   }
   if (prevSecJson !== nextSecJson || prevFaSig !== nextFaSig) {
     broadcastRealtimeEvent('security', triggerLabel);
+  }
+  if (nextLogs.length !== prevLogsCount || (nextLogs[0]?.id || '') !== prevLogTopId) {
+    broadcastRealtimeEvent('activity', triggerLabel);
   }
 }
 
@@ -5392,6 +5650,13 @@ async function pullAllSupabaseToLocal(): Promise<{
       await pullFeatureAccessFromSupabase(cfg);
     } catch {
       // Keep local feature access cache intact if pull fails
+    }
+
+    // 6. Cross-Device Activity Logs (app_settings row id = activity_logs_v1)
+    try {
+      await pullActivityLogsFromSupabase(cfg);
+    } catch {
+      // Keep local activity log cache intact if pull fails
     }
     } finally {
       isBootHydratingSupabase = false;
@@ -6564,6 +6829,25 @@ type ActivityLogActorRoleServer =
   | 'payroll_admin'
   | 'sistem';
 
+type ActivityLogActionKindServer =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'export'
+  | 'print'
+  | 'auth'
+  | 'system'
+  | 'view';
+
+type ActivityLogDeviceTypeServer =
+  | 'desktop'
+  | 'mobile'
+  | 'tablet'
+  | 'server'
+  | 'unknown';
+
+type ActivityLogAppModeServer = 'pwa' | 'web' | 'server';
+
 interface ActivityLogFieldChangeServer {
   field: string;
   label: string;
@@ -6576,6 +6860,7 @@ interface ActivityLogEntryServer {
   timestamp: string;
   category: ActivityLogCategoryServer;
   action: string;
+  actionKind?: ActivityLogActionKindServer;
   summary: string;
   severity: ActivityLogSeverityServer;
   actorRole: ActivityLogActorRoleServer;
@@ -6584,6 +6869,12 @@ interface ActivityLogEntryServer {
   ipAddress: string;
   userAgent: string;
   deviceSummary: string;
+  deviceType?: ActivityLogDeviceTypeServer;
+  osName?: string;
+  browserName?: string;
+  appMode?: ActivityLogAppModeServer;
+  screenResolution?: string;
+  locationContext?: string;
   entityType?: string;
   entityId?: string;
   entityLabel?: string;
@@ -6695,31 +6986,231 @@ function computeFieldDiff(
   return changes.slice(0, 30);
 }
 
-function parseUserAgentSummary(uaRaw: string): string {
+function parseUserAgentDetails(
+  uaRaw: string,
+  req?: express.Request | null
+): {
+  deviceSummary: string;
+  deviceType: ActivityLogDeviceTypeServer;
+  osName: string;
+  browserName: string;
+  appMode: ActivityLogAppModeServer;
+  screenResolution?: string;
+} {
   const ua = String(uaRaw || '');
-  if (!ua) return 'Perangkat Tidak Dikenal';
-  let browser = 'Browser';
-  if (/Edg\//i.test(ua)) browser = 'Microsoft Edge';
-  else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browser = 'Opera';
-  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Google Chrome';
-  else if (/Firefox\//i.test(ua)) browser = 'Mozilla Firefox';
-  else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = 'Safari';
+  if (!ua && !req) {
+    return {
+      deviceSummary: 'Server Node.js',
+      deviceType: 'server',
+      osName: 'Node.js',
+      browserName: 'Server',
+      appMode: 'server',
+    };
+  }
 
-  let os = 'Desktop';
-  if (/Android/i.test(ua)) os = 'Android';
-  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
-  else if (/Windows/i.test(ua)) os = 'Windows';
-  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
-  else if (/Linux/i.test(ua)) os = 'Linux';
-  return `${browser} · ${os}`;
+  let browserName = 'Browser';
+  if (/Edg\//i.test(ua)) browserName = 'Microsoft Edge';
+  else if (/SamsungBrowser/i.test(ua)) browserName = 'Samsung Internet';
+  else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browserName = 'Opera';
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browserName = 'Google Chrome';
+  else if (/Firefox\//i.test(ua)) browserName = 'Mozilla Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browserName = 'Safari';
+  else if (/curl/i.test(ua)) browserName = 'cURL / CLI';
+  else if (!ua) browserName = 'Perangkat Tidak Dikenal';
+
+  let osName = 'Desktop';
+  if (/Android/i.test(ua)) osName = 'Android';
+  else if (/iPad/i.test(ua)) osName = 'iPadOS';
+  else if (/iPhone|iPod/i.test(ua)) osName = 'iOS';
+  else if (/Windows NT 10\.0/i.test(ua)) osName = 'Windows 10/11';
+  else if (/Windows/i.test(ua)) osName = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) osName = 'macOS';
+  else if (/Linux/i.test(ua)) osName = 'Linux';
+
+  let deviceType: ActivityLogDeviceTypeServer = 'desktop';
+  if (!ua) {
+    deviceType = 'unknown';
+  } else if (/iPad|Tablet|PlayBook|Silk/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua))) {
+    deviceType = 'tablet';
+  } else if (/Mobi|iPhone|iPod|Android.*Mobile|Windows Phone/i.test(ua)) {
+    deviceType = 'mobile';
+  }
+
+  const rawAppMode = String(req?.headers['x-client-app-mode'] || '').trim().toLowerCase();
+  const appMode: ActivityLogAppModeServer =
+    rawAppMode === 'pwa' ? 'pwa' : rawAppMode === 'server' ? 'server' : 'web';
+
+  const rawScreen = String(req?.headers['x-client-screen'] || '')
+    .trim()
+    .replace(/[^\dx×X* ]/g, '')
+    .slice(0, 24);
+  const screenResolution = rawScreen || undefined;
+
+  const modeBadge = appMode === 'pwa' ? 'PWA' : 'Web';
+  const typeLabel =
+    deviceType === 'mobile' ? 'HP' : deviceType === 'tablet' ? 'Tablet' : deviceType === 'desktop' ? 'PC/Laptop' : 'Perangkat';
+  const deviceSummary = ua
+    ? `${browserName} · ${osName} (${typeLabel}, ${modeBadge})`
+    : 'Perangkat Tidak Dikenal';
+
+  return {
+    deviceSummary,
+    deviceType,
+    osName,
+    browserName,
+    appMode,
+    screenResolution,
+  };
+}
+
+function normalizeExtractedIp(raw: string): string {
+  let clean = String(raw || '').trim().replace(/^["']|["']$/g, '');
+  if (!clean) return '';
+  if (clean.startsWith('[')) {
+    const endBracket = clean.indexOf(']');
+    if (endBracket > 0) clean = clean.slice(1, endBracket);
+  }
+  if (clean.startsWith('::ffff:')) {
+    clean = clean.slice(7);
+  }
+  if (clean === '::1') {
+    return '127.0.0.1';
+  }
+  // Strip IPv4 port suffix if present (e.g. 203.0.113.1:54321)
+  if (/^\d{1,3}(\.\d{1,3}){3}:\d+$/.test(clean)) {
+    clean = clean.split(':')[0];
+  }
+  return clean.slice(0, 64);
 }
 
 function getClientIpFromReq(req?: express.Request | null): string {
   if (!req) return 'server-internal';
-  const fwd = String(req.headers['x-forwarded-for'] || '')
-    .split(',')[0]
-    .trim();
-  return (fwd || req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 80);
+  const candidateHeaders = [
+    req.headers['cf-connecting-ip'],
+    req.headers['true-client-ip'],
+    req.headers['x-real-ip'],
+    req.headers['x-client-ip'],
+    req.headers['x-forwarded-for'],
+  ];
+  for (const h of candidateHeaders) {
+    if (!h) continue;
+    const rawVal = Array.isArray(h) ? h[0] : String(h);
+    const firstHop = normalizeExtractedIp(rawVal.split(',')[0] || '');
+    if (firstHop) return firstHop;
+  }
+  const forwardedHeader = String(req.headers['forwarded'] || '');
+  if (forwardedHeader) {
+    const match = forwardedHeader.match(/for=([^;,\s]+)/i);
+    if (match?.[1]) {
+      const parsed = normalizeExtractedIp(match[1]);
+      if (parsed) return parsed;
+    }
+  }
+  const direct = normalizeExtractedIp(String(req.ip || req.socket?.remoteAddress || ''));
+  return direct || 'unknown';
+}
+
+function inferActionKindServer(
+  explicitKind: ActivityLogActionKindServer | undefined,
+  action: string,
+  category: ActivityLogCategoryServer,
+  httpMethod?: string
+): ActivityLogActionKindServer {
+  if (explicitKind) return explicitKind;
+  const a = String(action || '').toLowerCase();
+  if (a.includes('print') || a.includes('cetak')) return 'print';
+  if (a.includes('export') || a.includes('ekspor') || a.includes('backup')) return 'export';
+  if (category === 'ekspor_cetak') return 'export';
+  if (category === 'autentikasi' || a.includes('unlock') || a.includes('lock') || a.includes('pin')) {
+    return 'auth';
+  }
+  if (a.includes('view') || a.includes('navigat') || a.includes('opened')) return 'view';
+  if (
+    a.includes('delete') ||
+    a.includes('hapus') ||
+    a.includes('revoke') ||
+    a.includes('terminate') ||
+    a.includes('clear') ||
+    a.includes('reset') ||
+    a.includes('cancel') ||
+    httpMethod === 'DELETE'
+  ) {
+    return 'delete';
+  }
+  if (
+    a.includes('update') ||
+    a.includes('ubah') ||
+    a.includes('edit') ||
+    a.includes('lock') ||
+    a.includes('toggle') ||
+    a.includes('status') ||
+    httpMethod === 'PUT' ||
+    httpMethod === 'PATCH'
+  ) {
+    return 'update';
+  }
+  if (
+    a.includes('create') ||
+    a.includes('add') ||
+    a.includes('catat') ||
+    a.includes('pay_') ||
+    a.includes('redeem') ||
+    a.includes('issue') ||
+    a.includes('bulk') ||
+    httpMethod === 'POST'
+  ) {
+    return 'create';
+  }
+  if (category === 'database' || category === 'backup_reset') return 'system';
+  return 'system';
+}
+
+function inferLocationFromEndpointServer(endpoint?: string, category?: ActivityLogCategoryServer): string {
+  const pathOnly = String(endpoint || '').split('?')[0].toLowerCase();
+  if (pathOnly.includes('/attendance') || pathOnly.includes('/late-settlements')) {
+    return 'Matriks Daftar Hadir & Rekap';
+  }
+  if (pathOnly.includes('/employees')) return 'Jadwal Libur & Data Karyawan';
+  if (pathOnly.includes('/warning-letters')) return 'Surat Peringatan (SP)';
+  if (pathOnly.includes('/payroll')) return 'Rekap Gaji & Slip';
+  if (pathOnly.includes('/finance/obos')) return 'Keuangan Perusahaan > Rekapan OBOS';
+  if (pathOnly.includes('/finance/transfers')) return 'Keuangan Perusahaan > Pindah Saldo';
+  if (pathOnly.includes('/finance/accounts') || pathOnly.includes('/finance/categories')) {
+    return 'Keuangan Perusahaan > Kelola Akun & Kategori';
+  }
+  if (pathOnly.includes('/finance')) return 'Keuangan Perusahaan';
+  if (pathOnly.includes('/superuser') || pathOnly.includes('/activation-orders') || pathOnly.includes('/feature-vouchers')) {
+    return 'Kelola Kunci & Kontak Develover';
+  }
+  if (pathOnly.includes('/activity-logs')) return 'Log Aktivitas Superuser';
+  if (pathOnly.includes('/appearance')) return 'Kustomisasi Tema & Font Global';
+  if (pathOnly.includes('/database')) return 'Pengaturan > Database Cloud';
+  if (pathOnly.includes('/backup') || pathOnly.includes('/restore') || pathOnly.includes('/reset-data')) {
+    return 'Pengaturan > Backup & Reset Data';
+  }
+  if (pathOnly.includes('/settings') || pathOnly.includes('/admin-mode')) {
+    return 'Pengaturan Sistem & Keamanan PIN';
+  }
+  switch (category) {
+    case 'absensi':
+      return 'Matriks Daftar Hadir';
+    case 'karyawan':
+      return 'Jadwal Libur & Karyawan';
+    case 'surat_peringatan':
+      return 'Surat Peringatan (SP)';
+    case 'penggajian':
+      return 'Rekap Gaji & Slip';
+    case 'keuangan':
+      return 'Keuangan Perusahaan';
+    case 'database':
+      return 'Pengaturan Database Cloud';
+    case 'backup_reset':
+      return 'Backup & Reset Data';
+    case 'pengaturan':
+      return 'Pengaturan Sistem';
+    default:
+      return 'Aplikasi KaryaPresensi';
+  }
 }
 
 function readActivityLogs(): ActivityLogEntryServer[] {
@@ -6747,6 +7238,7 @@ function writeActivityLogs(logs: ActivityLogEntryServer[]): void {
   fs.writeFileSync(ACTIVITY_LOGS_FILE, JSON.stringify(capped, null, 2), 'utf-8');
   if (!isBootHydratingSupabase) {
     broadcastRealtimeEvent('activity', 'log_write');
+    queueActivityLogsSyncToSupabase();
   }
 }
 
@@ -6776,7 +7268,7 @@ function resolveRequestActor(req?: express.Request | null): {
   ].filter(Boolean);
 
   for (const tk of adminCandidates) {
-    const sess = activeAdminSessions.get(tk);
+    const sess = activeAdminSessions.get(tokenOrEmpty(tk));
     if (sess && sess.expiresAt > Date.now()) {
       if (sess.isSuperuser) {
         return {
@@ -6835,16 +7327,22 @@ function resolveRequestActor(req?: express.Request | null): {
   };
 }
 
+function tokenOrEmpty(v: string): string {
+  return String(v || '').trim();
+}
+
 function appendActivityLog(
   req: express.Request | null,
   entry: {
     category: ActivityLogCategoryServer;
     action: string;
+    actionKind?: ActivityLogActionKindServer;
     summary: string;
     severity?: ActivityLogSeverityServer;
     actorRoleOverride?: ActivityLogActorRoleServer;
     actorLabelOverride?: string;
     authMethodOverride?: string;
+    locationContext?: string;
     entityType?: string;
     entityId?: string;
     entityLabel?: string;
@@ -6858,24 +7356,49 @@ function appendActivityLog(
 ): ActivityLogEntryServer {
   const actor = resolveRequestActor(req);
   const ua = req ? String(req.headers['user-agent'] || '').slice(0, 220) : '';
+  const deviceDetails = parseUserAgentDetails(ua, req);
+  const clientHeaderLoc = req
+    ? String(req.headers['x-client-location'] || '').trim().slice(0, 110)
+    : '';
+  const endpointStr = req ? req.originalUrl || req.path : undefined;
+  const resolvedLocation =
+    (entry.locationContext ? String(entry.locationContext).trim().slice(0, 110) : '') ||
+    clientHeaderLoc ||
+    inferLocationFromEndpointServer(endpointStr, entry.category);
+  const resolvedKind = inferActionKindServer(
+    entry.actionKind,
+    entry.action,
+    entry.category,
+    req?.method
+  );
+
   const record: ActivityLogEntryServer = {
     id: `act_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
     timestamp: new Date().toISOString(),
     category: entry.category,
     action: entry.action,
-    summary: String(entry.summary || '').slice(0, 320),
+    actionKind: resolvedKind,
+    summary: String(entry.summary || '').slice(0, 340),
     severity: entry.severity || 'info',
     actorRole: entry.actorRoleOverride || actor.actorRole,
     actorLabel: entry.actorLabelOverride || actor.actorLabel,
     authMethod: entry.authMethodOverride || actor.authMethod,
     ipAddress: getClientIpFromReq(req),
     userAgent: ua,
-    deviceSummary: req ? parseUserAgentSummary(ua) : 'Server Node.js',
+    deviceSummary: deviceDetails.deviceSummary,
+    deviceType: deviceDetails.deviceType,
+    osName: deviceDetails.osName,
+    browserName: deviceDetails.browserName,
+    appMode: deviceDetails.appMode,
+    ...(deviceDetails.screenResolution
+      ? { screenResolution: deviceDetails.screenResolution }
+      : {}),
+    locationContext: resolvedLocation,
     ...(entry.entityType ? { entityType: entry.entityType } : {}),
     ...(entry.entityId ? { entityId: entry.entityId } : {}),
     ...(entry.entityLabel ? { entityLabel: entry.entityLabel.slice(0, 140) } : {}),
     ...(entry.financeWorkspaceId ? { financeWorkspaceId: entry.financeWorkspaceId } : {}),
-    ...(req ? { httpMethod: req.method, endpoint: req.originalUrl || req.path } : {}),
+    ...(req ? { httpMethod: req.method, endpoint: endpointStr } : {}),
     ...(entry.statusCode !== undefined ? { statusCode: entry.statusCode } : {}),
     ...(entry.changes && entry.changes.length > 0 ? { changes: entry.changes } : {}),
     ...(entry.beforeSnapshot !== undefined
@@ -6907,6 +7430,7 @@ function filterAndSummarizeActivityLogs(
   query: {
     search?: string;
     category?: string;
+    actionKind?: string;
     severity?: string;
     actorRole?: string;
     financeWorkspaceId?: string;
@@ -6923,6 +7447,11 @@ function filterAndSummarizeActivityLogs(
   let warningCount = 0;
   let authFailedCount = 0;
   let financeActionCount = 0;
+  let createCount = 0;
+  let updateCount = 0;
+  let deleteCount = 0;
+  const deviceSet = new Set<string>();
+  const ipSet = new Set<string>();
 
   for (const item of logs) {
     byCategory[item.category] = (byCategory[item.category] || 0) + 1;
@@ -6931,17 +7460,32 @@ function filterAndSummarizeActivityLogs(
     if (item.severity === 'warning') warningCount += 1;
     if (
       item.category === 'autentikasi' &&
-      (item.action.includes('failed') || item.action.includes('lockout'))
+      (item.action.includes('failed') ||
+        item.action.includes('lockout') ||
+        item.action.includes('denied') ||
+        item.action.includes('invalid'))
     ) {
       authFailedCount += 1;
     }
     if (item.category === 'keuangan') financeActionCount += 1;
+    const kind = inferActionKindServer(item.actionKind, item.action, item.category, item.httpMethod);
+    if (kind === 'create') createCount += 1;
+    else if (kind === 'update') updateCount += 1;
+    else if (kind === 'delete') deleteCount += 1;
+    if (item.deviceSummary) deviceSet.add(item.deviceSummary);
+    if (item.ipAddress && item.ipAddress !== 'unknown' && item.ipAddress !== 'server-internal') {
+      ipSet.add(item.ipAddress);
+    }
   }
 
   const q = String(query.search || '').trim().toLowerCase();
   const filtered = logs.filter((item) => {
     if (query.category && query.category !== 'all' && item.category !== query.category) {
       return false;
+    }
+    if (query.actionKind && query.actionKind !== 'all') {
+      const kind = inferActionKindServer(item.actionKind, item.action, item.category, item.httpMethod);
+      if (kind !== query.actionKind) return false;
     }
     if (query.severity && query.severity !== 'all' && item.severity !== query.severity) {
       return false;
@@ -6969,6 +7513,9 @@ function filterAndSummarizeActivityLogs(
         item.endpoint,
         item.ipAddress,
         item.deviceSummary,
+        item.locationContext,
+        item.osName,
+        item.browserName,
       ]
         .filter(Boolean)
         .join(' ')
@@ -6990,6 +7537,11 @@ function filterAndSummarizeActivityLogs(
       warningCount,
       authFailedCount,
       financeActionCount,
+      createCount,
+      updateCount,
+      deleteCount,
+      uniqueDevices: deviceSet.size,
+      uniqueIps: ipSet.size,
       byCategory,
     },
   };
@@ -6997,6 +7549,7 @@ function filterAndSummarizeActivityLogs(
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
   app.use(express.json({ limit: '2mb' }));
 
   app.use(
@@ -7034,6 +7587,16 @@ async function startServer() {
       req.headers['x-attendance-token'] || req.headers['x-admin-token'] || ''
     );
     if (!token) {
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'attendance_auth_missing_denied',
+          actionKind: 'auth',
+          summary: `Upaya akses tanpa otorisasi Admin Absensi (${req.method} ${req.path}).`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error:
           'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk input atau mengubah data.',
@@ -7043,12 +7606,30 @@ async function startServer() {
     const session = activeAdminSessions.get(token);
     if (!session || session.expiresAt <= Date.now()) {
       activeAdminSessions.delete(token);
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'attendance_auth_expired_denied',
+          actionKind: 'auth',
+          summary: `Sesi Admin Absensi kedaluwarsa saat akses ${req.method} ${req.path}.`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error: 'Sesi Admin Absensi telah berakhir. Silakan masuk kembali dengan PIN Absensi.',
       });
       return;
     }
     if (session.role !== 'attendance' && session.role !== 'both') {
+      appendActivityLog(req, {
+        category: 'autentikasi',
+        action: 'attendance_role_forbidden',
+        actionKind: 'auth',
+        summary: `Penolakan akses lintas peran ke modul Absensi (${req.method} ${req.path}).`,
+        severity: 'warning',
+        statusCode: 403,
+      });
       res.status(403).json({
         error: 'Akses ditolak. Perubahan absensi & pengaturan memerlukan otorisasi PIN Admin Absensi.',
       });
@@ -7066,6 +7647,16 @@ async function startServer() {
       req.headers['x-finance-token'] || req.headers['x-admin-token'] || ''
     );
     if (!token) {
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'finance_auth_missing_denied',
+          actionKind: 'auth',
+          summary: `Upaya akses tanpa otorisasi Admin Keuangan (${req.method} ${req.path}).`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error:
           'Akses keuangan hanya tersedia pada Mode Admin Keuangan. Masukkan PIN Keuangan terlebih dahulu.',
@@ -7075,12 +7666,30 @@ async function startServer() {
     const session = activeAdminSessions.get(token);
     if (!session || session.expiresAt <= Date.now()) {
       activeAdminSessions.delete(token);
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'finance_auth_expired_denied',
+          actionKind: 'auth',
+          summary: `Sesi Admin Keuangan kedaluwarsa saat akses ${req.method} ${req.path}.`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error: 'Sesi Admin Keuangan telah berakhir. Silakan masuk kembali dengan PIN Keuangan.',
       });
       return;
     }
     if (session.role !== 'finance' && session.role !== 'both') {
+      appendActivityLog(req, {
+        category: 'autentikasi',
+        action: 'finance_role_forbidden',
+        actionKind: 'auth',
+        summary: `Penolakan akses lintas peran ke modul Keuangan (${req.method} ${req.path}).`,
+        severity: 'warning',
+        statusCode: 403,
+      });
       res.status(403).json({
         error: 'Akses ditolak. Modul keuangan & gaji memerlukan otorisasi PIN Admin Keuangan.',
       });
@@ -7102,6 +7711,14 @@ async function startServer() {
     const session = token ? activeAdminSessions.get(token) : undefined;
     if (!session || session.expiresAt <= Date.now()) {
       if (token) activeAdminSessions.delete(token);
+      appendActivityLog(req, {
+        category: 'autentikasi',
+        action: 'superuser_auth_invalid_denied',
+        actionKind: 'auth',
+        summary: `Percobaan akses endpoint Superuser tanpa sesi aktif (${req.method} ${req.path}).`,
+        severity: 'warning',
+        statusCode: 401,
+      });
       res.status(401).json({
         error: 'Sesi tidak aktif atau telah berakhir.',
       });
@@ -7111,6 +7728,7 @@ async function startServer() {
       appendActivityLog(req, {
         category: 'autentikasi',
         action: 'superuser_access_denied',
+        actionKind: 'auth',
         summary: 'Percobaan akses endpoint khusus Superuser tanpa otorisasi valid.',
         severity: 'warning',
         statusCode: 403,
@@ -7159,6 +7777,7 @@ async function startServer() {
       appendActivityLog(req, {
         category: 'keuangan',
         action: 'finance_workspace_forbidden',
+        actionKind: 'auth',
         summary: `Penolakan akses lintas akun keuangan: sesi ${sessionWs} mencoba mengakses ${requestedRaw}.`,
         severity: 'warning',
         financeWorkspaceId: sessionWs,
@@ -7178,6 +7797,7 @@ async function startServer() {
         appendActivityLog(req, {
           category: 'keuangan',
           action: 'finance_workspace_forbidden',
+          actionKind: 'auth',
           summary: `Penolakan mutasi lintas akun keuangan pada ${opts.targetEntityKind} (${opts.targetEntityId}).`,
           severity: 'warning',
           financeWorkspaceId: sessionWs,
@@ -7199,6 +7819,16 @@ async function startServer() {
     cleanupExpiredPayrollSessions();
     const token = String(req.headers['x-payroll-token'] || '');
     if (!token) {
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'payroll_auth_missing_denied',
+          actionKind: 'auth',
+          summary: `Upaya akses Rekap Gaji tanpa otorisasi PIN (${req.method} ${req.path}).`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error: 'Akses gaji terkunci. Masukkan PIN Rekap Gaji terlebih dahulu.',
       });
@@ -7207,6 +7837,16 @@ async function startServer() {
     const session = activePayrollSessions.get(token);
     if (!session || session.expiresAt <= Date.now()) {
       activePayrollSessions.delete(token);
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'payroll_auth_expired_denied',
+          actionKind: 'auth',
+          summary: `Sesi Rekap Gaji kedaluwarsa saat akses ${req.method} ${req.path}.`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error: 'Sesi akses Rekap Gaji telah kedaluwarsa. Masukkan kembali PIN.',
       });
@@ -7220,6 +7860,16 @@ async function startServer() {
     cleanupExpiredDatabaseSessions();
     const token = String(req.headers['x-database-token'] || '');
     if (!token) {
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'database_auth_missing_denied',
+          actionKind: 'auth',
+          summary: `Upaya akses pengaturan Database tanpa otorisasi PIN (${req.method} ${req.path}).`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error: 'Akses pengaturan database terkunci. Masukkan PIN terlebih dahulu.',
       });
@@ -7228,6 +7878,16 @@ async function startServer() {
     const session = activeDatabaseSessions.get(token);
     if (!session || session.expiresAt <= Date.now()) {
       activeDatabaseSessions.delete(token);
+      if (req.method !== 'GET') {
+        appendActivityLog(req, {
+          category: 'autentikasi',
+          action: 'database_auth_expired_denied',
+          actionKind: 'auth',
+          summary: `Sesi pengaturan Database kedaluwarsa saat akses ${req.method} ${req.path}.`,
+          severity: 'warning',
+          statusCode: 401,
+        });
+      }
       res.status(401).json({
         error: 'Sesi pengaturan database telah berakhir. Masukkan kembali PIN.',
       });
@@ -7238,11 +7898,13 @@ async function startServer() {
   };
 
   // Superuser-exclusive Activity Log & Audit Trail Endpoints
-  app.get('/api/activity-logs', requireSuperuserAuth, (req, res) => {
+  app.get('/api/activity-logs', requireSuperuserAuth, async (req, res) => {
+    await ensureActivityLogsFreshFromSupabase(600);
     const logs = readActivityLogs();
     const result = filterAndSummarizeActivityLogs(logs, {
       search: String(req.query.search || ''),
       category: String(req.query.category || 'all'),
+      actionKind: String(req.query.actionKind || 'all'),
       severity: String(req.query.severity || 'all'),
       actorRole: String(req.query.actorRole || 'all'),
       financeWorkspaceId: String(req.query.financeWorkspaceId || 'all'),
@@ -7256,15 +7918,19 @@ async function startServer() {
 
   app.post('/api/activity-logs', (req, res) => {
     const body = (req.body || {}) as {
+      category?: string;
       action?: string;
+      actionKind?: string;
+      locationContext?: string;
       summary?: string;
+      severity?: string;
       entityType?: string;
       entityId?: string;
       entityLabel?: string;
       financeWorkspaceId?: string;
       metadata?: Record<string, unknown>;
     };
-    const allowedExportActions = new Set([
+    const allowedClientActions = new Set([
       'print_warning_letter',
       'print_attendance_matrix',
       'export_attendance_excel',
@@ -7274,21 +7940,67 @@ async function startServer() {
       'print_finance_report',
       'export_report_csv',
       'print_schedule',
+      'export_guide_pdf',
+      'print_guide_book',
+      'client_navigation_view',
+      'client_theme_changed',
+      'client_font_changed',
+      'client_feature_gate_blocked',
+      'client_backup_downloaded',
+      'client_modal_opened',
     ]);
     const action = String(body.action || '').trim().slice(0, 64);
-    if (!allowedExportActions.has(action)) {
-      res.status(400).json({ error: 'Jenis aktivitas ekspor/cetak tidak dikenal.' });
+    if (!allowedClientActions.has(action)) {
+      res.status(400).json({ error: 'Jenis aktivitas klien tidak dikenal.' });
       return;
     }
+    const validCategories = new Set<ActivityLogCategoryServer>([
+      'ekspor_cetak',
+      'pengaturan',
+      'autentikasi',
+      'karyawan',
+      'absensi',
+      'surat_peringatan',
+      'penggajian',
+      'keuangan',
+      'database',
+      'backup_reset',
+    ]);
+    const category: ActivityLogCategoryServer = validCategories.has(
+      body.category as ActivityLogCategoryServer
+    )
+      ? (body.category as ActivityLogCategoryServer)
+      : action.startsWith('client_theme') || action.startsWith('client_font')
+        ? 'pengaturan'
+        : action === 'client_backup_downloaded'
+          ? 'backup_reset'
+          : 'ekspor_cetak';
+    const validKinds = new Set<ActivityLogActionKindServer>([
+      'create',
+      'update',
+      'delete',
+      'export',
+      'print',
+      'auth',
+      'system',
+      'view',
+    ]);
+    const actionKind = validKinds.has(body.actionKind as ActivityLogActionKindServer)
+      ? (body.actionKind as ActivityLogActionKindServer)
+      : undefined;
+    const severity: ActivityLogSeverityServer =
+      body.severity === 'warning' || body.severity === 'critical' ? body.severity : 'info';
     const ws: FinanceWorkspaceIdServer | undefined =
       body.financeWorkspaceId === 'akun_1' || body.financeWorkspaceId === 'akun_2'
         ? body.financeWorkspaceId
         : undefined;
     const entry = appendActivityLog(req, {
-      category: 'ekspor_cetak',
+      category,
       action,
-      summary: String(body.summary || `Aktivitas ${action}`).trim().slice(0, 260),
-      severity: 'info',
+      actionKind,
+      locationContext: body.locationContext ? String(body.locationContext).slice(0, 110) : undefined,
+      summary: String(body.summary || `Aktivitas ${action}`).trim().slice(0, 280),
+      severity,
       entityType: body.entityType ? String(body.entityType).slice(0, 60) : undefined,
       entityId: body.entityId ? String(body.entityId).slice(0, 100) : undefined,
       entityLabel: body.entityLabel ? String(body.entityLabel).slice(0, 140) : undefined,
@@ -7299,12 +8011,13 @@ async function startServer() {
     res.status(201).json({ ok: true, id: entry.id });
   });
 
-  app.delete('/api/activity-logs', requireSuperuserAuth, (req, res) => {
+  app.delete('/api/activity-logs', requireSuperuserAuth, async (req, res) => {
     const { pin } = (req.body || {}) as { pin?: string };
     if (!verifySuperuserPin(pin || '')) {
       appendActivityLog(req, {
         category: 'autentikasi',
         action: 'activity_logs_clear_failed',
+        actionKind: 'auth',
         summary: 'Percobaan hapus log aktivitas gagal karena verifikasi PIN salah.',
         severity: 'warning',
         statusCode: 401,
@@ -7313,15 +8026,18 @@ async function startServer() {
       return;
     }
     const prevCount = readActivityLogs().length;
+    activityLogsClearedBeforeIso = new Date().toISOString();
     writeActivityLogs([]);
     appendActivityLog(req, {
       category: 'backup_reset',
       action: 'activity_logs_cleared',
+      actionKind: 'delete',
       summary: `Seluruh ${prevCount} catatan log aktivitas sebelumnya dibersihkan oleh Superuser.`,
       severity: 'critical',
       statusCode: 200,
-      metadata: { clearedCount: prevCount },
+      metadata: { clearedCount: prevCount, clearedBeforeIso: activityLogsClearedBeforeIso },
     });
+    await syncActivityLogsModuleToSupabase();
     res.json({ ok: true, clearedCount: prevCount });
   });
 
@@ -7499,14 +8215,29 @@ async function startServer() {
         appearance: nextAppearance,
       };
       writeDb(db);
+      const appearanceChanges = computeFieldDiff(
+        prevAppearance as unknown as Record<string, unknown>,
+        nextAppearance as unknown as Record<string, unknown>,
+        {
+          themeId: 'Tema Warna',
+          sidebarCurveMode: 'Kelengkungan Sidebar',
+          fontStyleId: 'Gaya Font Global',
+          fontSizePx: 'Ukuran Font Global (px)',
+        }
+      );
       appendActivityLog(req, {
         category: 'pengaturan',
         action: 'appearance_updated',
+        actionKind: 'update',
+        locationContext: 'Modal Tema & Gaya Font Global',
         summary: `Mengubah tampilan global aplikasi (Tema: ${nextAppearance.themeId}, Font: ${nextAppearance.fontStyleId} ${nextAppearance.fontSizePx}px).`,
         entityType: 'settings',
         entityId: 'appearance',
         entityLabel: `${nextAppearance.themeId} · ${nextAppearance.fontStyleId}`,
         statusCode: 200,
+        changes: appearanceChanges,
+        beforeSnapshot: prevAppearance as unknown as Record<string, unknown>,
+        afterSnapshot: nextAppearance as unknown as Record<string, unknown>,
       });
     }
     res.json({ appearance: db.settings.appearance });

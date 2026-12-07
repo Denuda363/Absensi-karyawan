@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Palette, PanelLeft, Sparkles, Type, X } from 'lucide-react';
+import { Check, KeyRound, Lock, Palette, PanelLeft, Sparkles, Type, X } from 'lucide-react';
 import {
   APP_THEMES,
   AppThemeDefinition,
@@ -26,6 +26,9 @@ interface ThemeSwitcherModalProps {
   fontSizePx: number;
   onChangeFontSizePx: (px: number) => void;
   initialTab?: 'theme' | 'font';
+  isThemeLocked?: boolean;
+  isFontLocked?: boolean;
+  onRequestUnlockFeature?: (key: 'ganti-tema' | 'ganti-font') => void;
 }
 
 type ThemeFilter = 'all' | 'glass-dark' | 'light';
@@ -42,6 +45,9 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
   fontSizePx,
   onChangeFontSizePx,
   initialTab = 'theme',
+  isThemeLocked = false,
+  isFontLocked = false,
+  onRequestUnlockFeature,
 }) => {
   const [activeTab, setActiveTab] = useState<'theme' | 'font'>(initialTab);
   const [filter, setFilter] = useState<ThemeFilter>('all');
@@ -135,6 +141,7 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
           >
             <Palette className="w-3.5 h-3.5 shrink-0" />
             <span>Tema &amp; Sidebar</span>
+            {isThemeLocked && <Lock className="w-3 h-3 text-amber-300 shrink-0" />}
           </button>
           <button
             type="button"
@@ -147,13 +154,45 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
           >
             <Type className="w-3.5 h-3.5 shrink-0" />
             <span>Gaya &amp; Ukuran Font</span>
-            <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-mono tabular-nums">
-              {clampedFontPx}px
-            </span>
+            {isFontLocked ? (
+              <Lock className="w-3 h-3 text-amber-300 shrink-0" />
+            ) : (
+              <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-mono tabular-nums">
+                {clampedFontPx}px
+              </span>
+            )}
           </button>
         </div>
 
         {activeTab === 'theme' ? (
+          isThemeLocked ? (
+            <div className="p-6 sm:p-8 flex-1 flex items-center justify-center bg-slate-50/60">
+              <div className="max-w-sm w-full rounded-2xl border border-amber-200 bg-white p-5 text-center space-y-3 shadow-xs">
+                <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 mx-auto flex items-center justify-center">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-display text-sm font-bold text-slate-900">
+                    Tema 3D &amp; Sidebar Sedang Dikunci
+                  </h4>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Gunakan kode aktivasi untuk membuka 8 pilihan tema 3D dan gaya sidebar kaca melengkung.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onRequestUnlockFeature?.('ganti-tema');
+                  }}
+                  className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Buka Dengan Kode Aktivasi</span>
+                </button>
+              </div>
+            </div>
+          ) : (
           <>
             {/* Controls Bar: Sidebar Shape + Filter */}
             <div className="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
@@ -353,6 +392,34 @@ export const ThemeSwitcherModal: React.FC<ThemeSwitcherModalProps> = ({
               </div>
             </div>
           </>
+          )
+        ) : isFontLocked ? (
+          <div className="p-6 sm:p-8 flex-1 flex items-center justify-center bg-slate-50/60">
+            <div className="max-w-sm w-full rounded-2xl border border-amber-200 bg-white p-5 text-center space-y-3 shadow-xs">
+              <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 mx-auto flex items-center justify-center">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="font-display text-sm font-bold text-slate-900">
+                  Kustomisasi Gaya &amp; Ukuran Font Dikunci
+                </h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Gunakan kode aktivasi untuk membuka pengaturan jenis huruf dan skala ukuran teks lintas perangkat.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onRequestUnlockFeature?.('ganti-font');
+                }}
+                className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Buka Dengan Kode Aktivasi</span>
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="p-4 sm:p-5 overflow-y-auto flex-1 bg-slate-50/40">
             <FontCustomizerPanel

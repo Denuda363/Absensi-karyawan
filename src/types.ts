@@ -1668,6 +1668,25 @@ export type ActivityLogCategory =
 
 export type ActivityLogSeverity = 'info' | 'warning' | 'critical';
 
+export type ActivityLogActionKind =
+  | 'create'
+  | 'update'
+  | 'delete'
+  | 'export'
+  | 'print'
+  | 'auth'
+  | 'system'
+  | 'view';
+
+export type ActivityLogDeviceType =
+  | 'desktop'
+  | 'mobile'
+  | 'tablet'
+  | 'server'
+  | 'unknown';
+
+export type ActivityLogAppMode = 'pwa' | 'web' | 'server';
+
 export type ActivityLogActorRole =
   | 'biasa'
   | 'admin_absensi'
@@ -1690,6 +1709,7 @@ export interface ActivityLogEntry {
   timestamp: string;
   category: ActivityLogCategory;
   action: string;
+  actionKind?: ActivityLogActionKind;
   summary: string;
   severity: ActivityLogSeverity;
   actorRole: ActivityLogActorRole;
@@ -1698,6 +1718,12 @@ export interface ActivityLogEntry {
   ipAddress: string;
   userAgent: string;
   deviceSummary: string;
+  deviceType?: ActivityLogDeviceType;
+  osName?: string;
+  browserName?: string;
+  appMode?: ActivityLogAppMode;
+  screenResolution?: string;
+  locationContext?: string;
   entityType?: string;
   entityId?: string;
   entityLabel?: string;
@@ -1714,6 +1740,7 @@ export interface ActivityLogEntry {
 export interface ActivityLogFilter {
   search?: string;
   category?: ActivityLogCategory | 'all';
+  actionKind?: ActivityLogActionKind | 'all';
   severity?: ActivityLogSeverity | 'all';
   actorRole?: ActivityLogActorRole | 'all';
   financeWorkspaceId?: FinanceWorkspaceId | 'all';
@@ -1730,6 +1757,11 @@ export interface ActivityLogStats {
   warningCount: number;
   authFailedCount: number;
   financeActionCount: number;
+  createCount?: number;
+  updateCount?: number;
+  deleteCount?: number;
+  uniqueDevices?: number;
+  uniqueIps?: number;
   byCategory: Record<string, number>;
 }
 
@@ -1741,17 +1773,41 @@ export interface ActivityLogListResponse {
 
 export type LockableFeatureKey =
   | 'ringkasan'
+  | 'ringkasan-analitik'
   | 'matriks'
+  | 'matriks-input'
+  | 'matriks-ekspor'
+  | 'matriks-warna'
   | 'jadwal-shift'
+  | 'jadwal-shift-edit'
+  | 'ekspor-jpg-wa'
   | 'jadwal-libur'
+  | 'karyawan-kelola'
   | 'rekap'
+  | 'rekap-penyelesaian'
+  | 'rekap-ekspor'
   | 'surat-peringatan'
+  | 'sp-kelola'
+  | 'sp-cetak'
   | 'keuangan'
+  | 'keuangan-transaksi'
+  | 'keuangan-transfer'
+  | 'keuangan-obos'
+  | 'keuangan-akun-kategori'
+  | 'keuangan-ekspor'
   | 'rekap-gaji'
-  | 'panduan'
-  | 'pengaturan'
+  | 'gaji-profil-kenaikan'
+  | 'gaji-bonus-bayar'
+  | 'gaji-slip-ekspor'
   | 'ganti-tema'
-  | 'ekspor-jpg-wa';
+  | 'ganti-font'
+  | 'profil-perusahaan'
+  | 'panduan'
+  | 'panduan-ekspor'
+  | 'pengaturan'
+  | 'pengaturan-database'
+  | 'pengaturan-backup-reset'
+  | 'pengaturan-keamanan-pin';
 
 export type VoucherDurationUnit =
   | 'detik'
@@ -2180,85 +2236,311 @@ export interface SuperuserFeatureControlSnapshot extends FeatureAccessSnapshot {
   purchaseOrders: ActivationPurchaseOrder[];
 }
 
+export type LockableFeatureGroupName =
+  | 'Operasional Harian'
+  | 'SDM & Pelaporan'
+  | 'Keuangan & Gaji'
+  | 'Kustomisasi & Sistem';
+
+export const LOCKABLE_FEATURE_GROUPS: readonly LockableFeatureGroupName[] = [
+  'Operasional Harian',
+  'SDM & Pelaporan',
+  'Keuangan & Gaji',
+  'Kustomisasi & Sistem',
+];
+
 export interface LockableFeatureMeta {
   key: LockableFeatureKey;
   label: string;
-  group: 'Operasional Harian' | 'SDM & Pelaporan' | 'Keuangan & Gaji' | 'Kustomisasi & Sistem';
+  group: LockableFeatureGroupName;
+  scopeKind: 'page' | 'subfeature';
+  parentKey?: LockableFeatureKey;
   description: string;
 }
 
 export const LOCKABLE_FEATURES: LockableFeatureMeta[] = [
+  // Group 1: Operasional Harian
   {
     key: 'ringkasan',
-    label: 'Dashboard Utama',
+    label: 'Dashboard Utama (Halaman Penuh)',
     group: 'Operasional Harian',
-    description: 'Analitik kehadiran 7 hari, performa divisi, dan ringkasan harian',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh halaman Ringkasan & metrik absensi hari ini.',
+  },
+  {
+    key: 'ringkasan-analitik',
+    label: 'Grafik Tren 7 Hari & Rekap Jam Kerja',
+    group: 'Operasional Harian',
+    scopeKind: 'subfeature',
+    parentKey: 'ringkasan',
+    description: 'Panel grafik tren kehadiran 7 hari, keterlambatan, dan lembur di Dashboard.',
   },
   {
     key: 'matriks',
-    label: 'Matriks Daftar Hadir',
+    label: 'Matriks Daftar Hadir (Halaman Penuh)',
     group: 'Operasional Harian',
-    description: 'Tabel kehadiran bulanan, input presensi, warna, dan ekspor matriks',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh halaman Matriks Daftar Hadir bulanan.',
+  },
+  {
+    key: 'matriks-input',
+    label: 'Input, Edit & Hapus Data Absensi',
+    group: 'Operasional Harian',
+    scopeKind: 'subfeature',
+    parentKey: 'matriks',
+    description: 'Tombol Input Absensi, klik sel matriks cepat, edit, dan hapus catatan.',
+  },
+  {
+    key: 'matriks-ekspor',
+    label: 'Ekspor Excel & Cetak Matriks Absensi',
+    group: 'Operasional Harian',
+    scopeKind: 'subfeature',
+    parentKey: 'matriks',
+    description: 'Tombol ekspor file Excel (.xlsx) dan cetak tabel Matriks Daftar Hadir.',
+  },
+  {
+    key: 'matriks-warna',
+    label: 'Kustomisasi Warna Status Matriks',
+    group: 'Operasional Harian',
+    scopeKind: 'subfeature',
+    parentKey: 'matriks',
+    description: 'Mengubah warna latar dan teks status H, T, P, IT, S, I, A, L di matriks.',
   },
   {
     key: 'jadwal-shift',
-    label: 'Jadwal Shift & Karyawan Sakit',
+    label: 'Jadwal Shift Kerja (Halaman Penuh)',
     group: 'Operasional Harian',
-    description: 'Penjadwalan shift harian/mingguan, pindah libur, & atur karyawan sakit',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh halaman Jadwal Shift harian, mingguan, dan roster.',
+  },
+  {
+    key: 'jadwal-shift-edit',
+    label: 'Atur Anggota Shift, Libur & Karyawan Sakit',
+    group: 'Operasional Harian',
+    scopeKind: 'subfeature',
+    parentKey: 'jadwal-shift',
+    description: 'Mengubah penempatan shift harian, roster karyawan, atau tandai sakit.',
   },
   {
     key: 'ekspor-jpg-wa',
     label: 'Ekspor Portrait JPG & Share WhatsApp',
     group: 'Operasional Harian',
-    description: 'Unduh gambar JPG ultra-tajam & kirim jadwal langsung ke WhatsApp',
+    scopeKind: 'subfeature',
+    parentKey: 'jadwal-shift',
+    description: 'Unduh gambar JPG ultra-tajam, cetak jadwal shift, & kirim ke WhatsApp.',
   },
+
+  // Group 2: SDM & Pelaporan
   {
     key: 'jadwal-libur',
-    label: 'Jadwal Libur & Data Karyawan',
+    label: 'Jadwal Libur & Kalender (Halaman Penuh)',
     group: 'SDM & Pelaporan',
-    description: 'Master data karyawan, libur mingguan, libur khusus, & kalender bulanan',
+    scopeKind: 'page',
+    description: 'Mengunci halaman Jadwal Libur mingguan, libur khusus, dan kalender staf.',
+  },
+  {
+    key: 'karyawan-kelola',
+    label: 'Tambah, Edit & Hapus Data Karyawan',
+    group: 'SDM & Pelaporan',
+    scopeKind: 'subfeature',
+    parentKey: 'jadwal-libur',
+    description: 'Mengelola master profil karyawan, jabatan, departemen, & status aktif.',
   },
   {
     key: 'rekap',
-    label: 'Rekapitulasi Bulanan',
+    label: 'Rekapitulasi Bulanan (Halaman Penuh)',
     group: 'SDM & Pelaporan',
-    description: 'Rekap telat, pulang cepat, cicil kurang jam, lembur, dan laporan',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh halaman Rekap Bulanan & analisis keterlambatan.',
+  },
+  {
+    key: 'rekap-penyelesaian',
+    label: 'Catat & Hapus Penyelesaian / Cicilan Telat',
+    group: 'SDM & Pelaporan',
+    scopeKind: 'subfeature',
+    parentKey: 'rekap',
+    description: 'Mencatat kompensasi jam kerja / denda telat dan menghapus penyelesaian.',
+  },
+  {
+    key: 'rekap-ekspor',
+    label: 'Ekspor Excel & CSV Rekap Bulanan',
+    group: 'SDM & Pelaporan',
+    scopeKind: 'subfeature',
+    parentKey: 'rekap',
+    description: 'Unduh laporan Rekap Bulanan dan keterlambatan dalam format Excel/CSV.',
   },
   {
     key: 'surat-peringatan',
-    label: 'Surat Peringatan (SP)',
+    label: 'Surat Peringatan (SP) (Halaman Penuh)',
     group: 'SDM & Pelaporan',
-    description: 'Pembuatan surat SP-1/SP-2/SP-3 resmi kop SIPA dan arsip',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh modul Surat Peringatan (SP-1 / SP-2 / SP-3).',
   },
   {
+    key: 'sp-kelola',
+    label: 'Buat, Edit & Hapus Arsip SP',
+    group: 'SDM & Pelaporan',
+    scopeKind: 'subfeature',
+    parentKey: 'surat-peringatan',
+    description: 'Menyusun, menyimpan, menyunting, dan menghapus arsip Surat Peringatan.',
+  },
+  {
+    key: 'sp-cetak',
+    label: 'Cetak & Ekspor PDF Surat Peringatan',
+    group: 'SDM & Pelaporan',
+    scopeKind: 'subfeature',
+    parentKey: 'surat-peringatan',
+    description: 'Mencetak SP ke berbagai ukuran kertas (A4/F4) atau ekspor PDF resmi.',
+  },
+
+  // Group 3: Keuangan & Gaji
+  {
     key: 'keuangan',
-    label: 'Keuangan Perusahaan & OBOS',
+    label: 'Keuangan Perusahaan (Halaman Penuh)',
     group: 'Keuangan & Gaji',
-    description: 'Kas tunai, bank, Catat Transaksi Keuangan, Rekapan OBOS, & bayar gaji',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh modul Keuangan Perusahaan Akun 1 & Akun 2.',
+  },
+  {
+    key: 'keuangan-transaksi',
+    label: 'Catat, Edit & Hapus Transaksi Keuangan',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'keuangan',
+    description: 'Mencatat, mengubah, dan menghapus pemasukan/pengeluaran & kasbon.',
+  },
+  {
+    key: 'keuangan-transfer',
+    label: 'Pindah Saldo Antar Rekening / Kas',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'keuangan',
+    description: 'Membuat dan menghapus transfer mutasi dana antar kas & rekening bank.',
+  },
+  {
+    key: 'keuangan-obos',
+    label: 'Rekapan OBOS (Pinjaman & Cicilan OBOS)',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'keuangan',
+    description: 'Akses tab & transaksi Pinjaman OBOS, pembayaran masuk, serta cicilan.',
+  },
+  {
+    key: 'keuangan-akun-kategori',
+    label: 'Kelola Rekening Bank & Kategori Keuangan',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'keuangan',
+    description: 'Menambah, mengubah, dan menghapus rekening bank/kas serta kategori pos.',
+  },
+  {
+    key: 'keuangan-ekspor',
+    label: 'Ekspor Excel, CSV & Backup Keuangan',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'keuangan',
+    description: 'Ekspor laporan keuangan, backup JSON keuangan, serta restore buku kas.',
   },
   {
     key: 'rekap-gaji',
-    label: 'Rekap Gaji & Slip Gaji',
+    label: 'Rekap Gaji & Slip (Halaman Penuh)',
     group: 'Keuangan & Gaji',
-    description: 'Perhitungan gaji bulanan, BPJS, potongan, kenaikan gaji, & slip resmi',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh modul Rekap Gaji bulanan dan kalkulasi payroll.',
   },
   {
-    key: 'panduan',
-    label: 'Buku Panduan Pengguna',
-    group: 'Kustomisasi & Sistem',
-    description: 'Panduan interaktif modern dan ekspor PDF/cetak dokumentasi',
+    key: 'gaji-profil-kenaikan',
+    label: 'Atur Profil Gaji, BPJS & Kenaikan Gaji',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'rekap-gaji',
+    description: 'Mengatur gaji pokok, potongan tetap, kebijakan payroll, & kenaikan gaji.',
   },
   {
-    key: 'pengaturan',
-    label: 'Pengaturan Sistem & Profil',
-    group: 'Kustomisasi & Sistem',
-    description: 'Jam shift, tarif uang makan, profil perusahaan, PIN admin, & database',
+    key: 'gaji-bonus-bayar',
+    label: 'Input Bonus/Tunjangan & Status Bayar Gaji',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'rekap-gaji',
+    description: 'Mencatat bonus, tunjangan, potongan manual, dan menandai gaji dibayar.',
   },
+  {
+    key: 'gaji-slip-ekspor',
+    label: 'Cetak Slip Gaji & Ekspor Excel/CSV Gaji',
+    group: 'Keuangan & Gaji',
+    scopeKind: 'subfeature',
+    parentKey: 'rekap-gaji',
+    description: 'Membuka/cetak Slip Gaji karyawan serta ekspor Excel/CSV & backup gaji.',
+  },
+
+  // Group 4: Kustomisasi & Sistem
   {
     key: 'ganti-tema',
     label: 'Ganti Tema 3D & Ikon Adaptif',
     group: 'Kustomisasi & Sistem',
-    description: 'Ubah 8 tema visual 3D, sidebar kaca melengkung, & gaya ikon hidup',
+    scopeKind: 'subfeature',
+    description: 'Ubah 8 tema visual 3D, sidebar kaca melengkung, & gaya ikon hidup.',
+  },
+  {
+    key: 'ganti-font',
+    label: 'Kustomisasi Gaya Font & Ukuran Huruf',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'subfeature',
+    description: 'Mengganti jenis font aplikasi dan skala ukuran teks di seluruh perangkat.',
+  },
+  {
+    key: 'profil-perusahaan',
+    label: 'Profil & Legalitas Perusahaan (NIB/SIPA)',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'page',
+    parentKey: 'pengaturan',
+    description: 'Mengelola nama, logo, alamat, NPWP, NIB, SIPA, serta daftar cabang.',
+  },
+  {
+    key: 'panduan',
+    label: 'Buku Panduan Pengguna (Halaman Penuh)',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'page',
+    description: 'Mengunci akses baca seluruh halaman Buku Panduan Interaktif.',
+  },
+  {
+    key: 'panduan-ekspor',
+    label: 'Ekspor PDF A4 & Cetak Buku Panduan',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'subfeature',
+    parentKey: 'panduan',
+    description: 'Mengunduh PDF A4 buku panduan dan mencetak seluruh bab dokumentasi.',
+  },
+  {
+    key: 'pengaturan',
+    label: 'Pengaturan Sistem & Kebijakan (Halaman)',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'page',
+    description: 'Mengunci seluruh halaman Pengaturan perusahaan, shift, & preferensi.',
+  },
+  {
+    key: 'pengaturan-database',
+    label: 'Pengaturan Database Cloud & Sinkronisasi',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'subfeature',
+    parentKey: 'pengaturan',
+    description: 'Akses koneksi Supabase/Firestore/Postgres, Auto-Init tabel, & sinkron.',
+  },
+  {
+    key: 'pengaturan-backup-reset',
+    label: 'Backup JSON, Restore & Reset Data',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'subfeature',
+    parentKey: 'pengaturan',
+    description: 'Mengunduh backup JSON, memulihkan database, dan mereset data aplikasi.',
+  },
+  {
+    key: 'pengaturan-keamanan-pin',
+    label: 'Ubah & Reset PIN Keamanan Admin',
+    group: 'Kustomisasi & Sistem',
+    scopeKind: 'subfeature',
+    parentKey: 'pengaturan',
+    description: 'Mengubah atau mereset PIN Admin Absensi, Keuangan Akun 1/2, & Database.',
   },
 ];
 
@@ -2327,6 +2609,20 @@ export function isFeatureCurrentlyLocked(
 ): boolean {
   if (!snapshot?.lockedFeatures?.[featureKey]) return false;
   return !getActiveUnlockGrantForFeature(featureKey, snapshot, nowMs);
+}
+
+export function isSubFeatureLocked(
+  featureKey: LockableFeatureKey,
+  snapshot: FeatureAccessSnapshot | null | undefined,
+  isSuperuser: boolean = false,
+  nowMs: number = Date.now()
+): boolean {
+  if (isSuperuser) return false;
+  return isFeatureCurrentlyLocked(featureKey, snapshot, nowMs);
+}
+
+export function getFeatureLabelByKey(featureKey: LockableFeatureKey): string {
+  return LOCKABLE_FEATURES.find((f) => f.key === featureKey)?.label || featureKey;
 }
 
 export function formatRemainingUnlockTime(

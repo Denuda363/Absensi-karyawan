@@ -10,7 +10,7 @@ import {
   SalaryRaiseRecord,
 } from '../types';
 import { AdminRoleScope, FinanceWorkspaceAccess } from '../types';
-import { executeApiWithFallback, getAttendanceAdminToken, getFinanceAdminToken, HttpApiError } from './apiClient';
+import { auditFetch, executeApiWithFallback, getAttendanceAdminToken, getFinanceAdminToken, HttpApiError } from './apiClient';
 import {
   deletePayrollAdjustmentFromFirestore,
   deletePayrollRaiseFromFirestore,
@@ -103,7 +103,7 @@ export async function unlockAdminModeWithPin(
 ): Promise<AdminUnlockResult> {
   const session = await runPayrollApi(
     () =>
-      fetch('/api/admin-mode/unlock', {
+      auditFetch('/api/admin-mode/unlock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin, scope }),
@@ -144,7 +144,7 @@ export async function lockAdminModeSession(
   try {
     await executeApiWithFallback<{ ok: boolean }>(
       () =>
-        fetch('/api/admin-mode/lock', {
+        auditFetch('/api/admin-mode/lock', {
           method: 'POST',
           headers: {
             'X-Admin-Token': adminToken,
@@ -178,7 +178,7 @@ export async function changeAdminModePin(payload: {
   const finToken = getFinanceAdminToken() || '';
   await runPayrollApi<{ ok: boolean }>(
     () =>
-      fetch('/api/admin-mode/pin', {
+      auditFetch('/api/admin-mode/pin', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -216,7 +216,7 @@ export async function resetAdminModePinToDefault(
   const finToken = getFinanceAdminToken() || '';
   await runPayrollApi<{ ok: boolean; target: string }>(
     () =>
-      fetch('/api/admin-mode/pin/reset-default', {
+      auditFetch('/api/admin-mode/pin/reset-default', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -254,7 +254,7 @@ export async function unlockPayrollWithPin(
 ): Promise<{ token: string; expiresAt: number }> {
   const session = await runPayrollApi(
     () =>
-      fetch('/api/payroll/unlock', {
+      auditFetch('/api/payroll/unlock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin }),
@@ -277,7 +277,7 @@ export async function unlockPayrollWithAdminSession(
 ): Promise<{ token: string; expiresAt: number }> {
   const session = await runPayrollApi(
     () =>
-      fetch('/api/payroll/unlock-from-admin', {
+      auditFetch('/api/payroll/unlock-from-admin', {
         method: 'POST',
         headers: { 'X-Admin-Token': adminToken },
       }),
@@ -299,7 +299,7 @@ export async function lockPayrollSession(token: string): Promise<void> {
   try {
     await executeApiWithFallback<{ ok: boolean }>(
       () =>
-        fetch('/api/payroll/lock', {
+        auditFetch('/api/payroll/lock', {
           method: 'POST',
           headers: { 'X-Payroll-Token': token },
         }),
@@ -323,7 +323,7 @@ export async function lockPayrollSession(token: string): Promise<void> {
 export async function fetchPayrollState(token: string): Promise<PayrollDatabaseState> {
   return runPayrollApi(
     () =>
-      fetch('/api/payroll/state', {
+      auditFetch('/api/payroll/state', {
         headers: { 'X-Payroll-Token': token },
       }),
     () => clientFetchPayrollState(token)
@@ -336,7 +336,7 @@ export async function updatePayrollSettings(
 ): Promise<PayrollSettings> {
   const updated = await runPayrollApi(
     () =>
-      fetch('/api/payroll/settings', {
+      auditFetch('/api/payroll/settings', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -368,7 +368,7 @@ export async function saveEmployeeSalaryProfile(
 ): Promise<EmployeeSalaryProfile> {
   const profile = await runPayrollApi(
     () =>
-      fetch(`/api/payroll/profiles/${encodeURIComponent(employeeId)}`, {
+      auditFetch(`/api/payroll/profiles/${encodeURIComponent(employeeId)}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -409,7 +409,7 @@ export async function createPayrollAdjustment(
 ): Promise<PayrollAdjustment> {
   const adj = await runPayrollApi(
     () =>
-      fetch('/api/payroll/adjustments', {
+      auditFetch('/api/payroll/adjustments', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -450,7 +450,7 @@ export async function deletePayrollAdjustment(
 ): Promise<void> {
   await runPayrollApi<{ ok: boolean }>(
     () =>
-      fetch(`/api/payroll/adjustments/${encodeURIComponent(adjustmentId)}`, {
+      auditFetch(`/api/payroll/adjustments/${encodeURIComponent(adjustmentId)}`, {
         method: 'DELETE',
         headers: { 'X-Payroll-Token': token },
       }),
@@ -492,7 +492,7 @@ export async function createSalaryRaise(
 ): Promise<SalaryRaiseRecord> {
   const raise = await runPayrollApi(
     () =>
-      fetch('/api/payroll/raises', {
+      auditFetch('/api/payroll/raises', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -536,7 +536,7 @@ export async function deleteSalaryRaise(
 ): Promise<void> {
   await runPayrollApi<{ ok: boolean }>(
     () =>
-      fetch(`/api/payroll/raises/${encodeURIComponent(raiseId)}`, {
+      auditFetch(`/api/payroll/raises/${encodeURIComponent(raiseId)}`, {
         method: 'DELETE',
         headers: { 'X-Payroll-Token': token },
       }),
@@ -569,7 +569,7 @@ export async function updatePayrollMonthlyStatus(
 ): Promise<PayrollMonthlyStatus> {
   const updated = await runPayrollApi(
     () =>
-      fetch('/api/payroll/status', {
+      auditFetch('/api/payroll/status', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -603,7 +603,7 @@ export async function updatePayrollMonthlyStatus(
 export async function downloadPayrollBackupJson(token: string): Promise<void> {
   const data = await runPayrollApi<Record<string, unknown>>(
     () =>
-      fetch('/api/payroll/backup', {
+      auditFetch('/api/payroll/backup', {
         headers: { 'X-Payroll-Token': token },
       }),
     () => clientGetPayrollBackupPayload(token)
@@ -644,7 +644,7 @@ export async function restorePayrollBackup(
 ): Promise<PayrollDatabaseState> {
   const restored = await runPayrollApi(
     () =>
-      fetch('/api/payroll/restore', {
+      auditFetch('/api/payroll/restore', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

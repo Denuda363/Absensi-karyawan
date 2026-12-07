@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityLogActionKind,
   ActivityLogActorRole,
   ActivityLogCategory,
+  ActivityLogDeviceType,
   ActivityLogEntry,
   ActivityLogFilter,
   ActivityLogListResponse,
@@ -26,11 +28,16 @@ import {
   Eye,
   FileJson,
   Filter,
+  Globe,
   Lock,
+  MapPin,
   Monitor,
   RefreshCw,
   Search,
+  Server,
   ShieldAlert,
+  Smartphone,
+  Tablet,
   Trash2,
   UserCheck,
   Wallet,
@@ -84,6 +91,77 @@ const SEVERITY_BADGE_MAP: Record<
     className: 'border-rose-200 bg-rose-50 text-rose-800',
   },
 };
+
+const ACTION_KIND_LABELS: Record<ActivityLogActionKind, string> = {
+  create: 'Catat',
+  update: 'Ubah',
+  delete: 'Hapus',
+  export: 'Ekspor',
+  print: 'Cetak',
+  auth: 'Autentikasi',
+  system: 'Sistem',
+  view: 'Kunjungan',
+};
+
+const ACTION_KIND_BADGE_MAP: Record<
+  ActivityLogActionKind,
+  { label: string; className: string }
+> = {
+  create: {
+    label: 'Catat',
+    className: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  },
+  update: {
+    label: 'Ubah',
+    className: 'border-blue-200 bg-blue-50 text-blue-800',
+  },
+  delete: {
+    label: 'Hapus',
+    className: 'border-rose-200 bg-rose-50 text-rose-800',
+  },
+  export: {
+    label: 'Ekspor',
+    className: 'border-violet-200 bg-violet-50 text-violet-800',
+  },
+  print: {
+    label: 'Cetak',
+    className: 'border-amber-200 bg-amber-50 text-amber-800',
+  },
+  auth: {
+    label: 'Auth',
+    className: 'border-indigo-200 bg-indigo-50 text-indigo-800',
+  },
+  system: {
+    label: 'Sistem',
+    className: 'border-slate-200 bg-slate-100 text-slate-700',
+  },
+  view: {
+    label: 'Buka',
+    className: 'border-slate-200 bg-slate-50 text-slate-600',
+  },
+};
+
+function renderDeviceTypeIcon(deviceType?: ActivityLogDeviceType) {
+  switch (deviceType) {
+    case 'mobile':
+      return <Smartphone className="h-3.5 w-3.5 shrink-0 text-blue-600" />;
+    case 'tablet':
+      return <Tablet className="h-3.5 w-3.5 shrink-0 text-indigo-600" />;
+    case 'server':
+      return <Server className="h-3.5 w-3.5 shrink-0 text-slate-500" />;
+    case 'desktop':
+    default:
+      return <Monitor className="h-3.5 w-3.5 shrink-0 text-slate-600" />;
+  }
+}
+
+function formatDeviceShort(entry: ActivityLogEntry): string {
+  const parts: string[] = [];
+  if (entry.osName && entry.osName !== 'Tidak Diketahui') parts.push(entry.osName);
+  if (entry.browserName && entry.browserName !== 'Tidak Diketahui') parts.push(entry.browserName);
+  if (parts.length === 0 && entry.deviceSummary) return entry.deviceSummary;
+  return parts.join(' · ') || 'Perangkat Tidak Diketahui';
+}
 
 function formatDateTimeId(iso: string): { date: string; time: string } {
   try {
@@ -145,6 +223,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [category, setCategory] = useState<ActivityLogCategory | 'all'>('all');
+  const [actionKind, setActionKind] = useState<ActivityLogActionKind | 'all'>('all');
   const [severity, setSeverity] = useState<ActivityLogSeverity | 'all'>('all');
   const [actorRole, setActorRole] = useState<ActivityLogActorRole | 'all'>('all');
   const [financeWorkspaceId, setFinanceWorkspaceId] = useState<FinanceWorkspaceId | 'all'>('all');
@@ -176,6 +255,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
       const filter: ActivityLogFilter = {
         search: debouncedSearch || undefined,
         category,
+        actionKind,
         severity,
         actorRole,
         financeWorkspaceId,
@@ -195,6 +275,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
     adminToken,
     debouncedSearch,
     category,
+    actionKind,
     severity,
     actorRole,
     financeWorkspaceId,
@@ -218,6 +299,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
     setSearchInput('');
     setDebouncedSearch('');
     setCategory('all');
+    setActionKind('all');
     setSeverity('all');
     setActorRole('all');
     setFinanceWorkspaceId('all');
@@ -232,6 +314,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
       const fullRes = await fetchActivityLogs(adminToken, {
         search: debouncedSearch || undefined,
         category,
+        actionKind,
         severity,
         actorRole,
         financeWorkspaceId,
@@ -251,9 +334,11 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
         'Label Aktor',
         'Metode Autentikasi',
         'Kategori',
+        'Jenis Aksi',
         'Aksi',
         'Tingkat',
         'Ringkasan',
+        'Lokasi / Halaman',
         'Entitas',
         'ID Entitas',
         'Label Entitas',
@@ -261,7 +346,12 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
         'HTTP Method',
         'Endpoint',
         'IP Address',
-        'Perangkat',
+        'Tipe Perangkat',
+        'Sistem Operasi',
+        'Browser',
+        'Mode Aplikasi',
+        'Resolusi Layar',
+        'Ringkasan Perangkat',
         'Perubahan',
       ];
       const rows = fullRes.logs.map((l) => [
@@ -271,9 +361,11 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
         esc(l.actorLabel),
         esc(l.authMethod || ''),
         esc(CATEGORY_LABELS[l.category] || l.category),
+        esc(l.actionKind ? ACTION_KIND_LABELS[l.actionKind] || l.actionKind : ''),
         esc(l.action),
         esc(l.severity),
         esc(l.summary),
+        esc(l.locationContext || ''),
         esc(l.entityType || ''),
         esc(l.entityId || ''),
         esc(l.entityLabel || ''),
@@ -281,6 +373,11 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
         esc(l.httpMethod || ''),
         esc(l.endpoint || ''),
         esc(l.ipAddress || ''),
+        esc(l.deviceType || ''),
+        esc(l.osName || ''),
+        esc(l.browserName || ''),
+        esc(l.appMode || ''),
+        esc(l.screenResolution || ''),
         esc(l.deviceSummary || ''),
         esc(
           l.changes && l.changes.length > 0
@@ -318,6 +415,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
       const fullRes = await fetchActivityLogs(adminToken, {
         search: debouncedSearch || undefined,
         category,
+        actionKind,
         severity,
         actorRole,
         financeWorkspaceId,
@@ -458,6 +556,34 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
         </div>
       </div>
 
+      {/* Secondary Audit Telemetry Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[11.5px] text-slate-600">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 tabular-nums">
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            Catat/Tambah: {(stats?.createCount ?? 0).toLocaleString('id-ID')}
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-blue-700 tabular-nums">
+            <span className="h-2 w-2 rounded-full bg-blue-500" />
+            Ubah: {(stats?.updateCount ?? 0).toLocaleString('id-ID')}
+          </span>
+          <span className="inline-flex items-center gap-1.5 font-semibold text-rose-700 tabular-nums">
+            <span className="h-2 w-2 rounded-full bg-rose-500" />
+            Hapus: {(stats?.deleteCount ?? 0).toLocaleString('id-ID')}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <span className="inline-flex items-center gap-1 font-medium text-slate-700 tabular-nums">
+            <Monitor className="h-3.5 w-3.5 text-slate-500" />
+            Perangkat Unik: <strong>{(stats?.uniqueDevices ?? 0).toLocaleString('id-ID')}</strong>
+          </span>
+          <span className="inline-flex items-center gap-1 font-medium text-slate-700 tabular-nums">
+            <Globe className="h-3.5 w-3.5 text-slate-500" />
+            IP Unik: <strong>{(stats?.uniqueIps ?? 0).toLocaleString('id-ID')}</strong>
+          </span>
+        </div>
+      </div>
+
       {/* Filter & Actions Bar */}
       <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
         <div className="flex flex-col gap-2.5 sm:gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -468,7 +594,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="Cari ringkasan, aksi, aktor..."
+                placeholder="Cari ringkasan, IP, lokasi, perangkat, aktor..."
                 className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-xs sm:text-sm text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
               />
             </div>
@@ -487,6 +613,23 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                 {(Object.keys(CATEGORY_LABELS) as ActivityLogCategory[]).map((cat) => (
                   <option key={cat} value={cat}>
                     {CATEGORY_LABELS[cat]}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={actionKind}
+                onChange={(e) => {
+                  setActionKind(e.target.value as ActivityLogActionKind | 'all');
+                  setPage(0);
+                }}
+                aria-label="Filter jenis aksi"
+                className="w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-500 focus:outline-none"
+              >
+                <option value="all">Semua Jenis Aksi</option>
+                {(Object.keys(ACTION_KIND_LABELS) as ActivityLogActionKind[]).map((kind) => (
+                  <option key={kind} value={kind}>
+                    {ACTION_KIND_LABELS[kind]}
                   </option>
                 ))}
               </select>
@@ -606,6 +749,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
             />
             {(debouncedSearch ||
               category !== 'all' ||
+              actionKind !== 'all' ||
               severity !== 'all' ||
               actorRole !== 'all' ||
               financeWorkspaceId !== 'all' ||
@@ -635,18 +779,93 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
         </div>
       )}
 
-      {/* High-Density Audit Log Table */}
+      {/* High-Density Audit Log List & Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-slate-100">
+          {logs.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-slate-400">
+              {loading
+                ? 'Memuat jejak aktivitas sistem...'
+                : 'Tidak ada log aktivitas yang sesuai dengan filter saat ini.'}
+            </div>
+          ) : (
+            logs.map((entry) => {
+              const dt = formatDateTimeId(entry.timestamp);
+              const sev = SEVERITY_BADGE_MAP[entry.severity] || SEVERITY_BADGE_MAP.info;
+              const kindBadge = entry.actionKind
+                ? ACTION_KIND_BADGE_MAP[entry.actionKind]
+                : null;
+              return (
+                <div
+                  key={entry.id}
+                  onClick={() => setSelectedLog(entry)}
+                  className="p-3.5 space-y-2 cursor-pointer hover:bg-slate-50"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {kindBadge && (
+                        <span
+                          className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${kindBadge.className}`}
+                        >
+                          {kindBadge.label}
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-semibold ${sev.className}`}
+                      >
+                        {sev.label}
+                      </span>
+                      <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                        {CATEGORY_LABELS[entry.category] || entry.category}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+                      {dt.time} · {dt.date}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-slate-900">{entry.summary}</div>
+                  {entry.locationContext && (
+                    <div className="flex items-center gap-1 text-[11px] text-indigo-700">
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{entry.locationContext}</span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                    <span className="inline-flex items-center gap-1 text-slate-700 font-medium">
+                      <UserCheck className="h-3 w-3 text-slate-400" />
+                      {entry.actorLabel}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      {renderDeviceTypeIcon(entry.deviceType)}
+                      <span>{formatDeviceShort(entry)}</span>
+                      {entry.appMode && (
+                        <span className="font-mono uppercase text-[9.5px] px-1 rounded bg-slate-100 text-slate-700">
+                          {entry.appMode}
+                        </span>
+                      )}
+                    </span>
+                    {entry.ipAddress && (
+                      <span className="font-mono">IP: {entry.ipAddress}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop Table View */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
             <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
                 <th className="px-4 py-3">Waktu</th>
                 <th className="px-4 py-3">Aktor & Autentikasi</th>
-                <th className="px-4 py-3">Tingkat</th>
-                <th className="px-4 py-3">Kategori</th>
+                <th className="px-4 py-3">Aksi & Tingkat</th>
+                <th className="px-4 py-3">Kategori & Lokasi</th>
                 <th className="px-4 py-3">Aktivitas & Detail Entitas</th>
-                <th className="px-4 py-3">Endpoint & Sumber</th>
+                <th className="px-4 py-3">Perangkat, Mode & IP</th>
                 <th className="px-4 py-3 text-right">Inspeksi</th>
               </tr>
             </thead>
@@ -663,6 +882,9 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                 logs.map((entry) => {
                   const dt = formatDateTimeId(entry.timestamp);
                   const sev = SEVERITY_BADGE_MAP[entry.severity] || SEVERITY_BADGE_MAP.info;
+                  const kindBadge = entry.actionKind
+                    ? ACTION_KIND_BADGE_MAP[entry.actionKind]
+                    : null;
                   const changeCount = entry.changes?.length || 0;
                   return (
                     <tr
@@ -684,18 +906,35 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                         </div>
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 align-top">
-                        <span
-                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${sev.className}`}
-                        >
-                          {sev.label}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          {kindBadge && (
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-bold ${kindBadge.className}`}
+                            >
+                              {kindBadge.label}
+                            </span>
+                          )}
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${sev.className}`}
+                          >
+                            {sev.label}
+                          </span>
+                        </div>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 align-top">
-                        <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                      <td className="px-4 py-3 align-top">
+                        <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 whitespace-nowrap">
                           {CATEGORY_LABELS[entry.category] || entry.category}
                         </span>
+                        {entry.locationContext && (
+                          <div className="mt-1 flex items-center gap-1 text-[11px] text-indigo-700 max-w-[180px]">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            <span className="truncate" title={entry.locationContext}>
+                              {entry.locationContext}
+                            </span>
+                          </div>
+                        )}
                         {entry.financeWorkspaceId && (
-                          <div className="mt-1 text-[11px] font-medium text-blue-700">
+                          <div className="mt-0.5 text-[11px] font-medium text-blue-700">
                             {wsNameMap[entry.financeWorkspaceId]}
                           </div>
                         )}
@@ -717,15 +956,25 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                         </div>
                       </td>
                       <td className="px-4 py-3 align-top text-[11px] text-slate-500">
+                        <div className="flex items-center gap-1.5 font-medium text-slate-800">
+                          {renderDeviceTypeIcon(entry.deviceType)}
+                          <span className="truncate max-w-[170px]" title={entry.deviceSummary || ''}>
+                            {formatDeviceShort(entry)}
+                          </span>
+                          {entry.appMode && (
+                            <span className="rounded bg-slate-100 border border-slate-200 px-1 py-0.2 font-mono text-[9.5px] uppercase text-slate-700">
+                              {entry.appMode}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] font-mono text-slate-600">
+                          {entry.ipAddress && <span>IP: {entry.ipAddress}</span>}
+                          {entry.screenResolution && <span>{entry.screenResolution}</span>}
+                        </div>
                         {entry.endpoint && (
-                          <div className="font-mono text-slate-700">
+                          <div className="mt-0.5 font-mono text-[10.5px] text-slate-400 truncate max-w-[200px]">
                             {entry.httpMethod ? `${entry.httpMethod} ` : ''}
                             {entry.endpoint}
-                          </div>
-                        )}
-                        {entry.ipAddress && (
-                          <div className="mt-0.5 truncate max-w-[180px]" title={entry.deviceSummary || ''}>
-                            IP: {entry.ipAddress}
                           </div>
                         )}
                       </td>
@@ -736,7 +985,7 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                             e.stopPropagation();
                             setSelectedLog(entry);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
                         >
                           <Eye className="h-3 w-3" />
                           Detail
@@ -785,7 +1034,16 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
           <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-5 py-4">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedLog.actionKind && ACTION_KIND_BADGE_MAP[selectedLog.actionKind] && (
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                        ACTION_KIND_BADGE_MAP[selectedLog.actionKind].className
+                      }`}
+                    >
+                      {ACTION_KIND_BADGE_MAP[selectedLog.actionKind].label}
+                    </span>
+                  )}
                   <span
                     className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
                       (SEVERITY_BADGE_MAP[selectedLog.severity] || SEVERITY_BADGE_MAP.info).className
@@ -828,6 +1086,16 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                   </p>
                 </div>
                 <div>
+                  <span className="text-[11px] font-medium text-slate-500">Lokasi / Halaman Aktivitas</span>
+                  <p className="mt-0.5 font-semibold text-indigo-800 flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 shrink-0" />
+                    <span>{selectedLog.locationContext || 'Tidak tercatat'}</span>
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-600">
+                    Jenis: {selectedLog.actionKind ? ACTION_KIND_LABELS[selectedLog.actionKind] : '-'}
+                  </p>
+                </div>
+                <div>
                   <span className="text-[11px] font-medium text-slate-500">Aksi & Endpoint</span>
                   <p className="mt-0.5 font-mono font-semibold text-slate-900">
                     {selectedLog.action}
@@ -849,13 +1117,28 @@ export const ActivityLogView: React.FC<ActivityLogViewProps> = ({
                       : ''}
                   </p>
                 </div>
+                <div>
+                  <span className="text-[11px] font-medium text-slate-500">Perangkat, OS, Browser & Mode</span>
+                  <p className="mt-0.5 font-semibold text-slate-900 flex items-center gap-1.5">
+                    {renderDeviceTypeIcon(selectedLog.deviceType)}
+                    <span>
+                      {selectedLog.deviceType ? `${selectedLog.deviceType.toUpperCase()} · ` : ''}
+                      {selectedLog.osName || '-'} · {selectedLog.browserName || '-'}
+                    </span>
+                  </p>
+                  <p className="font-mono text-[11px] text-slate-600">
+                    Mode: {selectedLog.appMode ? selectedLog.appMode.toUpperCase() : '-'}
+                    {selectedLog.screenResolution ? ` · Layar: ${selectedLog.screenResolution}` : ''}
+                  </p>
+                </div>
                 <div className="sm:col-span-2 border-t border-slate-200 pt-2.5">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-                    <Monitor className="h-3.5 w-3.5" />
-                    <span>IP & Perangkat Klien</span>
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>IP Address & User-Agent Klien</span>
                   </div>
                   <p className="mt-0.5 font-mono text-[11px] text-slate-700 break-all">
                     IP: {selectedLog.ipAddress || '-'} · {selectedLog.deviceSummary || '-'}
+                    {selectedLog.userAgent ? ` (${selectedLog.userAgent})` : ''}
                   </p>
                 </div>
               </div>

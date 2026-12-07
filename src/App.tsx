@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import {
   ActivePeriodWarningSettings,
+  ActivityLogCategory,
   AppAppearanceSettings,
   AppSettings,
   AttendanceRecord,
@@ -51,10 +52,12 @@ import {
   updateAppearanceSettings,
 } from './services/attendanceService';
 import { fetchFeatureAccess } from './services/featureLockService';
+import { recordClientActivity } from './services/activityLogService';
 import {
   clearAllAdminTokens,
   setActiveFinanceWorkspace,
   setAttendanceAdminToken,
+  setClientAuditLocation,
   setFinanceAdminToken,
 } from './services/apiClient';
 import {
@@ -120,9 +123,34 @@ import {
 } from './utils/fontRegistry';
 
 function resolveFeatureKeyForNav(nav: NavSection): LockableFeatureKey | null {
-  if (nav === 'profil-perusahaan') return 'pengaturan';
   if (nav === 'log-aktivitas' || nav === 'kelola-kunci') return null;
   return nav;
+}
+
+function resolveActivityCategoryForNav(nav: NavSection): ActivityLogCategory {
+  switch (nav) {
+    case 'ringkasan':
+    case 'matriks':
+    case 'jadwal-shift':
+    case 'rekap':
+      return 'absensi';
+    case 'jadwal-libur':
+      return 'karyawan';
+    case 'surat-peringatan':
+      return 'surat_peringatan';
+    case 'keuangan':
+      return 'keuangan';
+    case 'rekap-gaji':
+      return 'penggajian';
+    case 'log-aktivitas':
+    case 'kelola-kunci':
+      return 'autentikasi';
+    case 'profil-perusahaan':
+    case 'panduan':
+    case 'pengaturan':
+    default:
+      return 'pengaturan';
+  }
 }
 
 const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
@@ -758,20 +786,41 @@ function AppWorkspace() {
     [attendanceToken, financeToken]
   );
 
+  const handleRequestFeatureUnlock = useCallback((key: LockableFeatureKey) => {
+    recordClientActivity({
+      action: 'client_feature_gate_blocked',
+      category: 'autentikasi',
+      actionKind: 'view',
+      severity: 'warning',
+      summary: `Akses fitur terkunci diminta: ${key}`,
+      entityType: 'feature_lock',
+      entityId: key,
+      entityLabel: key,
+    });
+    setRedeemSubFeatureKey(key);
+  }, []);
+
   const handleOpenThemeModal = useCallback(
     (initialTab: 'theme' | 'font' = 'theme') => {
-      if (
-        initialTab === 'theme' &&
+      const themeLocked =
         !isSuperuserSession &&
-        isFeatureCurrentlyLocked('ganti-tema', featureAccess, syncedNowMs)
-      ) {
-        setRedeemSubFeatureKey('ganti-tema');
+        isFeatureCurrentlyLocked('ganti-tema', featureAccess, syncedNowMs);
+      const fontLocked =
+        !isSuperuserSession &&
+        isFeatureCurrentlyLocked('ganti-font', featureAccess, syncedNowMs);
+
+      if (initialTab === 'theme' && themeLocked && fontLocked) {
+        handleRequestFeatureUnlock('ganti-tema');
+        return;
+      }
+      if (initialTab === 'font' && fontLocked && themeLocked) {
+        handleRequestFeatureUnlock('ganti-font');
         return;
       }
       setThemeModalInitialTab(initialTab);
       setThemeModalOpen(true);
     },
-    [featureAccess, isSuperuserSession, syncedNowMs]
+    [featureAccess, handleRequestFeatureUnlock, isSuperuserSession, syncedNowMs]
   );
 
   const handleGuardedNavigate = useCallback(
@@ -790,10 +839,8 @@ function AppWorkspace() {
       if (lockedBySuperuser) {
         if (nav === 'profil-perusahaan') {
           setSettingsInitialGroup('profil-perusahaan');
-          setActiveNav('pengaturan');
-        } else {
-          setActiveNav(nav);
         }
+        setActiveNav(nav);
         return;
       }
 
@@ -845,9 +892,7 @@ function AppWorkspace() {
         ? activeNav
         : 'ringkasan'
       : activeRouteFeatureLocked
-        ? activeNav === 'profil-perusahaan'
-          ? 'pengaturan'
-          : activeNav
+        ? activeNav
         : activeNav === 'profil-perusahaan'
           ? isAttendanceAdmin
             ? 'pengaturan'
@@ -873,6 +918,26 @@ function AppWorkspace() {
     isSuperuserSession &&
     Boolean(effectiveFeatureKey) &&
     Boolean(featureAccess?.lockedFeatures?.[effectiveFeatureKey as LockableFeatureKey]);
+
+  const lastAuditedNavRef = useRef<string>('');
+  useEffect(() => {
+    const navLabel = PAGE_TITLES[effectiveNav]?.title || effectiveNav;
+    const loc = `Halaman ${navLabel} (${effectiveNav})`;
+    setClientAuditLocation(loc);
+    if (lastAuditedNavRef.current !== effectiveNav) {
+      lastAuditedNavRef.current = effectiveNav;
+      recordClientActivity({
+        action: 'client_navigation_view',
+        category: resolveActivityCategoryForNav(effectiveNav),
+        actionKind: 'view',
+        summary: `Membuka halaman ${navLabel}`,
+        locationContext: loc,
+        entityType: 'navigation',
+        entityId: effectiveNav,
+        entityLabel: navLabel,
+      });
+    }
+  }, [effectiveNav]);
 
   const appActiveStatus = useMemo(
     () => getAppActiveStatusSummary(featureAccess, effectiveFeatureKey, syncedNowMs),
@@ -1235,6 +1300,10 @@ function AppWorkspace() {
                     isAttendanceAdmin={isAttendanceAdmin}
                     onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
                     themeId={themeId}
+                    featureAccess={featureAccess}
+                    isSuperuser={isSuperuserSession}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                   />
                 )}
 
@@ -1248,6 +1317,10 @@ function AppWorkspace() {
                     onRefresh={loadData}
                     isAttendanceAdmin={isAttendanceAdmin}
                     onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                    featureAccess={featureAccess}
+                    isSuperuser={isSuperuserSession}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                   />
                 )}
 
@@ -1266,8 +1339,12 @@ function AppWorkspace() {
                       !isFeatureCurrentlyLocked('ekspor-jpg-wa', featureAccess, syncedNowMs)
                     }
                     onRequestExportJpgWaUnlock={() =>
-                      setRedeemSubFeatureKey('ekspor-jpg-wa')
+                      handleRequestFeatureUnlock('ekspor-jpg-wa')
                     }
+                    featureAccess={featureAccess}
+                    isSuperuser={isSuperuserSession}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                   />
                 )}
 
@@ -1280,6 +1357,10 @@ function AppWorkspace() {
                     onRefresh={loadData}
                     isAttendanceAdmin={isAttendanceAdmin}
                     onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                    featureAccess={featureAccess}
+                    isSuperuser={isSuperuserSession}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                   />
                 )}
 
@@ -1294,6 +1375,10 @@ function AppWorkspace() {
                     onNavigate={handleGuardedNavigate}
                     isAttendanceAdmin={isAttendanceAdmin}
                     onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                    featureAccess={featureAccess}
+                    isSuperuser={isSuperuserSession}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                   />
                 )}
 
@@ -1307,6 +1392,10 @@ function AppWorkspace() {
                     onRefresh={loadData}
                     isAttendanceAdmin={isAttendanceAdmin}
                     onRequestAttendanceAdmin={() => handleOpenAdminModeModal('attendance')}
+                    featureAccess={featureAccess}
+                    isSuperuser={isSuperuserSession}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                   />
                 )}
 
@@ -1319,6 +1408,9 @@ function AppWorkspace() {
                     lateSettlements={lateSettlements}
                     financeWorkspaceAccess={financeWorkspaceAccess ?? undefined}
                     isSuperuser={isSuperuserSession}
+                    featureAccess={featureAccess}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                     onExitAdminMode={() => void handleExitAdminRole('finance')}
                   />
                 )}
@@ -1331,11 +1423,20 @@ function AppWorkspace() {
                     settings={settings}
                     adminToken={financeToken}
                     isSuperuser={isSuperuserSession}
+                    featureAccess={featureAccess}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                   />
                 )}
 
                 {effectiveNav === 'panduan' && (
-                  <PanduanPenggunaView settings={settings} />
+                  <PanduanPenggunaView
+                    settings={settings}
+                    featureAccess={featureAccess}
+                    isSuperuser={isSuperuserSession}
+                    nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
+                  />
                 )}
 
                 {effectiveNav === 'log-aktivitas' &&
@@ -1382,6 +1483,7 @@ function AppWorkspace() {
                     onOpenRedeemModal={() => setGenericRedeemModalOpen(true)}
                     featureAccess={featureAccess}
                     nowTick={syncedNowMs}
+                    onRequestFeatureUnlock={handleRequestFeatureUnlock}
                     onTestActivePeriodWarning={(draftWarning) =>
                       setWarningPopupModal({
                         open: true,
@@ -1702,6 +1804,18 @@ function AppWorkspace() {
         fontSizePx={fontSizePx}
         onChangeFontSizePx={handleChangeFontSizePx}
         initialTab={themeModalInitialTab}
+        isThemeLocked={
+          !isSuperuserSession &&
+          isFeatureCurrentlyLocked('ganti-tema', featureAccess, syncedNowMs)
+        }
+        isFontLocked={
+          !isSuperuserSession &&
+          isFeatureCurrentlyLocked('ganti-font', featureAccess, syncedNowMs)
+        }
+        onRequestUnlockFeature={(key) => {
+          setThemeModalOpen(false);
+          handleRequestFeatureUnlock(key);
+        }}
       />
 
       {redeemSubFeatureKey && (
@@ -1719,6 +1833,10 @@ function AppWorkspace() {
             applyFeatureAccessSnapshot(next);
             setRedeemSubFeatureKey(null);
             if (targetKey === 'ganti-tema') {
+              setThemeModalInitialTab('theme');
+              setThemeModalOpen(true);
+            } else if (targetKey === 'ganti-font') {
+              setThemeModalInitialTab('font');
               setThemeModalOpen(true);
             }
           }}

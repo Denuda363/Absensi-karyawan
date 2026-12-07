@@ -11,6 +11,7 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
+  Lock,
   LogIn,
   LogOut,
   Palette,
@@ -39,6 +40,7 @@ import {
   Employee,
   evaluateEarlyLeave,
   evaluateLateness,
+  FeatureAccessSnapshot,
   formatEmployeeShiftForDisplay,
   formatIndonesianMonth,
   formatOffDaysSummary,
@@ -51,9 +53,11 @@ import {
   getTodayDateStr,
   isEmployeeOffDay,
   isEmployeeShiftAssigned,
+  isSubFeatureLocked,
   LATE_PERMIT_REASON_PRESETS,
   LATE_REASON_PRESETS,
   LateSettlement,
+  LockableFeatureKey,
   MATRIX_COLOR_PRESETS,
   MatrixColorSettings,
   normalizeMatrixColors,
@@ -92,6 +96,10 @@ interface AttendanceMatrixViewProps {
   onRefresh: () => Promise<void>;
   isAttendanceAdmin?: boolean;
   onRequestAttendanceAdmin?: () => void;
+  featureAccess?: FeatureAccessSnapshot | null;
+  isSuperuser?: boolean;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
 type MatrixSubTab = 'matriks' | 'log';
@@ -125,7 +133,29 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   onRefresh,
   isAttendanceAdmin = false,
   onRequestAttendanceAdmin,
+  featureAccess = null,
+  isSuperuser = false,
+  nowTick,
+  onRequestFeatureUnlock,
 }) => {
+  const isMatrixInputLocked = isSubFeatureLocked(
+    'matriks-input',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isMatrixExportLocked = isSubFeatureLocked(
+    'matriks-ekspor',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isMatrixColorLocked = isSubFeatureLocked(
+    'matriks-warna',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
   const [activeSubTab, setActiveSubTab] = useState<MatrixSubTab>('matriks');
   const [mobileMatrixMode, setMobileMatrixMode] = useState<'kartu' | 'tabel'>('kartu');
   const [mobileActiveDate, setMobileActiveDate] = useState<string>(getTodayDateStr());
@@ -388,6 +418,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   }, [scopedEmployees, days, recordMap]);
 
   const handleExportExcel = async () => {
+    if (isMatrixExportLocked) {
+      onRequestFeatureUnlock?.('matriks-ekspor');
+      return;
+    }
     setExporting(true);
     setActionBanner(null);
     try {
@@ -429,6 +463,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
 
   // Open full input modal from toolbar (Matriks page only)
   const openToolbarInputModal = (initialStatus?: AttendanceStatus) => {
+    if (isMatrixInputLocked) {
+      onRequestFeatureUnlock?.('matriks-input');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
@@ -540,6 +578,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   };
 
   const handleQuickArriveLog = async (rec: AttendanceRecord) => {
+    if (isMatrixInputLocked) {
+      onRequestFeatureUnlock?.('matriks-input');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
@@ -563,6 +605,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   };
 
   const handleQuickCheckOutLog = async (rec: AttendanceRecord) => {
+    if (isMatrixInputLocked) {
+      onRequestFeatureUnlock?.('matriks-input');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
@@ -586,6 +632,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   };
 
   const handleDeleteLog = async (recordId: string) => {
+    if (isMatrixInputLocked) {
+      onRequestFeatureUnlock?.('matriks-input');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
@@ -609,6 +659,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   };
 
   const handleBulkMarkOff = async () => {
+    if (isMatrixInputLocked) {
+      onRequestFeatureUnlock?.('matriks-input');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
@@ -641,6 +695,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   };
 
   const handleExportLogCsv = () => {
+    if (isMatrixExportLocked) {
+      onRequestFeatureUnlock?.('matriks-ekspor');
+      return;
+    }
     const header = [
       'Tanggal',
       'Karyawan',
@@ -1040,6 +1098,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     date: string,
     record: AttendanceRecord | null
   ) => {
+    if (isMatrixInputLocked) {
+      onRequestFeatureUnlock?.('matriks-input');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
@@ -1154,6 +1216,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     existingRecord: AttendanceRecord | null,
     action: 'hadir' | 'terlambat' | 'pulang_cepat' | 'izin' | 'sakit' | 'alpha' | 'libur' | 'hapus'
   ) => {
+    if (isMatrixInputLocked) {
+      onRequestFeatureUnlock?.('matriks-input');
+      return;
+    }
     if (!isAttendanceAdmin) return;
     const cellKey = `${employee.id}__${date}`;
     if (savingCellKey === cellKey) return;
@@ -1334,6 +1400,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   ];
 
   const openColorEditorModal = (focusKey: keyof MatrixColorSettings = 'hadir') => {
+    if (isMatrixColorLocked) {
+      onRequestFeatureUnlock?.('matriks-warna');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setActionBanner({
         type: 'error',
@@ -1526,7 +1596,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       disabled={activeEmployees.length === 0}
                       className="btn-3d-primary col-span-2 sm:col-span-1 sm:order-3 min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 rounded-xl hover:from-blue-500 hover:to-blue-600 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <Plus className="w-4 h-4" />
+                      {isMatrixInputLocked ? (
+                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      ) : (
+                        <Plus className="w-4 h-4" />
+                      )}
                       <span>Input Absensi</span>
                     </button>
 
@@ -1536,7 +1610,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       disabled={activeEmployees.length === 0}
                       className="sm:order-2 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-white bg-gradient-to-b from-teal-600 to-teal-700 rounded-xl hover:from-teal-500 hover:to-teal-600 shadow-[0_2px_0_#115e59,0_6px_12px_-4px_rgba(13,148,136,0.35)] disabled:opacity-50 transition-all whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <Clock className="w-3.5 h-3.5 shrink-0" />
+                      {isMatrixInputLocked ? (
+                        <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      ) : (
+                        <Clock className="w-3.5 h-3.5 shrink-0" />
+                      )}
                       <span className="truncate">Izin Telat</span>
                     </button>
 
@@ -1546,7 +1624,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       disabled={bulkBusy}
                       className="btn-3d-secondary sm:order-1 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded-xl hover:bg-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <CalendarOff className="w-3.5 h-3.5 shrink-0" />
+                      {isMatrixInputLocked ? (
+                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      ) : (
+                        <CalendarOff className="w-3.5 h-3.5 shrink-0" />
+                      )}
                       <span className="truncate">{bulkBusy ? 'Proses...' : 'Isi Libur'}</span>
                     </button>
                   </>
@@ -1565,6 +1647,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (isMatrixExportLocked) {
+                      onRequestFeatureUnlock?.('matriks-ekspor');
+                      return;
+                    }
                     recordExportPrintActivity({
                       action: 'print_attendance_matrix',
                       summary: `Mencetak Matriks Absensi & Rekapan Uang Makan periode ${selectedMonth} (${scopedEmployees.length} karyawan, divisi: ${deptFilter}).`,
@@ -1582,7 +1668,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                   }}
                   className="btn-3d-secondary sm:order-5 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                  {isMatrixExportLocked ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  ) : (
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span>Cetak</span>
                 </button>
 
@@ -1592,7 +1682,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                   disabled={exporting || scopedEmployees.length === 0}
                   className="col-span-2 sm:col-span-1 sm:order-6 min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 rounded-xl hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.35)] disabled:opacity-50 transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  {isMatrixExportLocked ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  ) : (
+                    <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  )}
                   <span className="truncate">{exporting ? 'Menyiapkan...' : 'Excel (.xlsx)'}</span>
                 </button>
               </>
@@ -1625,7 +1719,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                   disabled={filteredLogRecords.length === 0}
                   className="min-h-[40px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  {isMatrixExportLocked ? (
+                    <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
                   <span>Unduh CSV Log</span>
                 </button>
               </>
@@ -2360,7 +2458,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       title="Ubah skema warna matriks langsung"
                       className="no-print inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/85 hover:bg-white text-slate-800 border border-slate-400/70 text-[9.5px] font-semibold cursor-pointer shrink-0 shadow-2xs"
                     >
-                      <Palette className="w-2.5 h-2.5 text-blue-700" />
+                      {isMatrixColorLocked ? (
+                        <Lock className="w-2.5 h-2.5 text-amber-600" />
+                      ) : (
+                        <Palette className="w-2.5 h-2.5 text-blue-700" />
+                      )}
                       <span>Warna</span>
                     </button>
                   )}

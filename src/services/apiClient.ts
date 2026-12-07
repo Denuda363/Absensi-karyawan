@@ -31,11 +31,136 @@ export class HttpApiError extends Error {
 
 let clientDirectModeActive = false;
 
-import { FinanceWorkspaceAccess } from '../types';
+import {
+  ActivityLogAppMode,
+  ActivityLogDeviceType,
+  FinanceWorkspaceAccess,
+} from '../types';
 
 let activeAttendanceAdminToken: string | null = null;
 let activeFinanceAdminToken: string | null = null;
 let activeFinanceWorkspace: FinanceWorkspaceAccess | null = null;
+let activeClientAuditLocation = 'Aplikasi Utama';
+
+export function setClientAuditLocation(location: string): void {
+  const clean = String(location || '').trim().slice(0, 120);
+  if (clean) {
+    activeClientAuditLocation = clean;
+  }
+}
+
+export function getClientAuditLocation(): string {
+  return activeClientAuditLocation;
+}
+
+export interface ClientAuditDeviceMeta {
+  deviceType: ActivityLogDeviceType;
+  osName: string;
+  browserName: string;
+  appMode: ActivityLogAppMode;
+  screenResolution?: string;
+  deviceSummary: string;
+  userAgent: string;
+}
+
+export function detectClientAuditMeta(): ClientAuditDeviceMeta {
+  const ua =
+    typeof navigator !== 'undefined' && navigator.userAgent
+      ? navigator.userAgent
+      : 'Browser Client';
+  let browserName = 'Browser';
+  if (/Edg\//i.test(ua)) browserName = 'Microsoft Edge';
+  else if (/SamsungBrowser/i.test(ua)) browserName = 'Samsung Internet';
+  else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browserName = 'Opera';
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browserName = 'Google Chrome';
+  else if (/Firefox\//i.test(ua)) browserName = 'Mozilla Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browserName = 'Safari';
+
+  let osName = 'Perangkat Web';
+  if (/Windows NT/i.test(ua)) osName = 'Windows';
+  else if (/Android/i.test(ua)) osName = 'Android';
+  else if (/iPhone|iPad|iPod/i.test(ua)) osName = 'iOS';
+  else if (/Mac OS X/i.test(ua)) osName = 'macOS';
+  else if (/Linux/i.test(ua)) osName = 'Linux';
+
+  let deviceType: ActivityLogDeviceType = 'desktop';
+  if (/iPad|Tablet|PlayBook|Silk/i.test(ua)) {
+    deviceType = 'tablet';
+  } else if (/Mobile|Android|iPhone|iPod|BlackBerry|IEMobile/i.test(ua)) {
+    deviceType = 'mobile';
+  } else if (!ua || ua === 'Browser Client') {
+    deviceType = 'unknown';
+  }
+
+  let appMode: ActivityLogAppMode = 'web';
+  try {
+    if (typeof window !== 'undefined') {
+      const standaloneMedia =
+        typeof window.matchMedia === 'function' &&
+        (window.matchMedia('(display-mode: standalone)').matches ||
+          window.matchMedia('(display-mode: minimal-ui)').matches);
+      const iosStandalone = Boolean(
+        (window.navigator as unknown as { standalone?: boolean })?.standalone
+      );
+      if (standaloneMedia || iosStandalone) {
+        appMode = 'pwa';
+      }
+    }
+  } catch {
+    // ignore media query error
+  }
+
+  let screenResolution: string | undefined;
+  try {
+    if (typeof window !== 'undefined' && window.screen?.width && window.screen?.height) {
+      screenResolution = `${window.screen.width}x${window.screen.height}`;
+    } else if (typeof window !== 'undefined' && window.innerWidth && window.innerHeight) {
+      screenResolution = `${window.innerWidth}x${window.innerHeight}`;
+    }
+  } catch {
+    // ignore screen inspection error
+  }
+
+  const deviceSummary = `${browserName} · ${osName}${appMode === 'pwa' ? ' (PWA)' : ''}`;
+  return {
+    deviceType,
+    osName,
+    browserName,
+    appMode,
+    screenResolution,
+    deviceSummary,
+    userAgent: ua,
+  };
+}
+
+export function getClientAuditHeaders(locationOverride?: string): Record<string, string> {
+  const meta = detectClientAuditMeta();
+  const loc = String(locationOverride || activeClientAuditLocation || '').trim().slice(0, 120);
+  const headers: Record<string, string> = {
+    'X-Client-App-Mode': meta.appMode,
+  };
+  if (loc) headers['X-Client-Location'] = loc;
+  if (meta.screenResolution) headers['X-Client-Screen'] = meta.screenResolution;
+  return headers;
+}
+
+export function auditFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  locationOverride?: string
+): Promise<Response> {
+  const auditHeaders = getClientAuditHeaders(locationOverride);
+  const merged = new Headers(init?.headers || {});
+  for (const [k, v] of Object.entries(auditHeaders)) {
+    if (!merged.has(k) && v) {
+      merged.set(k, v);
+    }
+  }
+  return fetch(input, {
+    ...init,
+    headers: merged,
+  });
+}
 
 export function setAttendanceAdminToken(token: string | null): void {
   activeAttendanceAdminToken = token && token.trim() ? token.trim() : null;

@@ -16,6 +16,7 @@ import {
 import {
   AttendanceRecord,
   Employee,
+  FeatureAccessSnapshot,
   formatEmployeeShiftForDisplay,
   formatIndonesianDate,
   formatIndonesianMonth,
@@ -27,6 +28,8 @@ import {
   getTodayDateStr,
   HARI_WEEKDAYS,
   isEmployeeOffDay,
+  isSubFeatureLocked,
+  LockableFeatureKey,
   ShiftConfig,
   UNASSIGNED_SHIFT_NAME,
 } from '../types';
@@ -52,6 +55,10 @@ interface DayOffScheduleViewProps {
   onRefresh: () => Promise<void>;
   isAttendanceAdmin?: boolean;
   onRequestAttendanceAdmin?: () => void;
+  featureAccess?: FeatureAccessSnapshot | null;
+  isSuperuser?: boolean;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
 export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
@@ -62,7 +69,17 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   onRefresh,
   isAttendanceAdmin = false,
   onRequestAttendanceAdmin,
+  featureAccess = null,
+  isSuperuser = false,
+  nowTick,
+  onRequestFeatureUnlock,
 }) => {
+  const employeeMgmtLocked = isSubFeatureLocked(
+    'karyawan-kelola',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
   const [viewMode, setViewMode] = useState<'matriks' | 'kalender'>('matriks');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [deptFilter, setDeptFilter] = useState<string>('all');
@@ -179,6 +196,10 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   const today = getTodayDateStr();
 
   const openScheduleModal = (emp: Employee) => {
+    if (employeeMgmtLocked) {
+      onRequestFeatureUnlock?.('karyawan-kelola');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setPageError(
         'Mode Biasa hanya dapat melihat data. Masuk Mode Admin Absensi untuk mengubah jadwal libur.'
@@ -320,6 +341,10 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   };
 
   const openAddEmployeeModal = () => {
+    if (employeeMgmtLocked) {
+      onRequestFeatureUnlock?.('karyawan-kelola');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setPageError('Mode Biasa hanya dapat melihat data. Masuk Admin Absensi untuk menambah karyawan.');
       return;
@@ -337,6 +362,10 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   };
 
   const openEditEmployeeModal = (emp: Employee) => {
+    if (employeeMgmtLocked) {
+      onRequestFeatureUnlock?.('karyawan-kelola');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setPageError('Mode Biasa hanya dapat melihat data. Masuk Admin Absensi untuk mengubah data karyawan.');
       return;
@@ -730,7 +759,13 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setDeleteConfirmEmp(emp)}
+                            onClick={() => {
+                              if (employeeMgmtLocked) {
+                                onRequestFeatureUnlock?.('karyawan-kelola');
+                                return;
+                              }
+                              setDeleteConfirmEmp(emp);
+                            }}
                             aria-label={`Hapus karyawan ${emp.name}`}
                             className="p-2 text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition-colors cursor-pointer"
                           >
@@ -882,7 +917,13 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setDeleteConfirmEmp(emp)}
+                                onClick={() => {
+                                  if (employeeMgmtLocked) {
+                                    onRequestFeatureUnlock?.('karyawan-kelola');
+                                    return;
+                                  }
+                                  setDeleteConfirmEmp(emp);
+                                }}
                                 aria-label={`Hapus karyawan ${emp.name}`}
                                 className="p-1.5 text-slate-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
                               >

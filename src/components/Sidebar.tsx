@@ -562,7 +562,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {onOpenThemeModal &&
           (() => {
             const themeLocked =
-              !isSuperuser && isFeatureCurrentlyLocked('ganti-tema', featureAccess);
+              !isSuperuser &&
+              (isFeatureCurrentlyLocked('ganti-tema', featureAccess) ||
+                isFeatureCurrentlyLocked('ganti-font', featureAccess));
             return isCompact ? (
               <button
                 type="button"

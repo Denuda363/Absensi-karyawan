@@ -6,7 +6,7 @@ import {
   SupabaseSyncResult,
   SupabaseTestResult,
 } from '../types';
-import { executeApiWithFallback, HttpApiError } from './apiClient';
+import { auditFetch, executeApiWithFallback, HttpApiError } from './apiClient';
 import { emitAppNotification } from './notificationCenterService';
 import { notifyLocalScopeMutation } from './realtimeService';
 import {
@@ -69,7 +69,7 @@ export async function unlockDatabaseWithPin(
 ): Promise<{ token: string; expiresAt: number }> {
   return runDatabaseApi(
     () =>
-      fetch('/api/database/unlock', {
+      auditFetch('/api/database/unlock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin }),
@@ -83,7 +83,7 @@ export async function unlockDatabaseFromAdminSession(
 ): Promise<{ token: string; expiresAt: number }> {
   return runDatabaseApi(
     () =>
-      fetch('/api/database/unlock-from-admin', {
+      auditFetch('/api/database/unlock-from-admin', {
         method: 'POST',
         headers: {
           'X-Admin-Token': adminToken,
@@ -100,7 +100,7 @@ export async function lockDatabaseSession(token: string): Promise<void> {
   try {
     await executeApiWithFallback<{ ok: boolean }>(
       () =>
-        fetch('/api/database/lock', {
+        auditFetch('/api/database/lock', {
           method: 'POST',
           headers: { 'X-Database-Token': token },
         }),
@@ -120,7 +120,7 @@ export async function changeDatabasePin(
 ): Promise<void> {
   await runDatabaseApi<{ ok: boolean }>(
     () =>
-      fetch('/api/database/pin', {
+      auditFetch('/api/database/pin', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -149,7 +149,7 @@ export async function fetchDatabaseSchemaStatus(
 ): Promise<DatabaseSchemaStatusResponse> {
   return runDatabaseApi(
     () =>
-      fetch('/api/database/status', {
+      auditFetch('/api/database/status', {
         headers: { 'X-Database-Token': token },
       }),
     () => clientFetchDatabaseSchemaStatus(token)
@@ -161,7 +161,7 @@ export async function autoCreateMissingTables(
 ): Promise<DatabaseAutoInitResult> {
   const res = await runDatabaseApi(
     () =>
-      fetch('/api/database/auto-init', {
+      auditFetch('/api/database/auto-init', {
         method: 'POST',
         headers: { 'X-Database-Token': token },
       }),
@@ -223,7 +223,7 @@ export async function testDatabaseConnection(
 ): Promise<DatabaseConnectionTestResult> {
   const res = await runDatabaseApi(
     () =>
-      fetch('/api/database/test-connection', {
+      auditFetch('/api/database/test-connection', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -250,7 +250,7 @@ export async function saveDatabaseConfig(
 ): Promise<DatabaseConnectionConfig> {
   const cfg = await runDatabaseApi(
     () =>
-      fetch('/api/database/config', {
+      auditFetch('/api/database/config', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -277,7 +277,7 @@ export async function testSupabaseConnection(
 ): Promise<SupabaseTestResult> {
   return runDatabaseApi(
     () =>
-      fetch('/api/database/supabase/test', {
+      auditFetch('/api/database/supabase/test', {
         method: 'POST',
         headers: { 'X-Database-Token': token },
       }),
@@ -291,7 +291,7 @@ export async function syncSupabaseDatabase(
 ): Promise<SupabaseSyncResult> {
   const res = await runDatabaseApi(
     () =>
-      fetch('/api/database/supabase/sync', {
+      auditFetch('/api/database/supabase/sync', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

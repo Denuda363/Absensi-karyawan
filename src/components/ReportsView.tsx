@@ -11,6 +11,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Lock,
   Plus,
   Printer,
   Search,
@@ -26,6 +27,7 @@ import {
   calculateEarlyLeaveMinutes,
   calculateLatenessMinutes,
   Employee,
+  FeatureAccessSnapshot,
   formatIndonesianDate,
   formatIndonesianMonth,
   formatOffDaysSummary,
@@ -34,8 +36,10 @@ import {
   getMonthEffectiveWorkDays,
   getTodayDateStr,
   isEmployeeShiftAssigned,
+  isSubFeatureLocked,
   LateSettlement,
   LateSettlementMethod,
+  LockableFeatureKey,
   NavSection,
   resolveAttendanceShift,
   resolveEmployeeDefaultShiftForDate,
@@ -61,6 +65,10 @@ interface ReportsViewProps {
   onNavigate?: (nav: NavSection) => void;
   isAttendanceAdmin?: boolean;
   onRequestAttendanceAdmin?: () => void;
+  featureAccess?: FeatureAccessSnapshot | null;
+  isSuperuser?: boolean;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
 type ReportTab = 'kehadiran' | 'terlambat';
@@ -179,7 +187,23 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   onNavigate,
   isAttendanceAdmin = false,
   onRequestAttendanceAdmin,
+  featureAccess = null,
+  isSuperuser = false,
+  nowTick,
+  onRequestFeatureUnlock,
 }) => {
+  const isSettlementLocked = isSubFeatureLocked(
+    'rekap-penyelesaian',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isReportExportLocked = isSubFeatureLocked(
+    'rekap-ekspor',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
   const [activeTab, setActiveTab] = useState<ReportTab>('kehadiran');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
   const [deptFilter, setDeptFilter] = useState<string>('all');
@@ -874,6 +898,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const openSettlementModal = (employeeId?: string) => {
+    if (isSettlementLocked) {
+      onRequestFeatureUnlock?.('rekap-penyelesaian');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat laporan. Masuk Mode Admin Absensi untuk mencatat cicilan atau potongan keterlambatan.'
@@ -1061,6 +1089,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const handleDeleteSettlement = async (settlement: LateSettlement) => {
+    if (isSettlementLocked) {
+      onRequestFeatureUnlock?.('rekap-penyelesaian');
+      return;
+    }
     if (!isAttendanceAdmin) {
       setErrorMessage(
         'Mode Biasa hanya dapat melihat laporan. Masuk Mode Admin Absensi untuk menghapus catatan keterlambatan.'
@@ -1088,6 +1120,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const handleExportMonthlyCsv = () => {
+    if (isReportExportLocked) {
+      onRequestFeatureUnlock?.('rekap-ekspor');
+      return;
+    }
     const header = [
       'Kode',
       'Nama Karyawan',
@@ -1198,6 +1234,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   };
 
   const handleExportLatenessCsv = () => {
+    if (isReportExportLocked) {
+      onRequestFeatureUnlock?.('rekap-ekspor');
+      return;
+    }
     const summaryHeader = [
       'Kode',
       'Nama Karyawan',
@@ -1481,7 +1521,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 disabled={lateEmployeeSummaries.length === 0}
                 className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
               >
-                <Plus className="w-3.5 h-3.5" />
+                {isSettlementLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300" />
+                ) : (
+                  <Plus className="w-3.5 h-3.5" />
+                )}
                 <span>Catat Ganti Kurang Jam</span>
               </button>
             )}
@@ -1500,6 +1544,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (isReportExportLocked) {
+                  onRequestFeatureUnlock?.('rekap-ekspor');
+                  return;
+                }
                 recordExportPrintActivity({
                   action: 'print_attendance_matrix',
                   summary: `Mencetak / menyimpan PDF Laporan ${activeTab === 'kehadiran' ? 'Rekap Kehadiran' : 'Keterlambatan & Pulang Cepat'} periode ${selectedMonth}.`,
@@ -1517,7 +1565,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               }}
               className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
             >
-              <Printer className="w-3.5 h-3.5" />
+              {isReportExportLocked ? (
+                <Lock className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <Printer className="w-3.5 h-3.5" />
+              )}
               <span>Cetak / PDF</span>
             </button>
 
@@ -1528,7 +1580,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 disabled={summaries.length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
               >
-                <Download className="w-3.5 h-3.5" />
+                {isReportExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
                 <span>Ekspor CSV</span>
               </button>
             ) : (
@@ -1538,7 +1594,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 disabled={lateLogDetails.length === 0 && monthScopedSettlements.length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg hover:bg-amber-100 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
               >
-                <Download className="w-3.5 h-3.5" />
+                {isReportExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
                 <span>CSV Telat</span>
               </button>
             )}
@@ -1547,6 +1607,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               type="button"
               disabled={exportingExcel || scopedEmployees.length === 0}
               onClick={async () => {
+                if (isReportExportLocked) {
+                  onRequestFeatureUnlock?.('rekap-ekspor');
+                  return;
+                }
                 setExportingExcel(true);
                 setErrorMessage(null);
                 try {
@@ -1586,7 +1650,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               }}
               className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 rounded-xl hover:from-emerald-500 hover:to-emerald-600 shadow-[0_2px_0_#065f46,0_6px_12px_-4px_rgba(5,150,105,0.35)] disabled:opacity-40 transition-all whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
+              {isReportExportLocked ? (
+                <Lock className="w-3.5 h-3.5 text-amber-300" />
+              ) : (
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+              )}
               <span>{exportingExcel ? 'Menyiapkan...' : 'Ekspor Excel (.xlsx)'}</span>
             </button>
           </div>

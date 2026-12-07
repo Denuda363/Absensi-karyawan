@@ -9,6 +9,7 @@ import {
   FileDown,
   Globe,
   Loader2,
+  Lock,
   Printer,
   Search,
   ShieldCheck,
@@ -16,8 +17,14 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { AppSettings } from '../types';
+import {
+  AppSettings,
+  FeatureAccessSnapshot,
+  isSubFeatureLocked,
+  LockableFeatureKey,
+} from '../types';
 import { exportManualToPdf } from '../utils/pdfManualExport';
+import { recordExportPrintActivity } from '../services/activityLogService';
 import {
   FigureDashboardAndNotif,
   FigureDayOffAndCalendar,
@@ -36,6 +43,10 @@ import {
 
 interface PanduanPenggunaViewProps {
   settings: AppSettings;
+  featureAccess?: FeatureAccessSnapshot | null;
+  isSuperuser?: boolean;
+  nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
 type GuideCategoryId =
@@ -332,7 +343,19 @@ const ChapterHeading: React.FC<ChapterHeadingProps> = ({
   </div>
 );
 
-export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settings }) => {
+export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({
+  settings,
+  featureAccess = null,
+  isSuperuser = false,
+  nowTick,
+  onRequestFeatureUnlock,
+}) => {
+  const exportLocked = isSubFeatureLocked(
+    'panduan-ekspor',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
   const [activeAnchor, setActiveAnchor] = useState<string>('sampul');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<GuideCategoryId>('all');
@@ -415,6 +438,10 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
   };
 
   const handleExportPdf = async () => {
+    if (exportLocked) {
+      onRequestFeatureUnlock?.('panduan-ekspor');
+      return;
+    }
     if (!bookContainerRef.current || exportingPdf) return;
     setExportError(null);
     flushSync(() => {
@@ -427,10 +454,19 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
       const safeBrand = companyName
         .replace(/[^a-zA-Z0-9_-]+/g, '-')
         .replace(/^-+|-+$/g, '');
+      const fileName = `Buku-Panduan-Pengguna-${safeBrand || 'KaryaPresensi'}.pdf`;
       await exportManualToPdf({
         container: bookContainerRef.current,
-        fileName: `Buku-Panduan-Pengguna-${safeBrand || 'KaryaPresensi'}.pdf`,
+        fileName,
         onProgress: (current, total) => setExportProgress({ current, total }),
+      });
+      recordExportPrintActivity({
+        action: 'export_guide_pdf',
+        summary: `Mengekspor Buku Panduan Pengguna ke PDF A4 (${fileName})`,
+        entityType: 'guide_book',
+        entityLabel: fileName,
+        locationContext: 'Panduan Pengguna',
+        metadata: { totalPages: BOOK_ANCHORS.length },
       });
     } catch (err) {
       setExportError(
@@ -443,6 +479,21 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
       setExportProgress(null);
       setBypassFilterForExport(false);
     }
+  };
+
+  const handlePrintBook = () => {
+    if (exportLocked) {
+      onRequestFeatureUnlock?.('panduan-ekspor');
+      return;
+    }
+    recordExportPrintActivity({
+      action: 'print_guide_book',
+      summary: `Mencetak Buku Panduan Pengguna (${companyName})`,
+      entityType: 'guide_book',
+      entityLabel: companyName,
+      locationContext: 'Panduan Pengguna',
+    });
+    window.print();
   };
 
   const hasActiveFilter = selectedCategory !== 'all' || searchQuery.trim().length > 0;
@@ -491,6 +542,11 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
               type="button"
               disabled={exportingPdf}
               onClick={() => void handleExportPdf()}
+              title={
+                exportLocked
+                  ? 'Fitur Ekspor PDF Panduan dikunci — klik untuk masukkan Kode Aktivasi'
+                  : 'Ekspor seluruh Buku Panduan ke PDF ukuran A4'
+              }
               className="btn-3d-primary min-h-[42px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-emerald-600 to-emerald-700 hover:from-emerald-500 hover:to-emerald-600 disabled:opacity-70 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
             >
               {exportingPdf ? (
@@ -504,7 +560,11 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
                 </>
               ) : (
                 <>
-                  <FileDown className="w-4 h-4" />
+                  {exportLocked ? (
+                    <Lock className="w-4 h-4 text-amber-300" />
+                  ) : (
+                    <FileDown className="w-4 h-4" />
+                  )}
                   <span>Export PDF A4</span>
                 </>
               )}
@@ -512,10 +572,19 @@ export const PanduanPenggunaView: React.FC<PanduanPenggunaViewProps> = ({ settin
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={handlePrintBook}
+              title={
+                exportLocked
+                  ? 'Fitur Cetak Buku Panduan dikunci — klik untuk masukkan Kode Aktivasi'
+                  : 'Cetak Buku Panduan ukuran A4'
+              }
               className="btn-3d-primary min-h-[42px] inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Printer className="w-4 h-4" />
+              {exportLocked ? (
+                <Lock className="w-4 h-4 text-amber-300" />
+              ) : (
+                <Printer className="w-4 h-4" />
+              )}
               <span>Cetak Buku</span>
             </button>
           </div>

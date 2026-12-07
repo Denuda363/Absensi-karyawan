@@ -52,7 +52,9 @@ import {
   getAppActiveStatusSummary,
   getShiftMembersForWeekday,
   HARI_WEEKDAYS,
+  isSubFeatureLocked,
   LateSettlement,
+  LockableFeatureKey,
   MATRIX_COLOR_PRESETS,
   MatrixColorSettings,
   NavSection,
@@ -70,6 +72,7 @@ import {
   restoreDatabaseBackup,
   updateAppSettings,
 } from '../services/attendanceService';
+import { recordClientActivity } from '../services/activityLogService';
 import { changeAdminModePin, resetAdminModePinToDefault } from '../services/payrollService';
 import { lockDatabaseSession } from '../services/databaseService';
 import { DatabaseSettingsPanel } from './DatabaseSettingsPanel';
@@ -115,6 +118,7 @@ interface SettingsViewProps {
   onOpenRedeemModal?: () => void;
   featureAccess?: FeatureAccessSnapshot | null;
   nowTick?: number;
+  onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
   onTestActivePeriodWarning?: (draftWarning: ActivePeriodWarningSettings) => void;
   initialGroup?: SettingsGroup;
   onConsumeInitialGroup?: () => void;
@@ -152,6 +156,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenRedeemModal,
   featureAccess = null,
   nowTick,
+  onRequestFeatureUnlock,
   onTestActivePeriodWarning,
   initialGroup,
   onConsumeInitialGroup,
@@ -164,6 +169,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const financeAccessActive = isFinanceAdmin;
   const effectiveAttendanceToken = attendanceToken || adminToken || null;
   const effectiveDatabaseAdminToken = financeToken || attendanceToken || adminToken || null;
+
+  const isCompanyProfileLocked = isSubFeatureLocked(
+    'profil-perusahaan',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isMatrixColorsLocked = isSubFeatureLocked(
+    'matriks-warna',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isFontLocked = isSubFeatureLocked(
+    'ganti-font',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isBackupResetLocked = isSubFeatureLocked(
+    'pengaturan-backup-reset',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isSecurityPinLocked = isSubFeatureLocked(
+    'pengaturan-keamanan-pin',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
+  const isDatabaseLocked = isSubFeatureLocked(
+    'pengaturan-database',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
 
   const [activeGroup, setActiveGroup] = useState<SettingsGroup>(initialGroup ?? 'semua');
 
@@ -535,12 +577,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleResetMatrixColors = () => {
+    if (isMatrixColorsLocked) {
+      onRequestFeatureUnlock?.('matriks-warna');
+      return;
+    }
     setMatrixColors(normalizeMatrixColors(DEFAULT_MATRIX_COLORS));
     setMatrixColorsNotice(null);
   };
 
   const handleSaveMatrixColors = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isMatrixColorsLocked) {
+      onRequestFeatureUnlock?.('matriks-warna');
+      return;
+    }
     setMatrixColorsNotice(null);
     setSavingMatrixColors(true);
     try {
@@ -654,10 +704,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDownloadBackup = async () => {
+    if (isBackupResetLocked) {
+      onRequestFeatureUnlock?.('pengaturan-backup-reset');
+      return;
+    }
     setBackupNotice(null);
     setBackingUp(true);
     try {
       await downloadBackupJson();
+      recordClientActivity({
+        action: 'client_backup_downloaded',
+        category: 'backup_reset',
+        actionKind: 'export',
+        summary: 'Mengunduh file backup JSON database utama aplikasi.',
+        entityType: 'backup',
+        entityLabel: 'backup-database.json',
+      });
       setBackupNotice({
         type: 'success',
         text: 'File backup (.json) berhasil diunduh.',
@@ -675,6 +737,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleSelectBackupFile = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
+    if (isBackupResetLocked) {
+      onRequestFeatureUnlock?.('pengaturan-backup-reset');
+      e.target.value = '';
+      return;
+    }
     setBackupNotice(null);
     setBackupPreview(null);
     const file = e.target.files?.[0];
@@ -720,6 +787,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleExecuteRestore = async () => {
+    if (isBackupResetLocked) {
+      onRequestFeatureUnlock?.('pengaturan-backup-reset');
+      return;
+    }
     if (!backupPreview) return;
     setRestoring(true);
     setBackupNotice(null);
@@ -746,6 +817,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleChangeAttendancePin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSecurityPinLocked) {
+      onRequestFeatureUnlock?.('pengaturan-keamanan-pin');
+      return;
+    }
     setAttPinNotice(null);
 
     if (!currentAttPin.trim()) {
@@ -802,6 +877,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleChangeFinancePin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSecurityPinLocked) {
+      onRequestFeatureUnlock?.('pengaturan-keamanan-pin');
+      return;
+    }
     setFinPinNotice(null);
 
     if (!currentFinPin.trim()) {
@@ -858,6 +937,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleChangeFinance2Pin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSecurityPinLocked) {
+      onRequestFeatureUnlock?.('pengaturan-keamanan-pin');
+      return;
+    }
     setFin2PinNotice(null);
 
     if (!currentFin2Pin.trim()) {
@@ -916,6 +999,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     target: 'attendance' | 'finance' | 'finance_2' | 'all'
   ) => {
     if (!isSuperuser) return;
+    if (isSecurityPinLocked) {
+      onRequestFeatureUnlock?.('pengaturan-keamanan-pin');
+      return;
+    }
     setSuperPinResetNotice(null);
     if (target === 'attendance' || target === 'all') setAttPinNotice(null);
     if (target === 'finance' || target === 'all') setFinPinNotice(null);
@@ -1034,6 +1121,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const openResetModal = (mode: ResetDataMode) => {
+    if (isBackupResetLocked) {
+      onRequestFeatureUnlock?.('pengaturan-backup-reset');
+      return;
+    }
     setResetModalMode(mode);
     setResetConfirmText('');
     setResetPinInput('');
@@ -1051,6 +1142,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleConfirmResetData = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBackupResetLocked) {
+      onRequestFeatureUnlock?.('pengaturan-backup-reset');
+      return;
+    }
     if (!resetModalMode) return;
     setResetModalError(null);
 
@@ -1109,11 +1204,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const renderLockedSectionBody = (
+    featureKey: LockableFeatureKey,
+    title: string,
+    desc: string
+  ) => (
+    <div className="p-5 sm:p-6 bg-amber-50/40">
+      <div className="max-w-lg mx-auto rounded-xl border border-amber-200 bg-white p-5 text-center space-y-3 shadow-xs">
+        <div className="w-11 h-11 rounded-xl bg-amber-100 text-amber-700 border border-amber-200 flex items-center justify-center mx-auto">
+          <Lock className="w-5 h-5" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-sm font-bold text-slate-900">{title} Terkunci</h3>
+          <p className="text-xs text-slate-600 leading-relaxed">{desc}</p>
+        </div>
+        {onRequestFeatureUnlock && (
+          <button
+            type="button"
+            onClick={() => onRequestFeatureUnlock(featureKey)}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 rounded-xl cursor-pointer transition-colors"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Buka Dengan Kode Aktivasi</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
   const navGroups: {
     id: SettingsGroup;
     label: string;
     desc: string;
     icon: React.ComponentType<{ className?: string }>;
+    isLocked?: boolean;
   }[] = [
     {
       id: 'semua',
@@ -1138,6 +1262,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       label: 'Profil Perusahaan',
       desc: 'Logo, SIPA/NIB, alamat, pimpinan & cabang',
       icon: Landmark,
+      isLocked: isCompanyProfileLocked,
     },
     {
       id: 'keuangan-akun',
@@ -1150,12 +1275,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       label: 'Warna Matriks',
       desc: 'Atur warna status & header matriks',
       icon: Palette,
+      isLocked: isMatrixColorsLocked,
     },
     {
       id: 'tampilan-font',
       label: 'Gaya & Ukuran Font',
       desc: 'Pilih jenis huruf & skala teks layar',
       icon: Type,
+      isLocked: isFontLocked,
     },
     {
       id: 'peringatan-masa-aktif',
@@ -1168,24 +1295,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       label: 'Backup & Restore',
       desc: 'Cadangkan & pulihkan database',
       icon: HardDrive,
+      isLocked: isBackupResetLocked,
     },
     {
       id: 'reset',
       label: 'Reset Data Sistem',
       desc: 'Reset absensi, kecuali karyawan & all data',
       icon: RotateCcw,
+      isLocked: isBackupResetLocked,
     },
     {
       id: 'keamanan',
       label: 'Keamanan & PIN Admin',
       desc: 'Atur PIN masuk Mode Admin',
       icon: KeyRound,
+      isLocked: isSecurityPinLocked,
     },
     {
       id: 'database',
       label: 'Database & Tabel',
       desc: 'Cek tabel, auto-init & script SQL (PIN)',
       icon: Database,
+      isLocked: isDatabaseLocked,
     },
   ];
 
@@ -1299,9 +1430,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   >
                     <Icon className="w-3.5 h-3.5" />
                   </span>
-                  <div className="min-w-0">
-                    <div className="text-[11.5px] sm:text-xs font-semibold whitespace-nowrap lg:whitespace-normal lg:truncate">
-                      {g.label}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-[11.5px] sm:text-xs font-semibold whitespace-nowrap lg:whitespace-normal lg:truncate">
+                      <span className="truncate">{g.label}</span>
+                      {g.isLocked && (
+                        <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                      )}
                     </div>
                     <div className="hidden lg:block text-[11px] text-slate-500 truncate">{g.desc}</div>
                   </div>
@@ -1793,54 +1927,100 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setActiveGroup('profil-perusahaan')}
-                className="btn-3d-primary inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-b from-blue-600 to-blue-700 rounded-xl hover:from-blue-500 hover:to-blue-600 whitespace-nowrap shrink-0 cursor-pointer"
+                onClick={() =>
+                  isCompanyProfileLocked
+                    ? onRequestFeatureUnlock?.('profil-perusahaan')
+                    : setActiveGroup('profil-perusahaan')
+                }
+                className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                  isCompanyProfileLocked
+                    ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                    : 'btn-3d-primary text-white bg-gradient-to-b from-blue-600 to-blue-700 hover:from-blue-500 hover:to-blue-600'
+                }`}
               >
-                <Landmark className="w-3.5 h-3.5" />
-                <span>Buka &amp; Edit Profil Perusahaan</span>
+                {isCompanyProfileLocked ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  <Landmark className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isCompanyProfileLocked
+                    ? 'Buka Profil Perusahaan (Terkunci)'
+                    : 'Buka & Edit Profil Perusahaan'}
+                </span>
               </button>
             </div>
-            <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[11px] text-slate-500">Badan Hukum / Legal</div>
-                <div className="font-semibold text-slate-900 truncate mt-0.5">
-                  {settings.companyProfile?.legalName || settings.companyName || 'PT KaryaPresensi Nusantara'}
+            {isCompanyProfileLocked ? (
+              renderLockedSectionBody(
+                'profil-perusahaan',
+                'Profil & Legalitas Perusahaan',
+                'Akses profil resmi perusahaan, dokumen SIPA/NIB, struktur pimpinan, dan daftar lokasi cabang sedang dikunci.'
+              )
+            ) : (
+              <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] text-slate-500">Badan Hukum / Legal</div>
+                  <div className="font-semibold text-slate-900 truncate mt-0.5">
+                    {settings.companyProfile?.legalName || settings.companyName || 'PT KaryaPresensi Nusantara'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] text-slate-500">SIPA &amp; NIB</div>
+                  <div className="font-mono font-semibold text-slate-900 truncate mt-0.5">
+                    {settings.companyProfile?.sipa
+                      ? `SIPA: ${settings.companyProfile.sipa}`
+                      : settings.companyProfile?.nib
+                      ? `NIB: ${settings.companyProfile.nib}`
+                      : 'Belum diisi'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <div className="text-[11px] text-slate-500">Cabang Terdaftar</div>
+                  <div className="font-mono font-semibold text-slate-900 mt-0.5">
+                    {settings.companyProfile?.branches?.length ?? 0} Lokasi Cabang
+                  </div>
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[11px] text-slate-500">SIPA &amp; NIB</div>
-                <div className="font-mono font-semibold text-slate-900 truncate mt-0.5">
-                  {settings.companyProfile?.sipa
-                    ? `SIPA: ${settings.companyProfile.sipa}`
-                    : settings.companyProfile?.nib
-                    ? `NIB: ${settings.companyProfile.nib}`
-                    : 'Belum diisi'}
-                </div>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[11px] text-slate-500">Cabang Terdaftar</div>
-                <div className="font-mono font-semibold text-slate-900 mt-0.5">
-                  {settings.companyProfile?.branches?.length ?? 0} Lokasi Cabang
-                </div>
-              </div>
-            </div>
+            )}
           </section>
         )}
 
         {/* PROFIL PERUSAHAAN LENGKAP (DI DALAM PENGATURAN) */}
-        {showProfilPerusahaan && (
-          <CompanyProfileView
-            employees={employees}
-            settings={settings}
-            loading={false}
-            onRefresh={onRefresh}
-            onNavigate={onNavigate ?? (() => {})}
-            isAdminMode={attendanceAccessActive}
-            isAttendanceAdmin={attendanceAccessActive}
-            onRequestAttendanceAdmin={() => onOpenAdminModeModal?.('attendance')}
-            onOpenShiftSettings={() => setActiveGroup('shift')}
-          />
-        )}
+        {showProfilPerusahaan &&
+          (isCompanyProfileLocked ? (
+            <section className="surface-3d rounded-2xl overflow-hidden">
+              <div className="px-4 sm:px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex items-start gap-3">
+                <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 to-blue-700 flex items-center justify-center text-white shrink-0">
+                  <Landmark className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Profil Perusahaan, SIPA/NIB &amp; Lokasi Cabang
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Kelola logo resmi, badan hukum, nomor SIPA &amp; NIB, alamat pusat, pimpinan, serta daftar kantor cabang perusahaan.
+                  </p>
+                </div>
+              </div>
+              {renderLockedSectionBody(
+                'profil-perusahaan',
+                'Profil & Legalitas Perusahaan',
+                'Halaman Profil Perusahaan, dokumen legalitas NIB/SIPA, dan daftar cabang sedang dikunci oleh Developer. Masukkan Kode Aktivasi untuk membuka.'
+              )}
+            </section>
+          ) : (
+            <CompanyProfileView
+              employees={employees}
+              settings={settings}
+              loading={false}
+              onRefresh={onRefresh}
+              onNavigate={onNavigate ?? (() => {})}
+              isAdminMode={attendanceAccessActive}
+              isAttendanceAdmin={attendanceAccessActive}
+              onRequestAttendanceAdmin={() => onOpenAdminModeModal?.('attendance')}
+              onOpenShiftSettings={() => setActiveGroup('shift')}
+            />
+          ))}
 
         {/* KELOMPOK 2B: PENGATURAN 2 AKUN KEUANGAN TERPISAH */}
         {showKeuanganAkun && (
@@ -2027,16 +2207,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleResetMatrixColors}
-                className="btn-3d-secondary inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Default</span>
-              </button>
+              {!isMatrixColorsLocked && (
+                <button
+                  type="button"
+                  onClick={handleResetMatrixColors}
+                  className="btn-3d-secondary inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Default</span>
+                </button>
+              )}
             </div>
 
+            {isMatrixColorsLocked ? (
+              renderLockedSectionBody(
+                'matriks-warna',
+                'Kustomisasi Warna Status Matriks',
+                'Pengaturan warna status H/T/P/IT/S/I/A/L dan header Matriks Daftar Hadir sedang dikunci. Gunakan Kode Aktivasi untuk membuka fitur ini.'
+              )
+            ) : (
             <form onSubmit={handleSaveMatrixColors} className="p-4 sm:p-6 space-y-5">
               {matrixColorsNotice && (
                 <div
@@ -2399,11 +2588,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               </div>
             </form>
+            )}
           </section>
         )}
 
         {/* KELOMPOK TAMBAHAN: GAYA & UKURAN FONT */}
-        {showTampilanFont && onSelectFontStyle && onChangeFontSizePx && (
+        {showTampilanFont && (isFontLocked || (onSelectFontStyle && onChangeFontSizePx)) && (
           <section className="surface-3d rounded-2xl overflow-hidden">
             <div className="px-4 sm:px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex items-start gap-3">
               <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center text-white shrink-0">
@@ -2418,14 +2608,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </p>
               </div>
             </div>
-            <div className="p-4 sm:p-6">
-              <FontCustomizerPanel
-                fontStyleId={fontStyleId}
-                onSelectFontStyle={onSelectFontStyle}
-                fontSizePx={fontSizePx}
-                onChangeFontSizePx={onChangeFontSizePx}
-              />
-            </div>
+            {isFontLocked ? (
+              renderLockedSectionBody(
+                'ganti-font',
+                'Kustomisasi Gaya & Ukuran Font',
+                'Pengaturan jenis font dan skala ukuran teks seluruh perangkat sedang dikunci oleh Developer. Masukkan Kode Aktivasi untuk membuka.'
+              )
+            ) : (
+              onSelectFontStyle &&
+              onChangeFontSizePx && (
+                <div className="p-4 sm:p-6">
+                  <FontCustomizerPanel
+                    fontStyleId={fontStyleId}
+                    onSelectFontStyle={onSelectFontStyle}
+                    fontSizePx={fontSizePx}
+                    onChangeFontSizePx={onChangeFontSizePx}
+                  />
+                </div>
+              )
+            )}
           </section>
         )}
 
@@ -2446,6 +2647,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {isBackupResetLocked ? (
+              renderLockedSectionBody(
+                'pengaturan-backup-reset',
+                'Backup JSON & Restore Database',
+                'Fitur unduh backup JSON dan pemulihan database sedang dikunci oleh Developer. Aktifkan dengan Kode Aktivasi.'
+              )
+            ) : (
             <div className="p-4 sm:p-6 space-y-5">
               {backupNotice && (
                 <div
@@ -2572,6 +2780,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
+            )}
           </section>
         )}
 
@@ -2592,6 +2801,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {isBackupResetLocked ? (
+              renderLockedSectionBody(
+                'pengaturan-backup-reset',
+                'Reset Data Sistem',
+                'Fitur reset absensi dan reset total aplikasi sedang dikunci oleh Developer. Aktifkan dengan Kode Aktivasi.'
+              )
+            ) : (
             <div className="p-4 sm:p-6 space-y-4">
               {resetNotice && (
                 <div
@@ -2687,6 +2903,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </div>
+            )}
           </section>
         )}
 
@@ -2708,37 +2925,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setShowPinFields((prev) => !prev)}
-                  className="btn-3d-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
-                >
-                  {showPinFields ? (
-                    <>
-                      <EyeOff className="w-3.5 h-3.5" />
-                      <span>Sembunyikan PIN</span>
-                    </>
-                  ) : (
-                    <>
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Tampilkan PIN</span>
-                    </>
-                  )}
-                </button>
-                {!financeAccessActive && onOpenAdminModeModal && (
+              {!isSecurityPinLocked && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => onOpenAdminModeModal('finance')}
-                    className="btn-3d-primary inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={() => setShowPinFields((prev) => !prev)}
+                    className="btn-3d-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Buka Admin Keuangan</span>
+                    {showPinFields ? (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>Sembunyikan PIN</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>Tampilkan PIN</span>
+                      </>
+                    )}
                   </button>
-                )}
-              </div>
+                  {!financeAccessActive && onOpenAdminModeModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenAdminModeModal('finance')}
+                      className="btn-3d-primary inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>Buka Admin Keuangan</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
+            {isSecurityPinLocked ? (
+              renderLockedSectionBody(
+                'pengaturan-keamanan-pin',
+                'Ubah & Reset PIN Keamanan Admin',
+                'Pengaturan perubahan PIN Admin Absensi, Keuangan Akun 1, Keuangan Akun 2, dan Database sedang dikunci. Gunakan Kode Aktivasi untuk membuka.'
+              )
+            ) : (
             <div className="p-4 sm:p-6 space-y-5">
               {/* Role Status Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3325,6 +3551,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </form>
               </div>
             </div>
+            )}
           </section>
         )}
 
@@ -3783,19 +4010,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {/* KELOMPOK 5: PENGATURAN DATABASE & TABEL (DILINDUNGI PIN) */}
-        {showDatabase && (
-          <DatabaseSettingsPanel
-            employees={employees}
-            attendanceRecords={attendanceRecords}
-            lateSettlements={lateSettlements}
-            settings={settings}
-            adminToken={effectiveDatabaseAdminToken}
-            isSuperuser={isSuperuser}
-            databaseToken={databaseToken}
-            onDatabaseTokenChange={setDatabaseToken}
-            onRefresh={onRefresh}
-          />
-        )}
+        {showDatabase &&
+          (isDatabaseLocked ? (
+            <section className="surface-3d rounded-2xl overflow-hidden">
+              <div className="px-4 sm:px-6 py-4 bg-slate-50/70 border-b border-slate-200 flex items-start gap-3">
+                <div className="icon-cube-3d w-10 h-10 rounded-xl bg-gradient-to-br from-slate-700 to-blue-900 flex items-center justify-center text-white shrink-0">
+                  <Database className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    6. Pengaturan Database Cloud &amp; Sinkronisasi
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Koneksi Supabase, Firestore, PostgreSQL, inisialisasi tabel, &amp; sinkronisasi lintas perangkat.
+                  </p>
+                </div>
+              </div>
+              {renderLockedSectionBody(
+                'pengaturan-database',
+                'Pengaturan Database & Sinkronisasi Cloud',
+                'Konfigurasi database cloud, migrasi tabel, dan sinkronisasi lintas perangkat sedang dikunci. Gunakan Kode Aktivasi untuk membuka akses.'
+              )}
+            </section>
+          ) : (
+            <DatabaseSettingsPanel
+              employees={employees}
+              attendanceRecords={attendanceRecords}
+              lateSettlements={lateSettlements}
+              settings={settings}
+              adminToken={effectiveDatabaseAdminToken}
+              isSuperuser={isSuperuser}
+              databaseToken={databaseToken}
+              onDatabaseTokenChange={setDatabaseToken}
+              onRefresh={onRefresh}
+            />
+          ))}
         </div>
       </div>
 

@@ -15,7 +15,7 @@ import {
   PayrollDatabaseState,
   PayrollMonthlyStatus,
 } from '../types';
-import { executeApiWithFallback, HttpApiError } from './apiClient';
+import { auditFetch, executeApiWithFallback, HttpApiError } from './apiClient';
 import {
   deleteFinanceAccountFromFirestore,
   deleteFinanceCategoryFromFirestore,
@@ -106,7 +106,7 @@ export async function fetchFinanceState(
     : '/api/finance/state';
   return runFinanceApi(
     () =>
-      fetch(url, {
+      auditFetch(url, {
         headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
     () => clientFetchFinanceState(adminToken, workspaceId)
@@ -118,7 +118,7 @@ export async function fetchFinancePayrollOverview(
 ): Promise<PayrollDatabaseState> {
   return runFinanceApi(
     () =>
-      fetch('/api/finance/payroll-overview', {
+      auditFetch('/api/finance/payroll-overview', {
         headers: buildFinanceHeaders(adminToken),
       }),
     () => clientFetchFinancePayrollOverview(adminToken)
@@ -148,7 +148,7 @@ export async function payEmployeeSalaryFromFinance(
 }> {
   const result = await runFinanceApi(
     () =>
-      fetch('/api/finance/pay-salary', {
+      auditFetch('/api/finance/pay-salary', {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -209,7 +209,7 @@ export async function payEmployeeKasbonFromFinance(
 }> {
   const result = await runFinanceApi(
     () =>
-      fetch('/api/finance/pay-kasbon', {
+      auditFetch('/api/finance/pay-kasbon', {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -269,7 +269,7 @@ export async function createFinanceAccount(
 ): Promise<FinanceAccount> {
   const created = await runFinanceApi(
     () =>
-      fetch('/api/finance/accounts', {
+      auditFetch('/api/finance/accounts', {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -312,7 +312,7 @@ export async function updateFinanceAccount(
 ): Promise<FinanceAccount> {
   const updated = await runFinanceApi(
     () =>
-      fetch(`/api/finance/accounts/${encodeURIComponent(accountId)}`, {
+      auditFetch(`/api/finance/accounts/${encodeURIComponent(accountId)}`, {
         method: 'PUT',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -344,7 +344,7 @@ export async function deleteFinanceAccount(
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
-      fetch(`/api/finance/accounts/${encodeURIComponent(accountId)}`, {
+      auditFetch(`/api/finance/accounts/${encodeURIComponent(accountId)}`, {
         method: 'DELETE',
         headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
@@ -381,7 +381,7 @@ export async function createFinanceTransfer(
 ): Promise<FinanceTransfer> {
   const transfer = await runFinanceApi(
     () =>
-      fetch('/api/finance/transfers', {
+      auditFetch('/api/finance/transfers', {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -412,7 +412,7 @@ export async function deleteFinanceTransfer(
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
-      fetch(`/api/finance/transfers/${encodeURIComponent(transferId)}`, {
+      auditFetch(`/api/finance/transfers/${encodeURIComponent(transferId)}`, {
         method: 'DELETE',
         headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
@@ -446,7 +446,7 @@ export async function createFinanceCategory(
 ): Promise<FinanceCategory> {
   const created = await runFinanceApi(
     () =>
-      fetch('/api/finance/categories', {
+      auditFetch('/api/finance/categories', {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -479,7 +479,7 @@ export async function updateFinanceCategory(
 ): Promise<FinanceCategory> {
   const updated = await runFinanceApi(
     () =>
-      fetch(`/api/finance/categories/${encodeURIComponent(categoryId)}`, {
+      auditFetch(`/api/finance/categories/${encodeURIComponent(categoryId)}`, {
         method: 'PUT',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -508,7 +508,7 @@ export async function deleteFinanceCategory(
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
-      fetch(`/api/finance/categories/${encodeURIComponent(categoryId)}`, {
+      auditFetch(`/api/finance/categories/${encodeURIComponent(categoryId)}`, {
         method: 'DELETE',
         headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
@@ -550,7 +550,7 @@ export async function createFinanceTransaction(
 ): Promise<FinanceTransaction> {
   const tx = await runFinanceApi(
     () =>
-      fetch('/api/finance/transactions', {
+      auditFetch('/api/finance/transactions', {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -597,7 +597,7 @@ export async function updateFinanceTransaction(
 ): Promise<FinanceTransaction> {
   const tx = await runFinanceApi(
     () =>
-      fetch(`/api/finance/transactions/${encodeURIComponent(txId)}`, {
+      auditFetch(`/api/finance/transactions/${encodeURIComponent(txId)}`, {
         method: 'PUT',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -630,7 +630,7 @@ export async function deleteFinanceTransaction(
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
-      fetch(`/api/finance/transactions/${encodeURIComponent(txId)}`, {
+      auditFetch(`/api/finance/transactions/${encodeURIComponent(txId)}`, {
         method: 'DELETE',
         headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
@@ -676,7 +676,7 @@ export async function createFinanceObosEntry(
 }> {
   const result = await runFinanceApi(
     () =>
-      fetch('/api/finance/obos-entries', {
+      auditFetch('/api/finance/obos-entries', {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -729,7 +729,7 @@ export async function updateFinanceObosEntry(
 ): Promise<FinanceObosEntry> {
   const updated = await runFinanceApi(
     () =>
-      fetch(`/api/finance/obos-entries/${encodeURIComponent(entryId)}`, {
+      auditFetch(`/api/finance/obos-entries/${encodeURIComponent(entryId)}`, {
         method: 'PUT',
         headers: buildFinanceHeaders(adminToken, payload.workspaceId, true),
         body: JSON.stringify(payload),
@@ -761,7 +761,7 @@ export async function deleteFinanceObosEntry(
 ): Promise<void> {
   await runFinanceApi<{ ok: boolean }>(
     () =>
-      fetch(`/api/finance/obos-entries/${encodeURIComponent(entryId)}`, {
+      auditFetch(`/api/finance/obos-entries/${encodeURIComponent(entryId)}`, {
         method: 'DELETE',
         headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
@@ -793,7 +793,7 @@ export async function downloadFinanceBackupJson(
     : '/api/finance/backup';
   const data = await runFinanceApi<Record<string, unknown>>(
     () =>
-      fetch(url, {
+      auditFetch(url, {
         headers: buildFinanceHeaders(adminToken, workspaceId),
       }),
     () => clientGetFinanceBackupPayload(adminToken, workspaceId)
@@ -839,7 +839,7 @@ export async function restoreFinanceBackup(
     : '/api/finance/restore';
   const restored = await runFinanceApi(
     () =>
-      fetch(url, {
+      auditFetch(url, {
         method: 'POST',
         headers: buildFinanceHeaders(adminToken, workspaceId, true),
         body: JSON.stringify(backupPayload),

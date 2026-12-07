@@ -17,7 +17,7 @@ import {
   ShiftConfig,
   WarningLetter,
 } from '../types';
-import { executeApiWithFallback, getAttendanceAdminToken } from './apiClient';
+import { auditFetch, executeApiWithFallback, getAttendanceAdminToken } from './apiClient';
 import {
   deleteAttendanceFirestore,
   deleteEmployeeFirestore,
@@ -68,7 +68,7 @@ export interface AppDatabaseState {
 
 export async function fetchDatabaseState(): Promise<AppDatabaseState> {
   return executeApiWithFallback(
-    () => fetch('/api/state'),
+    () => auditFetch('/api/state'),
     () => clientFetchDatabaseState()
   );
 }
@@ -78,7 +78,7 @@ export async function createEmployee(
 ): Promise<Employee> {
   const created = await executeApiWithFallback(
     () =>
-      fetch('/api/employees', {
+      auditFetch('/api/employees', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -110,7 +110,7 @@ export async function updateEmployee(
 ): Promise<Employee> {
   const updated = await executeApiWithFallback(
     () =>
-      fetch(`/api/employees/${encodeURIComponent(employeeId)}`, {
+      auditFetch(`/api/employees/${encodeURIComponent(employeeId)}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -145,7 +145,7 @@ export async function updateEmployee(
 export async function deleteEmployee(employeeId: string): Promise<void> {
   await executeApiWithFallback<{ ok: boolean }>(
     () =>
-      fetch(`/api/employees/${encodeURIComponent(employeeId)}`, {
+      auditFetch(`/api/employees/${encodeURIComponent(employeeId)}`, {
         method: 'DELETE',
         headers: {
           'X-Attendance-Token': getAttendanceAdminToken() || '',
@@ -188,7 +188,7 @@ export async function createAttendanceRecord(payload: {
 }): Promise<AttendanceRecord> {
   const rec = await executeApiWithFallback(
     () =>
-      fetch('/api/attendance', {
+      auditFetch('/api/attendance', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -246,7 +246,7 @@ export async function updateAttendanceRecord(
 ): Promise<AttendanceRecord> {
   const rec = await executeApiWithFallback(
     () =>
-      fetch(`/api/attendance/${encodeURIComponent(recordId)}`, {
+      auditFetch(`/api/attendance/${encodeURIComponent(recordId)}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -288,7 +288,7 @@ export async function updateAttendanceRecord(
 export async function deleteAttendanceRecord(recordId: string): Promise<void> {
   await executeApiWithFallback<{ ok: boolean }>(
     () =>
-      fetch(`/api/attendance/${encodeURIComponent(recordId)}`, {
+      auditFetch(`/api/attendance/${encodeURIComponent(recordId)}`, {
         method: 'DELETE',
         headers: {
           'X-Attendance-Token': getAttendanceAdminToken() || '',
@@ -318,7 +318,7 @@ export async function bulkMarkScheduledOffDays(
 ): Promise<{ createdCount: number }> {
   const res = await executeApiWithFallback(
     () =>
-      fetch('/api/attendance/bulk-off-days', {
+      auditFetch('/api/attendance/bulk-off-days', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -368,7 +368,7 @@ export async function createLateSettlement(payload: {
 }): Promise<LateSettlement> {
   const created = await executeApiWithFallback(
     () =>
-      fetch('/api/late-settlements', {
+      auditFetch('/api/late-settlements', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -405,7 +405,7 @@ export async function createLateSettlement(payload: {
 export async function deleteLateSettlement(settlementId: string): Promise<void> {
   await executeApiWithFallback<{ ok: boolean }>(
     () =>
-      fetch(`/api/late-settlements/${encodeURIComponent(settlementId)}`, {
+      auditFetch(`/api/late-settlements/${encodeURIComponent(settlementId)}`, {
         method: 'DELETE',
         headers: {
           'X-Attendance-Token': getAttendanceAdminToken() || '',
@@ -435,7 +435,7 @@ export async function createWarningLetter(
 ): Promise<WarningLetter> {
   const created = await executeApiWithFallback(
     () =>
-      fetch('/api/warning-letters', {
+      auditFetch('/api/warning-letters', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -467,7 +467,7 @@ export async function updateWarningLetter(
 ): Promise<WarningLetter> {
   const updated = await executeApiWithFallback(
     () =>
-      fetch(`/api/warning-letters/${encodeURIComponent(letterId)}`, {
+      auditFetch(`/api/warning-letters/${encodeURIComponent(letterId)}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -496,7 +496,7 @@ export async function updateWarningLetter(
 export async function deleteWarningLetter(letterId: string): Promise<void> {
   await executeApiWithFallback<{ ok: boolean }>(
     () =>
-      fetch(`/api/warning-letters/${encodeURIComponent(letterId)}`, {
+      auditFetch(`/api/warning-letters/${encodeURIComponent(letterId)}`, {
         method: 'DELETE',
         headers: {
           'X-Attendance-Token': getAttendanceAdminToken() || '',
@@ -536,7 +536,7 @@ export async function updateAppSettings(payload: {
 }): Promise<AppSettings> {
   const updated = await executeApiWithFallback(
     () =>
-      fetch('/api/settings', {
+      auditFetch('/api/settings', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -619,7 +619,7 @@ export async function updateAppearanceSettings(
 ): Promise<AppAppearanceSettings> {
   const res = await executeApiWithFallback<{ appearance: AppAppearanceSettings }>(
     () =>
-      fetch('/api/appearance', {
+      auditFetch('/api/appearance', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -641,7 +641,7 @@ export async function updateAppearanceSettings(
 export async function downloadBackupJson(): Promise<void> {
   const data = await executeApiWithFallback<Record<string, unknown>>(
     () =>
-      fetch('/api/backup', {
+      auditFetch('/api/backup', {
         headers: {
           'X-Attendance-Token': getAttendanceAdminToken() || '',
         },
@@ -685,7 +685,7 @@ export async function restoreDatabaseBackup(
   async function runRestoreWithToken(rawPayload: unknown) {
     return executeApiWithFallback(
       () =>
-        fetch('/api/restore', {
+        auditFetch('/api/restore', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -724,7 +724,7 @@ export async function resetApplicationData(
 ): Promise<ResetDataResult> {
   const result = await executeApiWithFallback<ResetDataResult>(
     () =>
-      fetch('/api/admin/reset-data', {
+      auditFetch('/api/admin/reset-data', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

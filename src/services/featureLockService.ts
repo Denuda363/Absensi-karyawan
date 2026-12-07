@@ -14,6 +14,7 @@ import {
   VoucherDurationUnit,
 } from '../types';
 import {
+  auditFetch,
   executeApiWithFallback,
   getAttendanceAdminToken,
   getFinanceAdminToken,
@@ -55,7 +56,7 @@ function pickSuperuserHeaders(explicitToken?: string | null): Record<string, str
 
 export async function fetchFeatureAccess(): Promise<FeatureAccessSnapshot> {
   return executeApiWithFallback<FeatureAccessSnapshot>(
-    () => fetch('/api/feature-access'),
+    () => auditFetch('/api/feature-access'),
     () => clientGetFeatureAccess()
   );
 }
@@ -65,7 +66,7 @@ export async function fetchSuperuserFeatureControls(
 ): Promise<SuperuserFeatureControlSnapshot> {
   return executeApiWithFallback<SuperuserFeatureControlSnapshot>(
     () =>
-      fetch('/api/superuser/feature-controls', {
+      auditFetch('/api/superuser/feature-controls', {
         headers: pickSuperuserHeaders(adminToken),
       }),
     () =>
@@ -85,7 +86,7 @@ export async function updateSuperuserFeatureLocks(
 ): Promise<SuperuserFeatureControlSnapshot> {
   const res = await executeApiWithFallback<SuperuserFeatureControlSnapshot>(
     () =>
-      fetch('/api/superuser/feature-locks', {
+      auditFetch('/api/superuser/feature-locks', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -113,7 +114,7 @@ export async function updateSuperuserDeveloperContacts(
     serverNow: string;
   }>(
     () =>
-      fetch('/api/superuser/developer-contacts', {
+      auditFetch('/api/superuser/developer-contacts', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -148,7 +149,7 @@ export async function upsertSuperuserPricingPlan(
     serverNow: string;
   }>(
     () =>
-      fetch('/api/superuser/pricing-plans', {
+      auditFetch('/api/superuser/pricing-plans', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -176,7 +177,7 @@ export async function deleteSuperuserPricingPlan(
     serverNow: string;
   }>(
     () =>
-      fetch(`/api/superuser/pricing-plans/${encodeURIComponent(planId)}`, {
+      auditFetch(`/api/superuser/pricing-plans/${encodeURIComponent(planId)}`, {
         method: 'DELETE',
         headers: pickSuperuserHeaders(adminToken),
       }),
@@ -201,7 +202,7 @@ export async function upsertSuperuserPromo(
     serverNow: string;
   }>(
     () =>
-      fetch('/api/superuser/promos', {
+      auditFetch('/api/superuser/promos', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -229,7 +230,7 @@ export async function deleteSuperuserPromo(
     serverNow: string;
   }>(
     () =>
-      fetch(`/api/superuser/promos/${encodeURIComponent(promoId)}`, {
+      auditFetch(`/api/superuser/promos/${encodeURIComponent(promoId)}`, {
         method: 'DELETE',
         headers: pickSuperuserHeaders(adminToken),
       }),
@@ -253,7 +254,7 @@ export async function fetchActivationPriceQuote(payload: {
     serverNow: string;
   }>(
     () =>
-      fetch('/api/activation-orders/quote', {
+      auditFetch('/api/activation-orders/quote', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -283,7 +284,7 @@ export async function createActivationPurchaseOrder(payload: {
     serverNow: string;
   }>(
     () =>
-      fetch('/api/activation-orders', {
+      auditFetch('/api/activation-orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -402,7 +403,7 @@ export async function trackActivationOrders(payload: {
     serverNow: string;
   }>(
     () =>
-      fetch('/api/activation-orders/track', {
+      auditFetch('/api/activation-orders/track', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -431,7 +432,7 @@ export async function issueVoucherForSuperuserOrder(
     serverNow: string;
   }>(
     () =>
-      fetch(`/api/superuser/activation-orders/${encodeURIComponent(orderId)}/issue-voucher`, {
+      auditFetch(`/api/superuser/activation-orders/${encodeURIComponent(orderId)}/issue-voucher`, {
         method: 'POST',
         headers: pickSuperuserHeaders(adminToken),
       }),
@@ -464,7 +465,7 @@ export async function cancelSuperuserActivationOrder(
     serverNow: string;
   }>(
     () =>
-      fetch(`/api/superuser/activation-orders/${encodeURIComponent(orderId)}/cancel`, {
+      auditFetch(`/api/superuser/activation-orders/${encodeURIComponent(orderId)}/cancel`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -500,7 +501,7 @@ export async function createSuperuserVouchers(
     serverNow: string;
   }>(
     () =>
-      fetch('/api/superuser/vouchers', {
+      auditFetch('/api/superuser/vouchers', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -538,7 +539,7 @@ export async function revokeSuperuserVoucher(
     serverNow: string;
   }>(
     () =>
-      fetch(`/api/superuser/vouchers/${encodeURIComponent(voucherId)}/revoke`, {
+      auditFetch(`/api/superuser/vouchers/${encodeURIComponent(voucherId)}/revoke`, {
         method: 'POST',
         headers: pickSuperuserHeaders(adminToken),
       }),
@@ -570,7 +571,7 @@ export async function terminateSuperuserActiveUnlock(
     serverNow: string;
   }>(
     () =>
-      fetch('/api/superuser/active-unlocks/terminate', {
+      auditFetch('/api/superuser/active-unlocks/terminate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -606,7 +607,7 @@ export async function redeemFeatureVoucher(payload: {
     featureAccess: FeatureAccessSnapshot;
   }>(
     () =>
-      fetch('/api/feature-vouchers/redeem', {
+      auditFetch('/api/feature-vouchers/redeem', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

@@ -8,9 +8,14 @@ import {
   ActivationPromo,
   ActivationPurchaseOrder,
   ActivePeriodWarningSettings,
+  ActivityLogActionKind,
+  ActivityLogAppMode,
+  ActivityLogCategory,
+  ActivityLogDeviceType,
   ActivityLogEntry,
   ActivityLogFilter,
   ActivityLogListResponse,
+  ActivityLogSeverity,
   AppAppearanceSettings,
   AppSettings,
   AttendanceRecord,
@@ -84,7 +89,9 @@ import {
 } from '../types';
 import { FIREBASE_APPLET_META, testCustomFirebaseConnection } from './firebaseClient';
 import {
+  detectClientAuditMeta,
   getAttendanceAdminToken,
+  getClientAuditLocation,
   getFinanceAdminToken,
   HttpApiError,
 } from './apiClient';
@@ -136,6 +143,7 @@ const LS_PAYROLL_KEY = 'karyapresensi_client_payroll_v1';
 const LS_FINANCE_KEY = 'karyapresensi_client_finance_v1';
 const LS_FINANCE_2_KEY = 'karyapresensi_client_finance_2_v1';
 const LS_ACTIVITY_LOGS_KEY = 'karyapresensi_client_activity_v1';
+const LS_ACTIVITY_CLEARED_BEFORE_KEY = 'karyapresensi_client_activity_cleared_before_v1';
 const LS_SECURITY_KEY = 'karyapresensi_client_security_v1';
 const LS_DBCFG_KEY = 'karyapresensi_client_dbcfg_v1';
 const LS_SESSIONS_KEY = 'karyapresensi_client_sessions_v1';
@@ -2588,6 +2596,15 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     // non-blocking
   }
 
+  try {
+    const actPulled = await pullActivityLogsFromSupabaseBrowser(false);
+    if (actPulled) {
+      syncedTables.push({ tableName: 'app_settings(activity_logs_v1)', rowCount: 1 });
+    }
+  } catch {
+    // non-blocking
+  }
+
   return { syncedTables, failedTables };
 }
 
@@ -3059,6 +3076,7 @@ function startBrowserSupabaseRealtimeSync(): void {
       }
     }
     void pullFeatureAccessFromSupabaseBrowser(true).catch(() => undefined);
+    void pullActivityLogsFromSupabaseBrowser(true).catch(() => undefined);
   }, 4500);
 }
 
@@ -3173,6 +3191,18 @@ export async function clientCreateEmployee(
   };
   db.employees.push(newEmp);
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'karyawan',
+    action: 'employee_created',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Menambah karyawan baru ${newEmp.name} (${newEmp.employeeCode}, ${newEmp.department}).`,
+    entityType: 'employee',
+    entityId: newEmp.id,
+    entityLabel: newEmp.name,
+    httpMethod: 'POST',
+    endpoint: '/api/employees',
+  });
   return newEmp;
 }
 
@@ -3271,6 +3301,18 @@ export async function clientUpdateEmployee(
   }
 
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'karyawan',
+    action: 'employee_updated',
+    actionKind: 'update',
+    severity: 'info',
+    summary: `Memperbarui profil karyawan ${updated.name} (${updated.employeeCode}).`,
+    entityType: 'employee',
+    entityId: updated.id,
+    entityLabel: updated.name,
+    httpMethod: 'PUT',
+    endpoint: `/api/employees/${employeeId}`,
+  });
   return updated;
 }
 
@@ -3281,10 +3323,23 @@ export async function clientDeleteEmployee(employeeId: string): Promise<void> {
   if (!db.employees.some((e) => e.id === employeeId)) {
     throw new HttpApiError(404, 'Karyawan tidak ditemukan.');
   }
+  const deletedEmp = db.employees.find((e) => e.id === employeeId);
   db.employees = db.employees.filter((e) => e.id !== employeeId);
   db.attendanceRecords = db.attendanceRecords.filter((r) => r.employeeId !== employeeId);
   db.lateSettlements = db.lateSettlements.filter((s) => s.employeeId !== employeeId);
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'karyawan',
+    action: 'employee_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus data karyawan ${deletedEmp?.name || employeeId}.`,
+    entityType: 'employee',
+    entityId: employeeId,
+    entityLabel: deletedEmp?.name || employeeId,
+    httpMethod: 'DELETE',
+    endpoint: `/api/employees/${employeeId}`,
+  });
 
   const payDb = readPayrollDbSync();
   const hadPayroll =
@@ -3389,6 +3444,18 @@ export async function clientCreateAttendanceRecord(payload: {
     };
     db.attendanceRecords[existingIdx] = updatedRecord;
     writeAttendanceDbSync(db);
+    appendClientActivityLog({
+      category: 'absensi',
+      action: 'attendance_updated',
+      actionKind: 'update',
+      severity: 'info',
+      summary: `Memperbarui absensi ${updatedRecord.employeeName} tanggal ${updatedRecord.date} (${updatedRecord.status}).`,
+      entityType: 'attendance',
+      entityId: updatedRecord.id,
+      entityLabel: `${updatedRecord.employeeName} · ${updatedRecord.date}`,
+      httpMethod: 'POST',
+      endpoint: '/api/attendance',
+    });
     return updatedRecord;
   }
 
@@ -3427,6 +3494,18 @@ export async function clientCreateAttendanceRecord(payload: {
   };
   db.attendanceRecords.push(record);
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'absensi',
+    action: 'attendance_created',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Mencatat absensi ${record.employeeName} tanggal ${record.date} (${record.status}).`,
+    entityType: 'attendance',
+    entityId: record.id,
+    entityLabel: `${record.employeeName} · ${record.date}`,
+    httpMethod: 'POST',
+    endpoint: '/api/attendance',
+  });
   return record;
 }
 
@@ -3522,6 +3601,18 @@ export async function clientUpdateAttendanceRecord(
   };
   db.attendanceRecords[idx] = updated;
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'absensi',
+    action: 'attendance_updated',
+    actionKind: 'update',
+    severity: 'info',
+    summary: `Mengubah absensi ${updated.employeeName} tanggal ${updated.date} (${existing.status} → ${updated.status}).`,
+    entityType: 'attendance',
+    entityId: updated.id,
+    entityLabel: `${updated.employeeName} · ${updated.date}`,
+    httpMethod: 'PUT',
+    endpoint: `/api/attendance/${recordId}`,
+  });
   return updated;
 }
 
@@ -3532,6 +3623,18 @@ export async function clientDeleteAttendanceRecord(recordId: string): Promise<vo
   const target = db.attendanceRecords.find((r) => r.id === recordId);
   db.attendanceRecords = db.attendanceRecords.filter((r) => r.id !== recordId);
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'absensi',
+    action: 'attendance_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus catatan absensi ${target ? `${target.employeeName} (${target.date})` : recordId}.`,
+    entityType: 'attendance',
+    entityId: recordId,
+    entityLabel: target ? `${target.employeeName} · ${target.date}` : recordId,
+    httpMethod: 'DELETE',
+    endpoint: `/api/attendance/${recordId}`,
+  });
   void deleteBrowserSupabaseRow('attendance_records', recordId);
   if (target) {
     void (async () => {
@@ -3588,6 +3691,18 @@ export async function clientBulkMarkScheduledOffDays(
     createdCount += 1;
   }
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'absensi',
+    action: 'attendance_bulk_off_days',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Menandai libur terjadwal otomatis tanggal ${date} untuk ${createdCount} karyawan.`,
+    entityType: 'attendance',
+    entityLabel: date,
+    httpMethod: 'POST',
+    endpoint: '/api/attendance/bulk-off-days',
+    metadata: { date, createdCount },
+  });
   return { createdCount };
 }
 
@@ -3631,6 +3746,18 @@ export async function clientCreateLateSettlement(payload: {
   };
   db.lateSettlements.push(settlement);
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'absensi',
+    action: 'late_settlement_created',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Mencatat penyelesaian terlambat ${settlement.employeeName} (${settlement.minutesSettled} menit · ${settlement.method}).`,
+    entityType: 'late_settlement',
+    entityId: settlement.id,
+    entityLabel: settlement.employeeName,
+    httpMethod: 'POST',
+    endpoint: '/api/late-settlements',
+  });
   return settlement;
 }
 
@@ -3638,8 +3765,21 @@ export async function clientDeleteLateSettlement(settlementId: string): Promise<
   await ensureClientHydratedOnce();
   assertAttendanceAdminSession();
   const db = readAttendanceDbSync();
+  const target = db.lateSettlements.find((s) => s.id === settlementId);
   db.lateSettlements = db.lateSettlements.filter((s) => s.id !== settlementId);
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'absensi',
+    action: 'late_settlement_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus penyelesaian terlambat ${target ? target.employeeName : settlementId}.`,
+    entityType: 'late_settlement',
+    entityId: settlementId,
+    entityLabel: target?.employeeName || settlementId,
+    httpMethod: 'DELETE',
+    endpoint: `/api/late-settlements/${settlementId}`,
+  });
   void deleteBrowserSupabaseRow('late_settlements', settlementId);
 }
 
@@ -3802,6 +3942,18 @@ export async function clientCreateWarningLetter(
   const letter = normalizeWarningLetterClientInput(payload);
   db.warningLetters = [letter, ...(db.warningLetters || [])];
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'surat_peringatan',
+    action: 'warning_letter_created',
+    actionKind: 'create',
+    severity: 'warning',
+    summary: `Membuat ${letter.level} (${letter.letterNumber}) untuk ${letter.employeeName}.`,
+    entityType: 'warning_letter',
+    entityId: letter.id,
+    entityLabel: `${letter.letterNumber} · ${letter.employeeName}`,
+    httpMethod: 'POST',
+    endpoint: '/api/warning-letters',
+  });
   return letter;
 }
 
@@ -3821,6 +3973,18 @@ export async function clientUpdateWarningLetter(
   list[idx] = updated;
   db.warningLetters = list;
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'surat_peringatan',
+    action: 'warning_letter_updated',
+    actionKind: 'update',
+    severity: 'info',
+    summary: `Memperbarui ${updated.level} (${updated.letterNumber}) milik ${updated.employeeName}.`,
+    entityType: 'warning_letter',
+    entityId: updated.id,
+    entityLabel: `${updated.letterNumber} · ${updated.employeeName}`,
+    httpMethod: 'PUT',
+    endpoint: `/api/warning-letters/${letterId}`,
+  });
   return updated;
 }
 
@@ -3828,12 +3992,86 @@ export async function clientDeleteWarningLetter(letterId: string): Promise<void>
   await ensureClientHydratedOnce();
   assertAttendanceAdminSession();
   const db = readAttendanceDbSync();
+  const target = (db.warningLetters || []).find((w) => w.id === letterId);
   db.warningLetters = (db.warningLetters || []).filter((w) => w.id !== letterId);
   writeAttendanceDbSync(db);
+  appendClientActivityLog({
+    category: 'surat_peringatan',
+    action: 'warning_letter_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus arsip ${target ? `${target.level} (${target.letterNumber}) · ${target.employeeName}` : letterId}.`,
+    entityType: 'warning_letter',
+    entityId: letterId,
+    entityLabel: target ? target.letterNumber : letterId,
+    httpMethod: 'DELETE',
+    endpoint: `/api/warning-letters/${letterId}`,
+  });
   void deleteBrowserSupabaseRow('warning_letters', letterId);
 }
 
 const CLIENT_MAX_ACTIVITY_LOGS = 3000;
+const CLIENT_ACTIVITY_SUPABASE_ROW_ID = 'activity_logs_v1';
+let clientActivitySyncTimer: number | null = null;
+
+function readActivityLogsClearedBeforeIso(): string {
+  const raw = readStorageItem(LS_ACTIVITY_CLEARED_BEFORE_KEY);
+  return raw && /^\d{4}-\d{2}-\d{2}T/.test(raw) ? raw : '';
+}
+
+function writeActivityLogsClearedBeforeIso(iso: string): void {
+  writeStorageItem(LS_ACTIVITY_CLEARED_BEFORE_KEY, iso || '');
+}
+
+function inferClientActionKind(
+  explicitKind: ActivityLogActionKind | undefined,
+  action: string,
+  category: ActivityLogCategory,
+  httpMethod?: string
+): ActivityLogActionKind {
+  if (explicitKind) return explicitKind;
+  const a = String(action || '').toLowerCase();
+  const m = String(httpMethod || '').toUpperCase();
+  if (category === 'autentikasi' || a.includes('unlock') || a.includes('lock') || a.includes('pin')) {
+    return 'auth';
+  }
+  if (a.startsWith('print_') || a.includes('print')) return 'print';
+  if (category === 'ekspor_cetak' || a.includes('export') || a.includes('backup_exported') || a.includes('downloaded')) {
+    return 'export';
+  }
+  if (a.includes('navigation') || a.includes('viewed') || a.includes('opened')) return 'view';
+  if (m === 'DELETE' || a.includes('delete') || a.includes('revoke') || a.includes('terminate') || a.includes('cancel') || a.includes('reset') || a.includes('clear')) {
+    return 'delete';
+  }
+  if (m === 'PUT' || m === 'PATCH' || a.includes('update') || a.includes('change') || a.includes('edit') || a.includes('save') || a.includes('redeem')) {
+    return 'update';
+  }
+  if (m === 'POST' || a.includes('create') || a.includes('add') || a.includes('pay_') || a.includes('issue') || a.includes('bulk')) {
+    return 'create';
+  }
+  return 'system';
+}
+
+function inferClientLocationFromEndpoint(endpoint?: string): string {
+  const ep = String(endpoint || '').toLowerCase();
+  if (!ep) return getClientAuditLocation();
+  if (ep.includes('/superuser')) return 'Kelola Kunci & Kontak Developer';
+  if (ep.includes('/activation-orders') || ep.includes('/feature-vouchers')) return 'Modal Aktivasi & Pembelian Kode';
+  if (ep.includes('/activity-logs')) return 'Log Aktivitas Superuser';
+  if (ep.includes('/appearance')) return 'Modal Tema & Gaya Font Global';
+  if (ep.includes('/warning-letters')) return 'Surat Peringatan (SP)';
+  if (ep.includes('/late-settlements')) return 'Rekap & Penyelesaian Terlambat';
+  if (ep.includes('/attendance')) return 'Matriks Daftar Hadir';
+  if (ep.includes('/employees')) return 'Manajemen Karyawan & Jadwal';
+  if (ep.includes('/payroll')) return 'Rekap Gaji & Penggajian';
+  if (ep.includes('/finance')) return 'Keuangan & Buku Kas';
+  if (ep.includes('/database')) return 'Pengaturan Database';
+  if (ep.includes('/admin-mode')) return 'Modal Otorisasi PIN';
+  if (ep.includes('/settings') || ep.includes('/backup') || ep.includes('/restore') || ep.includes('/reset-data')) {
+    return 'Pengaturan Sistem';
+  }
+  return getClientAuditLocation();
+}
 
 function readClientActivityLogsSync(): ActivityLogEntry[] {
   const raw = readStorageItem(LS_ACTIVITY_LOGS_KEY);
@@ -3848,12 +4086,140 @@ function readClientActivityLogsSync(): ActivityLogEntry[] {
   return [];
 }
 
-function writeClientActivityLogsSync(logs: ActivityLogEntry[]): void {
+function mergeClientActivityLogLists(
+  localLogs: ActivityLogEntry[],
+  remoteLogs: ActivityLogEntry[],
+  clearedBeforeIso: string
+): ActivityLogEntry[] {
+  const map = new Map<string, ActivityLogEntry>();
+  const cutoffMs = clearedBeforeIso ? Date.parse(clearedBeforeIso) : 0;
+  for (const list of [remoteLogs, localLogs]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || !item.id || !item.timestamp) continue;
+      if (cutoffMs && item.action !== 'clear_activity_logs') {
+        const ts = Date.parse(item.timestamp);
+        if (Number.isFinite(ts) && ts < cutoffMs) continue;
+      }
+      const existing = map.get(item.id);
+      if (!existing || (item.timestamp || '') >= (existing.timestamp || '')) {
+        map.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''))
+    .slice(0, CLIENT_MAX_ACTIVITY_LOGS);
+}
+
+function compactClientLogsForSupabase(logs: ActivityLogEntry[]): ActivityLogEntry[] {
+  return logs.slice(0, 1200).map((item) => {
+    const copy = { ...item };
+    delete copy.beforeSnapshot;
+    delete copy.afterSnapshot;
+    return copy;
+  });
+}
+
+async function syncActivityLogsToSupabaseBrowser(logs?: ActivityLogEntry[]): Promise<void> {
+  const sb = getBrowserSupabaseClient();
+  if (!sb) return;
+  const targetLogs = compactClientLogsForSupabase(logs || readClientActivityLogsSync());
+  const clearedBeforeIso = readActivityLogsClearedBeforeIso();
+  const nowIso = new Date().toISOString();
+  try {
+    await upsertBrowserSupabase(sb, 'app_settings', [
+      {
+        id: CLIENT_ACTIVITY_SUPABASE_ROW_ID,
+        company_name: 'ACTIVITY_LOGS_V1',
+        company_subtitle: 'SYSTEM_ACTIVITY_LOGS',
+        late_deduction_per_minute: 0,
+        shifts: [],
+        company_profile: {
+          version: 1,
+          updatedAt: nowIso,
+          clearedBeforeIso,
+          logs: targetLogs,
+        },
+        updated_at: nowIso,
+      },
+    ]);
+  } catch {
+    // non-blocking remote sync
+  }
+}
+
+function queueClientActivityLogsSyncToSupabase(): void {
+  if (typeof window === 'undefined') return;
+  if (clientActivitySyncTimer) {
+    window.clearTimeout(clientActivitySyncTimer);
+  }
+  clientActivitySyncTimer = window.setTimeout(() => {
+    clientActivitySyncTimer = null;
+    void syncActivityLogsToSupabaseBrowser();
+  }, 550);
+}
+
+async function pullActivityLogsFromSupabaseBrowser(notifyOnChange = false): Promise<boolean> {
+  const sb = getBrowserSupabaseClient();
+  if (!sb) return false;
+  try {
+    const { data, error } = await sb
+      .from('app_settings')
+      .select('id, company_profile, updated_at')
+      .eq('id', CLIENT_ACTIVITY_SUPABASE_ROW_ID)
+      .limit(1);
+    if (error || !data || data.length === 0) return false;
+    const raw = (data[0] as Record<string, unknown>).company_profile as
+      | { logs?: ActivityLogEntry[]; clearedBeforeIso?: string }
+      | undefined;
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.logs)) return false;
+
+    const remoteCleared =
+      typeof raw.clearedBeforeIso === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(raw.clearedBeforeIso)
+        ? raw.clearedBeforeIso
+        : '';
+    const localCleared = readActivityLogsClearedBeforeIso();
+    const effectiveCleared =
+      remoteCleared && (!localCleared || remoteCleared > localCleared)
+        ? remoteCleared
+        : localCleared;
+    if (effectiveCleared !== localCleared) {
+      writeActivityLogsClearedBeforeIso(effectiveCleared);
+    }
+
+    const localLogs = readClientActivityLogsSync();
+    const merged = mergeClientActivityLogLists(localLogs, raw.logs, effectiveCleared);
+    const prevTop = localLogs[0]?.id || '';
+    const nextTop = merged[0]?.id || '';
+    const changed = merged.length !== localLogs.length || prevTop !== nextTop;
+    if (changed) {
+      writeStorageItem(
+        LS_ACTIVITY_LOGS_KEY,
+        JSON.stringify(merged.slice(0, CLIENT_MAX_ACTIVITY_LOGS))
+      );
+      if (notifyOnChange) {
+        notifyScopeRefresh('activity', 'supabase');
+      }
+    }
+    return changed;
+  } catch {
+    return false;
+  }
+}
+
+function writeClientActivityLogsSync(
+  logs: ActivityLogEntry[],
+  opts?: { skipRemoteSync?: boolean }
+): void {
   writeStorageItem(
     LS_ACTIVITY_LOGS_KEY,
     JSON.stringify(logs.slice(0, CLIENT_MAX_ACTIVITY_LOGS))
   );
   notifyScopeRefresh('activity');
+  if (!opts?.skipRemoteSync) {
+    queueClientActivityLogsSyncToSupabase();
+  }
 }
 
 function resolveClientActorContext(
@@ -3924,10 +4290,27 @@ function appendClientActivityLog(
     ipAddress?: string;
     userAgent?: string;
     deviceSummary?: string;
+    actionKind?: ActivityLogActionKind;
+    deviceType?: ActivityLogDeviceType;
+    osName?: string;
+    browserName?: string;
+    appMode?: ActivityLogAppMode;
+    screenResolution?: string;
+    locationContext?: string;
   }
 ): ActivityLogEntry {
   const ctx = resolveClientActorContext();
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : 'Browser Client';
+  const meta = detectClientAuditMeta();
+  const resolvedKind = inferClientActionKind(
+    entry.actionKind,
+    entry.action,
+    entry.category,
+    entry.httpMethod
+  );
+  const resolvedLocation =
+    (entry.locationContext && entry.locationContext.trim()) ||
+    inferClientLocationFromEndpoint(entry.endpoint);
+
   const full: ActivityLogEntry = {
     id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     timestamp: new Date().toISOString(),
@@ -3936,6 +4319,7 @@ function appendClientActivityLog(
     authMethod: entry.authMethod || ctx.authMethod,
     category: entry.category,
     action: entry.action,
+    actionKind: resolvedKind,
     severity: entry.severity || 'info',
     summary: String(entry.summary || '').slice(0, 320),
     entityType: entry.entityType,
@@ -3944,9 +4328,15 @@ function appendClientActivityLog(
     financeWorkspaceId: entry.financeWorkspaceId ?? ctx.financeWorkspaceId,
     httpMethod: entry.httpMethod,
     endpoint: entry.endpoint,
+    locationContext: resolvedLocation,
     ipAddress: entry.ipAddress || 'local-browser',
-    userAgent: entry.userAgent || ua,
-    deviceSummary: entry.deviceSummary || ua.slice(0, 120),
+    userAgent: entry.userAgent || meta.userAgent,
+    deviceSummary: entry.deviceSummary || meta.deviceSummary,
+    deviceType: entry.deviceType || meta.deviceType,
+    osName: entry.osName || meta.osName,
+    browserName: entry.browserName || meta.browserName,
+    appMode: entry.appMode || meta.appMode,
+    screenResolution: entry.screenResolution || meta.screenResolution,
     changes: entry.changes,
     metadata: entry.metadata,
   };
@@ -4138,6 +4528,16 @@ export async function clientGetBackupPayload(): Promise<Record<string, unknown>>
   await ensureClientHydratedOnce();
   assertAttendanceAdminSession();
   const db = readAttendanceDbSync();
+  appendClientActivityLog({
+    category: 'backup_reset',
+    action: 'attendance_backup_exported',
+    actionKind: 'export',
+    severity: 'info',
+    summary: `Mengunduh backup JSON absensi & karyawan (${db.employees.length} karyawan, ${db.attendanceRecords.length} log).`,
+    entityType: 'backup',
+    httpMethod: 'GET',
+    endpoint: '/api/backup',
+  });
   return {
     app: 'KaryaPresensi',
     version: 2,
@@ -4940,10 +5340,32 @@ export async function clientUnlockPayrollWithPin(
   await ensureClientHydratedOnce();
   assertClientPinNotLocked('payroll_unlock');
   if (!(await verifyFinancePinHash(pin))) {
+    appendClientActivityLog({
+      actorRole: 'biasa',
+      actorLabel: 'Percobaan Login Gagal',
+      authMethod: 'PIN Penggajian',
+      category: 'autentikasi',
+      action: 'payroll_unlock_failed',
+      actionKind: 'auth',
+      severity: 'warning',
+      summary: 'Percobaan membuka Rekap Gaji gagal (PIN salah).',
+      httpMethod: 'POST',
+      endpoint: '/api/payroll/unlock',
+    });
     throwClientPinFailure('payroll_unlock', 'PIN tidak valid. Gunakan PIN Admin Keuangan.');
   }
   clearClientPinAttempts('payroll_unlock');
-  return issueClientSession('payroll', 'kp_payroll');
+  const sess = issueClientSession('payroll', 'kp_payroll');
+  appendClientActivityLog({
+    category: 'autentikasi',
+    action: 'payroll_unlock_success',
+    actionKind: 'auth',
+    severity: 'info',
+    summary: 'Sesi Rekap Gaji dibuka menggunakan PIN Penggajian.',
+    httpMethod: 'POST',
+    endpoint: '/api/payroll/unlock',
+  });
+  return sess;
 }
 
 export async function clientUnlockPayrollFromAdmin(
@@ -4951,11 +5373,30 @@ export async function clientUnlockPayrollFromAdmin(
 ): Promise<{ token: string; expiresAt: number }> {
   await ensureClientHydratedOnce();
   assertAdminSession(adminToken);
-  return issueClientSession('payroll', 'kp_payroll');
+  const sess = issueClientSession('payroll', 'kp_payroll');
+  appendClientActivityLog({
+    category: 'autentikasi',
+    action: 'payroll_unlock_from_admin',
+    actionKind: 'auth',
+    severity: 'info',
+    summary: 'Sesi Rekap Gaji dibuka dari sesi Mode Admin.',
+    httpMethod: 'POST',
+    endpoint: '/api/payroll/unlock-from-admin',
+  });
+  return sess;
 }
 
 export async function clientLockPayrollSession(token: string): Promise<void> {
   revokeClientSession('payroll', token);
+  appendClientActivityLog({
+    category: 'autentikasi',
+    action: 'payroll_locked',
+    actionKind: 'auth',
+    severity: 'info',
+    summary: 'Sesi Rekap Gaji dikunci kembali.',
+    httpMethod: 'POST',
+    endpoint: '/api/payroll/lock',
+  });
 }
 
 function assertPayrollSession(token: string): void {
@@ -4982,6 +5423,16 @@ export async function clientUpdatePayrollSettings(
   const payDb = readPayrollDbSync();
   payDb.settings = normalizePayrollSettings({ ...payDb.settings, ...payload });
   writePayrollDbSync(payDb);
+  appendClientActivityLog({
+    category: 'penggajian',
+    action: 'payroll_settings_updated',
+    actionKind: 'update',
+    severity: 'info',
+    summary: `Memperbarui aturan penggajian global (Lembur Rp ${payDb.settings.defaultOvertimeHourlyRate.toLocaleString('id-ID')}/jam, Tgl Gajian ${payDb.settings.paydayDayOfMonth}).`,
+    entityType: 'payroll_settings',
+    httpMethod: 'PUT',
+    endpoint: '/api/payroll/settings',
+  });
   return payDb.settings;
 }
 
@@ -5068,6 +5519,18 @@ export async function clientSaveEmployeeSalaryProfile(
   if (idx >= 0) payDb.profiles[idx] = nextProfile;
   else payDb.profiles.push(nextProfile);
   writePayrollDbSync(payDb);
+  appendClientActivityLog({
+    category: 'penggajian',
+    action: 'payroll_profile_saved',
+    actionKind: 'update',
+    severity: 'info',
+    summary: `Menyimpan profil gaji ${emp.name} (Gaji Pokok Rp ${nextProfile.baseSalary.toLocaleString('id-ID')}).`,
+    entityType: 'payroll_profile',
+    entityId: emp.id,
+    entityLabel: emp.name,
+    httpMethod: 'PUT',
+    endpoint: `/api/payroll/profiles/${employeeId}`,
+  });
   return nextProfile;
 }
 
@@ -5106,6 +5569,18 @@ export async function clientCreatePayrollAdjustment(
   };
   payDb.adjustments.push(adj);
   writePayrollDbSync(payDb);
+  appendClientActivityLog({
+    category: 'penggajian',
+    action: 'payroll_adjustment_created',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Menambah ${adj.type} gaji ${adj.employeeName}: "${adj.title}" (Rp ${adj.amount.toLocaleString('id-ID')}).`,
+    entityType: 'payroll_adjustment',
+    entityId: adj.id,
+    entityLabel: `${adj.employeeName} · ${adj.title}`,
+    httpMethod: 'POST',
+    endpoint: '/api/payroll/adjustments',
+  });
   return adj;
 }
 
@@ -5115,8 +5590,21 @@ export async function clientDeletePayrollAdjustment(
 ): Promise<void> {
   assertPayrollSession(token);
   const payDb = readPayrollDbSync();
+  const target = payDb.adjustments.find((a) => a.id === adjustmentId);
   payDb.adjustments = payDb.adjustments.filter((a) => a.id !== adjustmentId);
   writePayrollDbSync(payDb);
+  appendClientActivityLog({
+    category: 'penggajian',
+    action: 'payroll_adjustment_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus penyesuaian gaji ${target ? `${target.employeeName} (${target.title})` : adjustmentId}.`,
+    entityType: 'payroll_adjustment',
+    entityId: adjustmentId,
+    entityLabel: target?.title || adjustmentId,
+    httpMethod: 'DELETE',
+    endpoint: `/api/payroll/adjustments/${adjustmentId}`,
+  });
   void deleteBrowserSupabaseRow('payroll_adjustments', adjustmentId);
 }
 
@@ -5209,14 +5697,39 @@ export async function clientCreateSalaryRaise(
     else payDb.profiles.push(updatedProfile);
   }
   writePayrollDbSync(payDb);
+  appendClientActivityLog({
+    category: 'penggajian',
+    action: 'salary_raise_created',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Mencatat kenaikan gaji ${raiseRecord.employeeName} efektif ${raiseRecord.effectiveMonth} (Gaji Pokok Rp ${raiseRecord.newBaseSalary.toLocaleString('id-ID')}).`,
+    entityType: 'salary_raise',
+    entityId: raiseRecord.id,
+    entityLabel: raiseRecord.employeeName,
+    httpMethod: 'POST',
+    endpoint: '/api/payroll/raises',
+  });
   return raiseRecord;
 }
 
 export async function clientDeleteSalaryRaise(token: string, raiseId: string): Promise<void> {
   assertPayrollSession(token);
   const payDb = readPayrollDbSync();
+  const target = payDb.salaryRaises.find((r) => r.id === raiseId);
   payDb.salaryRaises = payDb.salaryRaises.filter((r) => r.id !== raiseId);
   writePayrollDbSync(payDb);
+  appendClientActivityLog({
+    category: 'penggajian',
+    action: 'salary_raise_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus riwayat kenaikan gaji ${target ? target.employeeName : raiseId}.`,
+    entityType: 'salary_raise',
+    entityId: raiseId,
+    entityLabel: target?.employeeName || raiseId,
+    httpMethod: 'DELETE',
+    endpoint: `/api/payroll/raises/${raiseId}`,
+  });
   void deleteBrowserSupabaseRow('payroll_raises', raiseId);
 }
 
@@ -5243,6 +5756,17 @@ export async function clientUpdatePayrollMonthlyStatus(
   if (idx >= 0) payDb.statuses[idx] = nextItem;
   else payDb.statuses.push(nextItem);
   writePayrollDbSync(payDb);
+  appendClientActivityLog({
+    category: 'penggajian',
+    action: 'payroll_status_updated',
+    actionKind: 'update',
+    severity: 'info',
+    summary: `Mengubah status slip gaji periode ${ym} (${payload.employeeId}) menjadi ${payload.status}.`,
+    entityType: 'payroll_status',
+    entityId: id,
+    httpMethod: 'PUT',
+    endpoint: '/api/payroll/status',
+  });
   return nextItem;
 }
 
@@ -5251,6 +5775,16 @@ export async function clientGetPayrollBackupPayload(
 ): Promise<Record<string, unknown>> {
   assertPayrollSession(token);
   const payDb = readPayrollDbSync();
+  appendClientActivityLog({
+    category: 'backup_reset',
+    action: 'payroll_backup_exported',
+    actionKind: 'export',
+    severity: 'info',
+    summary: `Mengunduh backup JSON penggajian (${payDb.profiles.length} profil gaji).`,
+    entityType: 'backup',
+    httpMethod: 'GET',
+    endpoint: '/api/payroll/backup',
+  });
   return {
     app: 'KaryaPresensi-Payroll',
     version: 1,
@@ -5276,6 +5810,16 @@ export async function clientRestorePayrollBackup(
     statuses: Array.isArray(body.statuses) ? body.statuses : [],
   };
   writePayrollDbSync(restored);
+  appendClientActivityLog({
+    category: 'backup_reset',
+    action: 'payroll_backup_restored',
+    actionKind: 'update',
+    severity: 'warning',
+    summary: `Merestore backup penggajian (${restored.profiles.length} profil, ${restored.adjustments.length} penyesuaian).`,
+    entityType: 'backup',
+    httpMethod: 'POST',
+    endpoint: '/api/payroll/restore',
+  });
   return restored;
 }
 
@@ -7395,6 +7939,7 @@ export async function clientFetchActivityLogs(
   filter: ActivityLogFilter = {}
 ): Promise<ActivityLogListResponse> {
   assertSuperuserSessionToken(token);
+  await pullActivityLogsFromSupabaseBrowser(false);
   const allLogs = readClientActivityLogsSync();
 
   const todayStr = formatDateLocal(new Date());
@@ -7404,6 +7949,11 @@ export async function clientFetchActivityLogs(
   let warningCount = 0;
   let authFailedCount = 0;
   let financeActionCount = 0;
+  let createCount = 0;
+  let updateCount = 0;
+  let deleteCount = 0;
+  const deviceSet = new Set<string>();
+  const ipSet = new Set<string>();
 
   for (const log of allLogs) {
     byCategory[log.category] = (byCategory[log.category] || 0) + 1;
@@ -7412,16 +7962,32 @@ export async function clientFetchActivityLogs(
     else if (log.severity === 'warning') warningCount += 1;
     if (
       log.category === 'autentikasi' &&
-      (log.action.includes('failed') || log.action.includes('forbidden') || log.severity === 'critical')
+      (log.action.includes('failed') ||
+        log.action.includes('forbidden') ||
+        log.action.includes('denied') ||
+        log.severity === 'critical')
     ) {
       authFailedCount += 1;
     }
     if (log.category === 'keuangan') financeActionCount += 1;
+    const kind = inferClientActionKind(log.actionKind, log.action, log.category, log.httpMethod);
+    if (kind === 'create') createCount += 1;
+    else if (kind === 'update') updateCount += 1;
+    else if (kind === 'delete') deleteCount += 1;
+    if (log.deviceSummary) deviceSet.add(log.deviceSummary);
+    if (log.ipAddress && log.ipAddress !== 'unknown' && log.ipAddress !== 'server-internal') {
+      ipSet.add(log.ipAddress);
+    }
   }
 
   let filtered = allLogs;
   if (filter.category && filter.category !== 'all') {
     filtered = filtered.filter((l) => l.category === filter.category);
+  }
+  if (filter.actionKind && filter.actionKind !== 'all') {
+    filtered = filtered.filter(
+      (l) => inferClientActionKind(l.actionKind, l.action, l.category, l.httpMethod) === filter.actionKind
+    );
   }
   if (filter.severity && filter.severity !== 'all') {
     filtered = filtered.filter((l) => l.severity === filter.severity);
@@ -7446,7 +8012,12 @@ export async function clientFetchActivityLogs(
         l.action.toLowerCase().includes(q) ||
         l.actorLabel.toLowerCase().includes(q) ||
         (l.entityLabel || '').toLowerCase().includes(q) ||
-        (l.endpoint || '').toLowerCase().includes(q)
+        (l.endpoint || '').toLowerCase().includes(q) ||
+        (l.ipAddress || '').toLowerCase().includes(q) ||
+        (l.deviceSummary || '').toLowerCase().includes(q) ||
+        (l.locationContext || '').toLowerCase().includes(q) ||
+        (l.osName || '').toLowerCase().includes(q) ||
+        (l.browserName || '').toLowerCase().includes(q)
     );
   }
 
@@ -7464,6 +8035,11 @@ export async function clientFetchActivityLogs(
       warningCount,
       authFailedCount,
       financeActionCount,
+      createCount,
+      updateCount,
+      deleteCount,
+      uniqueDevices: deviceSet.size,
+      uniqueIps: ipSet.size,
       byCategory,
     },
   };
@@ -7479,31 +8055,45 @@ export async function clientClearActivityLogs(
   }
   const prev = readClientActivityLogsSync();
   const clearedCount = prev.length;
-  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : 'Browser Client';
+  const nowIso = new Date().toISOString();
+  writeActivityLogsClearedBeforeIso(nowIso);
+  const meta = detectClientAuditMeta();
   const marker: ActivityLogEntry = {
     id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    timestamp: new Date().toISOString(),
+    timestamp: nowIso,
     actorRole: 'superuser',
     actorLabel: 'Superuser',
     authMethod: 'PIN Superuser',
     category: 'backup_reset',
     action: 'clear_activity_logs',
+    actionKind: 'delete',
     severity: 'critical',
     summary: `Membersihkan ${clearedCount} entri log aktivitas sebelumnya`,
     entityType: 'activity_logs',
     httpMethod: 'DELETE',
     endpoint: '/api/activity-logs',
+    locationContext: 'Log Aktivitas Superuser',
     ipAddress: 'local-browser',
-    userAgent: ua,
-    deviceSummary: ua.slice(0, 120),
+    userAgent: meta.userAgent,
+    deviceSummary: meta.deviceSummary,
+    deviceType: meta.deviceType,
+    osName: meta.osName,
+    browserName: meta.browserName,
+    appMode: meta.appMode,
+    screenResolution: meta.screenResolution,
   };
-  writeClientActivityLogsSync([marker]);
+  writeClientActivityLogsSync([marker], { skipRemoteSync: true });
+  await syncActivityLogsToSupabaseBrowser([marker]);
   return { ok: true, clearedCount };
 }
 
-export async function clientRecordExportPrintActivity(payload: {
+export async function clientRecordActivity(payload: {
   action: string;
   summary: string;
+  category?: ActivityLogCategory;
+  actionKind?: ActivityLogActionKind;
+  severity?: ActivityLogSeverity;
+  locationContext?: string;
   entityType?: string;
   entityId?: string;
   entityLabel?: string;
@@ -7513,14 +8103,29 @@ export async function clientRecordExportPrintActivity(payload: {
   financeToken?: string;
 }): Promise<void> {
   const ctx = resolveClientActorContext(payload.attendanceToken, payload.financeToken);
+  const inferredCat: ActivityLogCategory =
+    payload.category ||
+    (payload.action === 'client_theme_changed' ||
+    payload.action === 'client_font_changed'
+      ? 'pengaturan'
+      : payload.action === 'client_feature_gate_blocked'
+        ? 'autentikasi'
+        : payload.action === 'client_backup_downloaded'
+          ? 'backup_reset'
+          : payload.action === 'client_navigation_view' || payload.action === 'client_modal_opened'
+            ? 'pengaturan'
+            : 'ekspor_cetak');
   appendClientActivityLog({
     actorRole: ctx.actorRole,
     actorLabel: ctx.actorLabel,
     authMethod: ctx.authMethod,
     financeWorkspaceId: payload.financeWorkspaceId ?? ctx.financeWorkspaceId,
-    category: 'ekspor_cetak',
+    category: inferredCat,
     action: payload.action,
-    severity: 'info',
+    actionKind: payload.actionKind,
+    severity:
+      payload.severity || (payload.action === 'client_feature_gate_blocked' ? 'warning' : 'info'),
+    locationContext: payload.locationContext,
     summary: payload.summary,
     entityType: payload.entityType,
     entityId: payload.entityId,
@@ -7528,6 +8133,26 @@ export async function clientRecordExportPrintActivity(payload: {
     httpMethod: 'POST',
     endpoint: '/api/activity-logs',
     metadata: payload.metadata,
+  });
+}
+
+export async function clientRecordExportPrintActivity(payload: {
+  action: string;
+  summary: string;
+  entityType?: string;
+  entityId?: string;
+  entityLabel?: string;
+  financeWorkspaceId?: FinanceWorkspaceId;
+  locationContext?: string;
+  metadata?: Record<string, unknown>;
+  attendanceToken?: string;
+  financeToken?: string;
+}): Promise<void> {
+  return clientRecordActivity({
+    ...payload,
+    category: 'ekspor_cetak',
+    actionKind: payload.action.startsWith('print_') ? 'print' : 'export',
+    severity: 'info',
   });
 }
 
@@ -8046,6 +8671,21 @@ export async function clientUpsertActivationPricingPlan(
     pricingPlans: nextPlans,
     updatedAt: nowIso,
   });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: existingIdx !== -1 ? 'superuser_pricing_plan_updated' : 'superuser_pricing_plan_created',
+    actionKind: existingIdx !== -1 ? 'update' : 'create',
+    severity: 'info',
+    summary: `${existingIdx !== -1 ? 'Memperbarui' : 'Membuat'} paket aktivasi "${normalized.name}" (${formatIdrCurrency(normalized.basePrice)}).`,
+    entityType: 'pricing_plan',
+    entityId: normalized.id,
+    entityLabel: normalized.name,
+    httpMethod: 'POST',
+    endpoint: '/api/superuser/pricing-plans',
+  });
   return { ok: true, plan: normalized, pricingPlans: nextPlans, serverNow: nowIso };
 }
 
@@ -8055,11 +8695,26 @@ export async function clientDeleteActivationPricingPlan(
 ): Promise<{ ok: boolean; pricingPlans: ActivationPricingPlan[]; serverNow: string }> {
   assertSuperuserSessionToken(token);
   const store = readClientFeatureAccessStoreSync();
-  const exists = store.pricingPlans.some((p) => p.id === planId);
-  if (!exists) throw new HttpApiError(404, 'Paket harga aktivasi tidak ditemukan.');
+  const target = store.pricingPlans.find((p) => p.id === planId);
+  if (!target) throw new HttpApiError(404, 'Paket harga aktivasi tidak ditemukan.');
   const nextPlans = store.pricingPlans.filter((p) => p.id !== planId);
   const nowIso = new Date().toISOString();
   writeClientFeatureAccessStoreSync({ ...store, pricingPlans: nextPlans, updatedAt: nowIso });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: 'superuser_pricing_plan_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus paket aktivasi "${target.name}".`,
+    entityType: 'pricing_plan',
+    entityId: planId,
+    entityLabel: target.name,
+    httpMethod: 'DELETE',
+    endpoint: `/api/superuser/pricing-plans/${planId}`,
+  });
   return { ok: true, pricingPlans: nextPlans, serverNow: nowIso };
 }
 
@@ -8100,6 +8755,21 @@ export async function clientUpsertActivationPromo(
     promos: nextPromos,
     updatedAt: nowIso,
   });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: existingIdx !== -1 ? 'superuser_promo_updated' : 'superuser_promo_created',
+    actionKind: existingIdx !== -1 ? 'update' : 'create',
+    severity: 'info',
+    summary: `${existingIdx !== -1 ? 'Memperbarui' : 'Membuat'} kode promo ${normalized.code} (${normalized.title}).`,
+    entityType: 'promo',
+    entityId: normalized.id,
+    entityLabel: normalized.code,
+    httpMethod: 'POST',
+    endpoint: '/api/superuser/promos',
+  });
   return { ok: true, promo: normalized, promos: nextPromos, serverNow: nowIso };
 }
 
@@ -8109,12 +8779,28 @@ export async function clientDeleteActivationPromo(
 ): Promise<{ ok: boolean; promos: ActivationPromo[]; serverNow: string }> {
   assertSuperuserSessionToken(token);
   const store = readClientFeatureAccessStoreSync();
-  if (!store.promos.some((p) => p.id === promoId)) {
+  const target = store.promos.find((p) => p.id === promoId);
+  if (!target) {
     throw new HttpApiError(404, 'Kode promo tidak ditemukan.');
   }
   const nextPromos = store.promos.filter((p) => p.id !== promoId);
   const nowIso = new Date().toISOString();
   writeClientFeatureAccessStoreSync({ ...store, promos: nextPromos, updatedAt: nowIso });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: 'superuser_promo_deleted',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghapus kode promo ${target.code}.`,
+    entityType: 'promo',
+    entityId: promoId,
+    entityLabel: target.code,
+    httpMethod: 'DELETE',
+    endpoint: `/api/superuser/promos/${promoId}`,
+  });
   return { ok: true, promos: nextPromos, serverNow: nowIso };
 }
 
@@ -8288,6 +8974,21 @@ export async function clientIssueVoucherForActivationOrder(
     purchaseOrders: nextOrders,
     updatedAt: nowIso,
   });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: 'superuser_activation_order_issued',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Menerbitkan kode voucher ${voucher.code} untuk pesanan ${order.orderCode} (${order.buyerName}).`,
+    entityType: 'activation_order',
+    entityId: order.id,
+    entityLabel: `${order.orderCode} · ${voucher.code}`,
+    httpMethod: 'POST',
+    endpoint: `/api/superuser/activation-orders/${orderId}/issue-voucher`,
+  });
   return {
     ok: true,
     order: (({ claimToken: _ct, ...rest }) => rest)(nextOrder),
@@ -8435,6 +9136,21 @@ export async function clientCancelActivationPurchaseOrder(
     purchaseOrders: nextOrders,
     updatedAt: nowIso,
   });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: 'superuser_activation_order_cancelled',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Membatalkan pesanan aktivasi ${order.orderCode} (${order.buyerName}).`,
+    entityType: 'activation_order',
+    entityId: order.id,
+    entityLabel: order.orderCode,
+    httpMethod: 'POST',
+    endpoint: `/api/superuser/activation-orders/${orderId}/cancel`,
+  });
   return {
     ok: true,
     order: (({ claimToken: _ct, ...rest }) => rest)(nextOrder),
@@ -8542,6 +9258,19 @@ export async function clientCreateFeatureVouchers(
     vouchers: nextVouchers,
     updatedAt: nowIso,
   });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: 'superuser_vouchers_created',
+    actionKind: 'create',
+    severity: 'info',
+    summary: `Membuat ${created.length} kode voucher aktivasi (${payload.targetMode === 'all' ? 'Semua Fitur' : `${featureKeys.length} Fitur`}, ${formatVoucherDurationLabel(payload.durationUnit, durationValue)}).`,
+    entityType: 'feature_voucher',
+    httpMethod: 'POST',
+    endpoint: '/api/superuser/vouchers',
+  });
   return { created, vouchers: nextVouchers, serverNow: nowIso };
 }
 
@@ -8600,6 +9329,21 @@ export async function clientRevokeFeatureVoucher(
     vouchers: nextVouchers,
     activeUnlocks: nextUnlocks,
     updatedAt: nowIso,
+  });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: 'superuser_voucher_revoked',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Mematikan/mencabut voucher ${target.code} (${clearedRunning} akses berjalan dihentikan).`,
+    entityType: 'feature_voucher',
+    entityId: target.id,
+    entityLabel: target.code,
+    httpMethod: 'POST',
+    endpoint: `/api/superuser/vouchers/${voucherId}/revoke`,
   });
   return {
     ok: true,
@@ -8676,6 +9420,19 @@ export async function clientTerminateActiveUnlock(
     activeUnlocks: nextUnlocks,
     vouchers: nextVouchers,
     updatedAt: nowIso,
+  });
+  appendClientActivityLog({
+    actorRole: 'superuser',
+    actorLabel: 'Superuser',
+    authMethod: 'PIN Superuser',
+    category: 'pengaturan',
+    action: 'superuser_active_unlock_terminated',
+    actionKind: 'delete',
+    severity: 'warning',
+    summary: `Menghentikan paksa ${terminatedCount} sesi aktivasi fitur berjalan.`,
+    entityType: 'feature_unlock',
+    httpMethod: 'POST',
+    endpoint: '/api/superuser/active-unlocks/terminate',
   });
 
   return {
@@ -8791,6 +9548,20 @@ export async function clientRedeemFeatureVoucher(payload: {
     updatedAt: nowIso,
   };
   writeClientFeatureAccessStoreSync(updatedStore);
+  appendClientActivityLog({
+    category: 'pengaturan',
+    action: 'feature_voucher_redeemed',
+    actionKind: 'update',
+    severity: 'info',
+    summary: `Mengaktifkan voucher ${voucher.code} (${durationLabel}) untuk ${
+      voucher.targetMode === 'all' ? 'semua fitur' : `${voucher.featureKeys.length} fitur`
+    }.`,
+    entityType: 'feature_voucher',
+    entityId: voucher.id,
+    entityLabel: voucher.code,
+    httpMethod: 'POST',
+    endpoint: '/api/feature-vouchers/redeem',
+  });
   return {
     ok: true,
     redeemedVoucher,
