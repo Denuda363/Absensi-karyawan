@@ -88,7 +88,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'companyName', 'companySubtitle', 'lateDeductionPerMinute',
           'mealAllowancePerDay', 'shiftCount', 'shifts', 'companyProfile',
-          'matrixColors', 'activePeriodWarning', 'updatedAt'
+          'matrixColors', 'activePeriodWarning', 'appearance', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120
@@ -116,6 +116,23 @@ service cloud.firestore {
           && (!('developerEmail' in data.activePeriodWarning) || (data.activePeriodWarning.developerEmail is string && data.activePeriodWarning.developerEmail.size() <= 140))
           && (!('developerWhatsApp' in data.activePeriodWarning) || (data.activePeriodWarning.developerWhatsApp is string && data.activePeriodWarning.developerWhatsApp.size() <= 50))
           && (!('developerContactNote' in data.activePeriodWarning) || (data.activePeriodWarning.developerContactNote is string && data.activePeriodWarning.developerContactNote.size() <= 160))
+        ))
+        && (!('appearance' in data) || (
+          data.appearance is map
+          && data.appearance.keys().hasOnly([
+            'themeId', 'sidebarCurveMode', 'fontStyleId', 'fontSizePx', 'updatedAt'
+          ])
+          && (!('themeId' in data.appearance) || data.appearance.themeId in [
+            'executive-light', 'lumen-glass', 'emerald-aurora', 'royal-amethyst',
+            'sunset-amber', 'nordic-ice', 'sakura-rose', 'cyber-teal'
+          ])
+          && (!('sidebarCurveMode' in data.appearance) || data.appearance.sidebarCurveMode in ['standard', 'curved'])
+          && (!('fontStyleId' in data.appearance) || data.appearance.fontStyleId in [
+            'jakarta-dm', 'inter-clean', 'poppins-nunito', 'outfit-manrope',
+            'ibm-plex', 'space-grotesk', 'serif-editorial', 'system-native'
+          ])
+          && (!('fontSizePx' in data.appearance) || ((data.appearance.fontSizePx is int || data.appearance.fontSizePx is float) && data.appearance.fontSizePx >= 13 && data.appearance.fontSizePx <= 20))
+          && (!('updatedAt' in data.appearance) || (data.appearance.updatedAt is string && data.appearance.updatedAt.size() <= 64))
         ))
         && data.updatedAt is timestamp;
     }
@@ -578,7 +595,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'companyName', 'companySubtitle', 'lateDeductionPerMinute',
           'mealAllowancePerDay', 'shiftCount', 'shifts', 'companyProfile',
-          'matrixColors', 'activePeriodWarning', 'updatedAt'
+          'matrixColors', 'activePeriodWarning', 'appearance', 'updatedAt'
         ]);
       allow delete: if false;
     }

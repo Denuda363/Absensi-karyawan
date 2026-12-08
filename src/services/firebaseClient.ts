@@ -23,6 +23,7 @@ import {
   setDoc,
   Timestamp,
   Unsubscribe,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -1590,8 +1591,10 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     const snap = await getDocs(collection(db, 'financeAccounts'));
     financeAccounts = snap.docs.map((d) => {
       const x = d.data();
+      const id = String(x.id || d.id);
       return {
-        id: String(x.id || d.id),
+        id,
+        workspaceId: id.startsWith('ak2_') ? 'akun_2' : 'akun_1',
         name: String(x.name || ''),
         kind: x.kind === 'rekening' ? 'rekening' : 'cash',
         bankName: String(x.bankName || ''),
@@ -1610,8 +1613,10 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     const snap = await getDocs(collection(db, 'financeCategories'));
     financeCategories = snap.docs.map((d) => {
       const x = d.data();
+      const id = String(x.id || d.id);
       return {
-        id: String(x.id || d.id),
+        id,
+        workspaceId: id.startsWith('ak2_') ? 'akun_2' : 'akun_1',
         name: String(x.name || ''),
         type: x.type === 'pengeluaran' ? 'pengeluaran' : 'pendapatan',
         description: String(x.description || ''),
@@ -1627,8 +1632,10 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     const snap = await getDocs(collection(db, 'financeTransactions'));
     financeTransactions = snap.docs.map((d) => {
       const x = d.data();
+      const id = String(x.id || d.id);
       return {
-        id: String(x.id || d.id),
+        id,
+        workspaceId: id.startsWith('ak2_') ? 'akun_2' : 'akun_1',
         date: String(x.date || ''),
         type: x.type === 'pengeluaran' ? 'pengeluaran' : 'pendapatan',
         method: x.method === 'transfer' ? 'transfer' : 'cash',
@@ -1655,8 +1662,10 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
     const snap = await getDocs(collection(db, 'financeTransfers'));
     financeTransfers = snap.docs.map((d) => {
       const x = d.data();
+      const id = String(x.id || d.id);
       return {
-        id: String(x.id || d.id),
+        id,
+        workspaceId: id.startsWith('ak2_') ? 'akun_2' : 'akun_1',
         date: String(x.date || ''),
         fromAccountId: String(x.fromAccountId || ''),
         fromAccountName: String(x.fromAccountName || ''),
@@ -1799,19 +1808,35 @@ export async function syncAppSettingsToFirestore(settings: AppSettings): Promise
 }
 
 export async function syncAppearanceToFirestore(
-  appearance: AppSettings['appearance']
+  appearance: AppSettings['appearance'],
+  fallbackSettings?: AppSettings
 ): Promise<void> {
   if (!getVerifiedCurrentUser()) return;
   const path = 'appSettings/primary';
+  const ref = doc(db, 'appSettings', 'primary');
+  const normAppearance = normalizeAppAppearanceSettings(appearance);
   try {
-    await setDoc(
-      doc(db, 'appSettings', 'primary'),
-      {
-        appearance: normalizeAppAppearanceSettings(appearance),
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        appearance: normAppearance,
         updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      });
+    } else {
+      await setDoc(
+        ref,
+        buildAppSettingsDocData({
+          ...(fallbackSettings || {
+            companyName: 'KARYAPRESENSI',
+            companySubtitle: 'HRIS PERUSAHAAN',
+            lateDeductionPerMinute: 1000,
+            mealAllowancePerDay: 10000,
+            shifts: [],
+          }),
+          appearance: normAppearance,
+        })
+      );
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -2177,7 +2202,9 @@ export function subscribeFirestoreRealtime(
             {
               companyName: String(d.companyName || 'KARYAPRESENSI'),
               companySubtitle: String(d.companySubtitle || 'HRIS PERUSAHAAN'),
-              lateDeductionPerMinute: Number(d.lateDeductionPerMinute || 1000),
+              lateDeductionPerMinute: Number(d.lateDeductionPerMinute ?? 1000),
+              mealAllowancePerDay:
+                d.mealAllowancePerDay !== undefined ? Number(d.mealAllowancePerDay) : 10000,
               shifts: Array.isArray(d.shifts) ? (d.shifts as ShiftConfig[]) : [],
               companyProfile: d.companyProfile
                 ? (d.companyProfile as CompanyProfile)
