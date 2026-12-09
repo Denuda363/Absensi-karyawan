@@ -596,6 +596,31 @@ button:hover > .icon-3d-pedestal,
   }
 }
 
+@media screen {
+  .matrix-sticky-table-outer {
+    border-top: 1px solid #94a3b8;
+    border-left: 1px solid #94a3b8;
+  }
+
+  .matrix-sticky-table {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+
+  .matrix-sticky-table th.border,
+  .matrix-sticky-table td.border {
+    border-top-width: 0;
+    border-left-width: 0;
+    border-right-width: 1px;
+    border-bottom-width: 1px;
+  }
+
+  .matrix-sticky-table th.matrix-spacer-right.border,
+  .matrix-sticky-table td.matrix-spacer-right.border {
+    border-left-width: 1px;
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;

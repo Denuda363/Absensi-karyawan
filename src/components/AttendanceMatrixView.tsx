@@ -2532,10 +2532,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
               {/* Right Main Excel Matrix */}
               <div className="flex-1 min-w-0 w-full">
                 <div className="md:hidden mb-1.5 flex items-center justify-between text-[11px] text-slate-500 no-print">
-                  <span>Geser tabel ke kiri/kanan untuk tanggal 1–{days.length} →</span>
+                  <span>Geser kiri/kanan untuk tanggal 1–{days.length} · Gulir atas/bawah (hari &amp; tanggal terkunci)</span>
                 </div>
-                <div className="overflow-x-auto rounded-sm print:overflow-visible print:rounded-none">
-                <table className="w-full border-collapse text-[11px] uppercase matrix-print-table">
+                <div className="overflow-auto max-h-[68dvh] sm:max-h-[74vh] rounded-sm matrix-sticky-table-outer print:max-h-none print:border-0 print:overflow-visible print:rounded-none">
+                <table className="w-full text-[11px] uppercase matrix-print-table matrix-sticky-table print:border-collapse">
                   <thead>
                     <tr>
                       <th
@@ -2544,7 +2544,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           backgroundColor: matrixColors.groupHeader.bg,
                           color: matrixColors.groupHeader.text,
                         }}
-                        className="border border-slate-400 font-bold text-xs print:text-[8px] py-2 px-2 print:py-1 text-center h-16 sm:h-20 print:h-[38px]"
+                        className="sticky top-0 z-20 print:static border border-slate-400 font-bold text-xs print:text-[8px] py-2 px-2 print:py-1 text-center h-16 sm:h-20 box-border print:h-[38px]"
                       >
                         PEGAWAI
                       </th>
@@ -2566,7 +2566,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                               backgroundColor: matrixColors.groupHeader.bg,
                               color: matrixColors.groupHeader.text,
                             }}
-                            className="border border-slate-400 p-0.5 h-16 sm:h-20 print:h-[38px] w-8 sm:w-7 matrix-print-day-col align-middle relative"
+                            className="sticky top-0 z-20 print:static border border-slate-400 p-0.5 h-16 sm:h-20 box-border print:h-[38px] w-8 sm:w-7 matrix-print-day-col align-middle"
                           >
                             {holiday && (
                               <span
@@ -2598,14 +2598,14 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           </th>
                         );
                       })}
-                      <th className="w-2.5 border-0 bg-white matrix-print-spacer-col" />
+                      <th className="sticky top-0 z-20 print:static w-2.5 h-16 sm:h-20 box-border border-0 bg-white matrix-print-spacer-col" />
                       <th
                         colSpan={4}
                         style={{
                           backgroundColor: matrixColors.groupHeader.bg,
                           color: matrixColors.groupHeader.text,
                         }}
-                        className="border border-slate-400 font-bold text-xs print:text-[8px] py-2 px-2 print:py-1 text-center"
+                        className="sticky top-0 z-20 print:static border border-slate-400 matrix-spacer-right font-bold text-xs print:text-[8px] py-2 px-2 print:py-1 text-center h-16 sm:h-20 box-border print:h-[38px]"
                       >
                         RINGKASAN
                       </th>
@@ -2617,7 +2617,13 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         color: matrixColors.tableHeader.text,
                       }}
                     >
-                      <th className="border border-slate-400 py-1.5 px-2 font-bold text-center whitespace-nowrap matrix-print-id-col">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-16 sm:top-20 z-20 print:static border border-slate-400 py-1.5 px-2 font-bold text-center whitespace-nowrap matrix-print-id-col"
+                      >
                         ID
                       </th>
                       <th
@@ -2625,11 +2631,17 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           backgroundColor: matrixColors.tableHeader.bg,
                           color: matrixColors.tableHeader.text,
                         }}
-                        className="sticky left-0 z-10 print:static border border-slate-400 py-1.5 px-2 sm:px-2.5 font-bold text-left whitespace-nowrap min-w-[116px] max-w-[138px] sm:max-w-none sm:min-w-[165px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.2)] print:shadow-none matrix-print-name-col"
+                        className="sticky top-16 sm:top-20 left-0 z-30 print:static border border-slate-400 py-1.5 px-2 sm:px-2.5 font-bold text-left whitespace-nowrap min-w-[116px] max-w-[138px] sm:max-w-none sm:min-w-[165px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.2)] print:shadow-none matrix-print-name-col"
                       >
                         NAMA
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2 font-bold text-center whitespace-nowrap matrix-print-off-col">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-16 sm:top-20 z-20 print:static border border-slate-400 py-1.5 px-2 font-bold text-center whitespace-nowrap matrix-print-off-col"
+                      >
                         HARI LIBUR
                       </th>
                       {days.map((dateStr) => {
@@ -2642,7 +2654,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                 ? `${dateStr} — ${holiday.name}`
                                 : dateStr
                             }
-                            className="border border-slate-400 py-1.5 px-1 font-mono font-bold text-center tabular-nums min-w-[30px] sm:min-w-0 matrix-print-day-col relative"
+                            style={{
+                              backgroundColor: matrixColors.tableHeader.bg,
+                              color: matrixColors.tableHeader.text,
+                            }}
+                            className="sticky top-16 sm:top-20 z-20 print:static border border-slate-400 py-1.5 px-1 font-mono font-bold text-center tabular-nums min-w-[30px] sm:min-w-0 matrix-print-day-col"
                           >
                             {dateStr.slice(8, 10)}
                             {holiday && (
@@ -2658,17 +2674,41 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           </th>
                         );
                       })}
-                      <th className="w-2.5 border-0 bg-white matrix-print-spacer-col" />
-                      <th className="border border-slate-400 py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col">
+                      <th className="sticky top-16 sm:top-20 z-20 print:static w-2.5 border-0 bg-white matrix-print-spacer-col" />
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-16 sm:top-20 z-20 print:static border border-slate-400 matrix-spacer-right py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col"
+                      >
                         H
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-16 sm:top-20 z-20 print:static border border-slate-400 py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col"
+                      >
                         I
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-16 sm:top-20 z-20 print:static border border-slate-400 py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col"
+                      >
                         S
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-16 sm:top-20 z-20 print:static border border-slate-400 py-1.5 px-2 font-mono font-bold text-center w-8 matrix-print-sum-col"
+                      >
                         A
                       </th>
                     </tr>
@@ -2883,7 +2923,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           })}
 
                           <td className="w-2.5 border-0 bg-white matrix-print-spacer-col" />
-                          <td className="border border-slate-400 px-1.5 py-1 text-center font-mono font-bold text-slate-900 tabular-nums matrix-print-sum-col">
+                          <td className="border border-slate-400 matrix-spacer-right px-1.5 py-1 text-center font-mono font-bold text-slate-900 tabular-nums matrix-print-sum-col">
                             {row.summary.h}
                           </td>
                           <td className="border border-slate-400 px-1.5 py-1 text-center font-mono text-slate-800 tabular-nums matrix-print-sum-col">
@@ -2946,7 +2986,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         <td className="w-2.5 border-0 bg-white matrix-print-spacer-col" />
                         {idx === 4 ? (
                           <>
-                            <td className="border border-slate-400 bg-slate-100 font-mono font-bold text-center py-1 print:py-0.5 tabular-nums matrix-print-sum-col">
+                            <td className="border border-slate-400 matrix-spacer-right bg-slate-100 font-mono font-bold text-center py-1 print:py-0.5 tabular-nums matrix-print-sum-col">
                               {matrixData.totals.h}
                             </td>
                             <td className="border border-slate-400 bg-slate-100 font-mono font-bold text-center py-1 print:py-0.5 tabular-nums matrix-print-sum-col">
@@ -3000,8 +3040,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                 </span>
               </div>
 
-              <div className="overflow-x-auto print:overflow-visible">
-                <table className="w-full border-collapse text-[11px] matrix-meal-recap-table">
+              <div className="md:hidden px-3 py-1 bg-slate-50 border-x border-slate-400 flex items-center justify-between text-[10px] text-slate-600 no-print">
+                <span>Nama karyawan &amp; header terkunci · Geser tabel ke samping →</span>
+              </div>
+
+              <div className="overflow-auto max-h-[65dvh] sm:max-h-[70vh] matrix-sticky-table-outer print:max-h-none print:border-0 print:overflow-visible">
+                <table className="w-full text-[11px] matrix-meal-recap-table matrix-sticky-table print:border-collapse">
                   <thead>
                     <tr
                       style={{
@@ -3009,25 +3053,67 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         color: matrixColors.tableHeader.text,
                       }}
                     >
-                      <th className="border border-slate-400 py-1.5 px-2 text-center font-bold w-9">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-0 z-20 print:static border border-slate-400 py-1.5 px-2 text-center font-bold w-9"
+                      >
                         NO
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2 text-center font-bold whitespace-nowrap">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-0 z-20 print:static border border-slate-400 py-1.5 px-2 text-center font-bold whitespace-nowrap"
+                      >
                         ID
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2.5 text-left font-bold">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-0 left-0 z-30 print:static border border-slate-400 py-1.5 px-2.5 text-left font-bold whitespace-nowrap min-w-[132px] max-w-[164px] sm:max-w-none sm:min-w-[170px] shadow-[2px_0_6px_-2px_rgba(15,23,42,0.22)] print:shadow-none"
+                      >
                         NAMA KARYAWAN
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2.5 text-left font-bold">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-0 z-20 print:static border border-slate-400 py-1.5 px-2.5 text-left font-bold whitespace-nowrap"
+                      >
                         DIVISI / JABATAN
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2 text-center font-bold whitespace-nowrap">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-0 z-20 print:static border border-slate-400 py-1.5 px-2 text-center font-bold whitespace-nowrap"
+                      >
                         HARI HADIR (H)
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2.5 text-right font-bold whitespace-nowrap">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-0 z-20 print:static border border-slate-400 py-1.5 px-2.5 text-right font-bold whitespace-nowrap"
+                      >
                         UANG MAKAN / HARI
                       </th>
-                      <th className="border border-slate-400 py-1.5 px-2.5 text-right font-bold whitespace-nowrap">
+                      <th
+                        style={{
+                          backgroundColor: matrixColors.tableHeader.bg,
+                          color: matrixColors.tableHeader.text,
+                        }}
+                        className="sticky top-0 z-20 print:static border border-slate-400 py-1.5 px-2.5 text-right font-bold whitespace-nowrap"
+                      >
                         TOTAL UANG MAKAN (1 BULAN)
                       </th>
                     </tr>
@@ -3045,10 +3131,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     ) : (
                       matrixData.rows.map((row, idx) => {
                         const empMealTotal = row.summary.h * mealAllowancePerDay;
+                        const rowBgClass = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
                         return (
                           <tr
                             key={`meal-${row.employee.id}`}
-                            className={idx % 2 === 1 ? 'bg-slate-50/70' : 'bg-white'}
+                            className={rowBgClass}
                           >
                             <td className="border border-slate-400 py-1 px-2 text-center font-mono tabular-nums text-slate-700">
                               {idx + 1}
@@ -3056,13 +3143,16 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                             <td className="border border-slate-400 py-1 px-2 text-center font-mono whitespace-nowrap text-slate-800">
                               {row.employee.employeeCode}
                             </td>
-                            <td className="border border-slate-400 py-1 px-2.5 font-semibold text-slate-900">
+                            <td
+                              title={row.employee.name}
+                              className={`sticky left-0 z-10 print:static ${rowBgClass} border border-slate-400 py-1 px-2.5 font-semibold text-slate-900 whitespace-nowrap min-w-[132px] max-w-[164px] sm:max-w-none sm:min-w-[170px] truncate shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] print:shadow-none`}
+                            >
                               {row.employee.name}
                             </td>
-                            <td className="border border-slate-400 py-1 px-2.5 text-slate-700">
+                            <td className="border border-slate-400 py-1 px-2.5 text-slate-700 whitespace-nowrap">
                               {row.employee.department} · {row.employee.position}
                             </td>
-                            <td className="border border-slate-400 py-1 px-2 text-center font-mono font-bold tabular-nums text-slate-900">
+                            <td className="border border-slate-400 py-1 px-2 text-center font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
                               {row.summary.h} hari
                             </td>
                             <td className="border border-slate-400 py-1 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
@@ -3089,7 +3179,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         >
                           TOTAL REKAPAN UANG MAKAN ({matrixData.rows.length} KARYAWAN)
                         </td>
-                        <td className="border border-slate-400 py-1.5 px-2 text-center font-mono tabular-nums text-slate-900">
+                        <td className="border border-slate-400 py-1.5 px-2 text-center font-mono tabular-nums text-slate-900 whitespace-nowrap">
                           {matrixData.totals.h} hari
                         </td>
                         <td className="border border-slate-400 py-1.5 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
