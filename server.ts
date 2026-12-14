@@ -153,8 +153,154 @@ interface EmployeeData {
   offDays: number[];
   customOffDates: string[];
   active: boolean;
+  resignedAt?: string;
+  resignReason?: string;
+  isTraining?: boolean;
+  trainingEndDate?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+function normalizeResignDateStrServer(val: unknown): string {
+  const s = typeof val === 'string' ? val.trim().slice(0, 10) : '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+
+function normalizeResignReasonStrServer(val: unknown): string {
+  return typeof val === 'string' ? val.trim().slice(0, 200) : '';
+}
+
+function buildEmployeeResignMetaServer(
+  employees: EmployeeData[]
+): Record<string, { resignedAt?: string; resignReason?: string }> {
+  const map: Record<string, { resignedAt?: string; resignReason?: string }> = {};
+  for (const emp of employees) {
+    if (emp.active) continue;
+    const resignedAt = normalizeResignDateStrServer(emp.resignedAt);
+    const resignReason = normalizeResignReasonStrServer(emp.resignReason);
+    if (resignedAt || resignReason) {
+      map[emp.id] = {
+        ...(resignedAt ? { resignedAt } : {}),
+        ...(resignReason ? { resignReason } : {}),
+      };
+    }
+  }
+  return map;
+}
+
+function buildEmployeeTrainingMetaServer(
+  employees: EmployeeData[]
+): Record<string, { isTraining?: boolean; trainingEndDate?: string }> {
+  const map: Record<string, { isTraining?: boolean; trainingEndDate?: string }> = {};
+  for (const emp of employees) {
+    if (!emp.isTraining) continue;
+    const trainingEndDate = normalizeResignDateStrServer(emp.trainingEndDate);
+    map[emp.id] = {
+      isTraining: true,
+      ...(trainingEndDate ? { trainingEndDate } : {}),
+    };
+  }
+  return map;
+}
+
+function extractEmployeeResignMetaFromSettingsRowServer(
+  row: Record<string, unknown> | undefined
+): Record<string, { resignedAt?: string; resignReason?: string }> {
+  const rawCp =
+    row?.company_profile && typeof row.company_profile === 'object'
+      ? (row.company_profile as Record<string, unknown>)
+      : undefined;
+  const rawMeta =
+    rawCp && rawCp._employeeResignMeta && typeof rawCp._employeeResignMeta === 'object'
+      ? (rawCp._employeeResignMeta as Record<string, unknown>)
+      : undefined;
+  const out: Record<string, { resignedAt?: string; resignReason?: string }> = {};
+  if (!rawMeta) return out;
+  for (const [empId, val] of Object.entries(rawMeta)) {
+    if (!val || typeof val !== 'object') continue;
+    const obj = val as Record<string, unknown>;
+    const resignedAt = normalizeResignDateStrServer(obj.resignedAt);
+    const resignReason = normalizeResignReasonStrServer(obj.resignReason);
+    if (resignedAt || resignReason) {
+      out[empId] = {
+        ...(resignedAt ? { resignedAt } : {}),
+        ...(resignReason ? { resignReason } : {}),
+      };
+    }
+  }
+  return out;
+}
+
+function extractEmployeeTrainingMetaFromSettingsRowServer(
+  row: Record<string, unknown> | undefined
+): Record<string, { isTraining?: boolean; trainingEndDate?: string }> {
+  const rawCp =
+    row?.company_profile && typeof row.company_profile === 'object'
+      ? (row.company_profile as Record<string, unknown>)
+      : undefined;
+  const rawMeta =
+    rawCp && rawCp._employeeTrainingMeta && typeof rawCp._employeeTrainingMeta === 'object'
+      ? (rawCp._employeeTrainingMeta as Record<string, unknown>)
+      : undefined;
+  const out: Record<string, { isTraining?: boolean; trainingEndDate?: string }> = {};
+  if (!rawMeta) return out;
+  for (const [empId, val] of Object.entries(rawMeta)) {
+    if (!val || typeof val !== 'object') continue;
+    const obj = val as Record<string, unknown>;
+    const isTraining = Boolean(obj.isTraining);
+    const trainingEndDate = normalizeResignDateStrServer(obj.trainingEndDate);
+    if (isTraining) {
+      out[empId] = {
+        isTraining: true,
+        ...(trainingEndDate ? { trainingEndDate } : {}),
+      };
+    }
+  }
+  return out;
+}
+
+function mapSupabaseEmployeeRowServer(
+  e: Record<string, unknown>,
+  resignMetaMap: Record<string, { resignedAt?: string; resignReason?: string }>,
+  trainingMetaMap?: Record<string, { isTraining?: boolean; trainingEndDate?: string }>
+): EmployeeData {
+  const id = String(e.id);
+  const active = Boolean(e.active);
+  const meta = resignMetaMap[id];
+  const resignedAt = !active
+    ? normalizeResignDateStrServer(e.resigned_at) || normalizeResignDateStrServer(meta?.resignedAt)
+    : '';
+  const resignReason = !active
+    ? normalizeResignReasonStrServer(e.resign_reason) ||
+      normalizeResignReasonStrServer(meta?.resignReason)
+    : '';
+  const tMeta = trainingMetaMap?.[id];
+  const isTraining = e.is_training !== undefined ? Boolean(e.is_training) : Boolean(tMeta?.isTraining);
+  const trainingEndDate = isTraining
+    ? normalizeResignDateStrServer(e.training_end_date) ||
+      normalizeResignDateStrServer(tMeta?.trainingEndDate)
+    : '';
+  return {
+    id,
+    employeeCode: String(e.employee_code || ''),
+    name: String(e.name || ''),
+    department: String(e.department || 'Operasional'),
+    position: String(e.position || 'Staf'),
+    shiftName: String(e.shift_name || 'Belum Diatur'),
+    shiftStart: String(e.shift_start || '00:00'),
+    shiftEnd: String(e.shift_end || '00:00'),
+    offDays: Array.isArray(e.off_days) ? (e.off_days as number[]) : [],
+    customOffDates: Array.isArray(e.custom_off_dates)
+      ? (e.custom_off_dates as string[])
+      : [],
+    active,
+    ...(resignedAt ? { resignedAt } : {}),
+    ...(resignReason ? { resignReason } : {}),
+    ...(isTraining ? { isTraining: true } : {}),
+    ...(trainingEndDate ? { trainingEndDate } : {}),
+    createdAt: String(e.created_at || new Date().toISOString()),
+    updatedAt: String(e.updated_at || new Date().toISOString()),
+  };
 }
 
 interface AttendanceData {
@@ -3265,9 +3411,17 @@ CREATE TABLE IF NOT EXISTS public.employees (
   off_days JSONB NOT NULL DEFAULT '[]'::jsonb,
   custom_off_dates JSONB NOT NULL DEFAULT '[]'::jsonb,
   active BOOLEAN NOT NULL DEFAULT TRUE,
+  resigned_at VARCHAR(10),
+  resign_reason VARCHAR(200),
+  is_training BOOLEAN NOT NULL DEFAULT FALSE,
+  training_end_date VARCHAR(10),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS resigned_at VARCHAR(10);
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS resign_reason VARCHAR(200);
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS is_training BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.employees ADD COLUMN IF NOT EXISTS training_end_date VARCHAR(10);
 
 CREATE TABLE IF NOT EXISTS public.attendance_records (
   id VARCHAR(128) PRIMARY KEY,
@@ -3588,6 +3742,8 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
         _financeWorkspaces: normalizeFinanceWorkspacesServer(db.settings.financeWorkspaces),
         _activePeriodWarning: normalizeActivePeriodWarningServer(db.settings.activePeriodWarning),
         _appearance: normalizeAppearanceServer(db.settings.appearance),
+        _employeeResignMeta: buildEmployeeResignMetaServer(db.employees),
+        _employeeTrainingMeta: buildEmployeeTrainingMetaServer(db.employees),
       },
       updated_at: nowIso,
     },
@@ -3595,22 +3751,42 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
   if (r1.error) failed.push({ tableName: 'app_settings', error: r1.error });
   else synced.push({ tableName: 'app_settings', rowCount: r1.rowCount });
 
-  const empRows = db.employees.map((e) => ({
-    id: e.id,
-    employee_code: e.employeeCode,
-    name: e.name,
-    department: e.department,
-    position: e.position,
-    shift_name: e.shiftName,
-    shift_start: e.shiftStart,
-    shift_end: e.shiftEnd,
-    off_days: e.offDays || [],
-    custom_off_dates: e.customOffDates || [],
-    active: Boolean(e.active),
-    created_at: e.createdAt || nowIso,
-    updated_at: e.updatedAt || nowIso,
-  }));
-  const r2 = await upsertRowsSupabase(sb, 'employees', empRows);
+  const buildEmpRowsPayload = (includeResignCols: boolean, includeTrainingCols: boolean) =>
+    db.employees.map((e) => {
+      const base: Record<string, unknown> = {
+        id: e.id,
+        employee_code: e.employeeCode,
+        name: e.name,
+        department: e.department,
+        position: e.position,
+        shift_name: e.shiftName,
+        shift_start: e.shiftStart,
+        shift_end: e.shiftEnd,
+        off_days: e.offDays || [],
+        custom_off_dates: e.customOffDates || [],
+        active: Boolean(e.active),
+        created_at: e.createdAt || nowIso,
+        updated_at: e.updatedAt || nowIso,
+      };
+      if (includeResignCols) {
+        base.resigned_at = !e.active ? normalizeResignDateStrServer(e.resignedAt) || null : null;
+        base.resign_reason = !e.active ? normalizeResignReasonStrServer(e.resignReason) || null : null;
+      }
+      if (includeTrainingCols) {
+        base.is_training = Boolean(e.isTraining);
+        base.training_end_date = e.isTraining
+          ? normalizeResignDateStrServer(e.trainingEndDate) || null
+          : null;
+      }
+      return base;
+    });
+  let r2 = await upsertRowsSupabase(sb, 'employees', buildEmpRowsPayload(true, true));
+  if (r2.error && /is_training|training_end_date|PGRST204|42703/i.test(r2.error)) {
+    r2 = await upsertRowsSupabase(sb, 'employees', buildEmpRowsPayload(true, false));
+  }
+  if (r2.error && /resigned_at|resign_reason|PGRST204|42703/i.test(r2.error)) {
+    r2 = await upsertRowsSupabase(sb, 'employees', buildEmpRowsPayload(false, false));
+  }
   if (r2.error) failed.push({ tableName: 'employees', error: r2.error });
   else synced.push({ tableName: 'employees', rowCount: r2.rowCount });
 
@@ -4483,6 +4659,12 @@ async function pullAttendanceModuleFromSupabase(cfg: DatabaseConnectionConfigDat
 
   const prevAtt = readDb();
   const prevSig = canonicalAttendanceSignature(prevAtt);
+  const resignMetaMap = extractEmployeeResignMetaFromSettingsRowServer(
+    settingsRows[0] as Record<string, unknown> | undefined
+  );
+  const trainingMetaMap = extractEmployeeTrainingMetaFromSettingsRowServer(
+    settingsRows[0] as Record<string, unknown> | undefined
+  );
   const nextAtt: DatabaseSchema = {
     settings:
       settingsRows.length > 0
@@ -4492,23 +4674,9 @@ async function pullAttendanceModuleFromSupabase(cfg: DatabaseConnectionConfigDat
           )
         : prevAtt.settings,
     employees: empRows
-      .map((e: Record<string, unknown>) => ({
-        id: String(e.id),
-        employeeCode: String(e.employee_code || ''),
-        name: String(e.name || ''),
-        department: String(e.department || 'Operasional'),
-        position: String(e.position || 'Staf'),
-        shiftName: String(e.shift_name || 'Belum Diatur'),
-        shiftStart: String(e.shift_start || '00:00'),
-        shiftEnd: String(e.shift_end || '00:00'),
-        offDays: Array.isArray(e.off_days) ? (e.off_days as number[]) : [],
-        customOffDates: Array.isArray(e.custom_off_dates)
-          ? (e.custom_off_dates as string[])
-          : [],
-        active: Boolean(e.active),
-        createdAt: String(e.created_at || new Date().toISOString()),
-        updatedAt: String(e.updated_at || new Date().toISOString()),
-      }))
+      .map((e: Record<string, unknown>) =>
+        mapSupabaseEmployeeRowServer(e, resignMetaMap, trainingMetaMap)
+      )
       .sort((a, b) => a.employeeCode.localeCompare(b.employeeCode) || a.id.localeCompare(b.id)),
     attendanceRecords: attRows
       .map((a: Record<string, unknown>) => {
@@ -5196,23 +5364,15 @@ async function pullAllSupabaseToLocal(): Promise<{
       const empRows = empRes.data || [];
       syncedTables.push({ tableName: 'employees', rowCount: empRows.length });
       if (empRows.length > 0 || hasAnyRemoteData) {
-        curAtt.employees = empRows.map((e: Record<string, unknown>) => ({
-          id: String(e.id),
-          employeeCode: String(e.employee_code || ''),
-          name: String(e.name || ''),
-          department: String(e.department || 'Operasional'),
-          position: String(e.position || 'Staf'),
-          shiftName: String(e.shift_name || 'Belum Diatur'),
-          shiftStart: String(e.shift_start || '00:00'),
-          shiftEnd: String(e.shift_end || '00:00'),
-          offDays: Array.isArray(e.off_days) ? (e.off_days as number[]) : [],
-          customOffDates: Array.isArray(e.custom_off_dates)
-            ? (e.custom_off_dates as string[])
-            : [],
-          active: Boolean(e.active),
-          createdAt: String(e.created_at || new Date().toISOString()),
-          updatedAt: String(e.updated_at || new Date().toISOString()),
-        }));
+        const firstSettingsRow =
+          !settingsRes.error && settingsRes.data && settingsRes.data[0]
+            ? (settingsRes.data[0] as Record<string, unknown>)
+            : undefined;
+        const resignMetaMap = extractEmployeeResignMetaFromSettingsRowServer(firstSettingsRow);
+        const trainingMetaMap = extractEmployeeTrainingMetaFromSettingsRowServer(firstSettingsRow);
+        curAtt.employees = empRows.map((e: Record<string, unknown>) =>
+          mapSupabaseEmployeeRowServer(e, resignMetaMap, trainingMetaMap)
+        );
         attChanged = true;
       }
     }
@@ -8316,6 +8476,27 @@ async function startServer() {
       res.status(400).json({ error: `Kode karyawan "${cleanCode}" sudah digunakan.` });
       return;
     }
+    if (body.resignedAt !== undefined && String(body.resignedAt).trim() !== '' && !normalizeResignDateStrServer(body.resignedAt)) {
+      res.status(400).json({ error: 'Format tanggal resign tidak valid (gunakan YYYY-MM-DD).' });
+      return;
+    }
+    if (
+      body.trainingEndDate !== undefined &&
+      String(body.trainingEndDate).trim() !== '' &&
+      !normalizeResignDateStrServer(body.trainingEndDate)
+    ) {
+      res.status(400).json({ error: 'Format tanggal selesai training tidak valid (gunakan YYYY-MM-DD).' });
+      return;
+    }
+    const nextActive = body.active !== undefined ? Boolean(body.active) : true;
+    const nextResignedAt = !nextActive
+      ? normalizeResignDateStrServer(body.resignedAt) || formatDateLocal(new Date())
+      : '';
+    const nextResignReason = !nextActive ? normalizeResignReasonStrServer(body.resignReason) : '';
+    const nextIsTraining = Boolean(body.isTraining);
+    const nextTrainingEndDate = nextIsTraining
+      ? normalizeResignDateStrServer(body.trainingEndDate)
+      : '';
     const nowIso = new Date().toISOString();
     const id = body.id || `emp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const newEmp: EmployeeData = {
@@ -8329,7 +8510,11 @@ async function startServer() {
       shiftEnd: String(body.shiftEnd || '00:00'),
       offDays: Array.isArray(body.offDays) ? body.offDays.slice(0, 7) : [],
       customOffDates: Array.isArray(body.customOffDates) ? body.customOffDates.slice(0, 31) : [],
-      active: body.active !== undefined ? Boolean(body.active) : true,
+      active: nextActive,
+      ...(nextResignedAt ? { resignedAt: nextResignedAt } : {}),
+      ...(nextResignReason ? { resignReason: nextResignReason } : {}),
+      ...(nextIsTraining ? { isTraining: true } : {}),
+      ...(nextTrainingEndDate ? { trainingEndDate: nextTrainingEndDate } : {}),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -8338,7 +8523,7 @@ async function startServer() {
     appendActivityLog(req, {
       category: 'karyawan',
       action: 'employee_created',
-      summary: `Menambah karyawan baru: ${newEmp.name} (${newEmp.employeeCode}) · ${newEmp.department}.`,
+      summary: `Menambah karyawan baru: ${newEmp.name} (${newEmp.employeeCode}) · ${newEmp.department}${newEmp.isTraining ? ' [Masa Training · Tanpa Uang Makan]' : ''}.`,
       entityType: 'employee',
       entityId: newEmp.id,
       entityLabel: `${newEmp.name} (${newEmp.employeeCode})`,
@@ -8369,6 +8554,22 @@ async function startServer() {
       res.status(400).json({ error: 'Nama dan kode karyawan tidak boleh kosong.' });
       return;
     }
+    if (
+      body.resignedAt !== undefined &&
+      String(body.resignedAt).trim() !== '' &&
+      !normalizeResignDateStrServer(body.resignedAt)
+    ) {
+      res.status(400).json({ error: 'Format tanggal resign tidak valid (gunakan YYYY-MM-DD).' });
+      return;
+    }
+    if (
+      body.trainingEndDate !== undefined &&
+      String(body.trainingEndDate).trim() !== '' &&
+      !normalizeResignDateStrServer(body.trainingEndDate)
+    ) {
+      res.status(400).json({ error: 'Format tanggal selesai training tidak valid (gunakan YYYY-MM-DD).' });
+      return;
+    }
     const duplicateCode = db.employees.some(
       (e) => e.id !== id && e.employeeCode.toLowerCase() === nextCode.toLowerCase()
     );
@@ -8377,8 +8578,27 @@ async function startServer() {
       return;
     }
 
+    const nextActive = body.active !== undefined ? Boolean(body.active) : existing.active;
+    const candidateResignedAt =
+      body.resignedAt !== undefined
+        ? normalizeResignDateStrServer(body.resignedAt)
+        : normalizeResignDateStrServer(existing.resignedAt);
+    const nextResignedAt = !nextActive ? candidateResignedAt || formatDateLocal(new Date()) : '';
+    const nextResignReason = !nextActive
+      ? body.resignReason !== undefined
+        ? normalizeResignReasonStrServer(body.resignReason)
+        : normalizeResignReasonStrServer(existing.resignReason)
+      : '';
+    const nextIsTraining =
+      body.isTraining !== undefined ? Boolean(body.isTraining) : Boolean(existing.isTraining);
+    const candidateTrainingEndDate =
+      body.trainingEndDate !== undefined
+        ? normalizeResignDateStrServer(body.trainingEndDate)
+        : normalizeResignDateStrServer(existing.trainingEndDate);
+    const nextTrainingEndDate = nextIsTraining ? candidateTrainingEndDate : '';
+
     const updated: EmployeeData = {
-      ...existing,
+      id: existing.id,
       employeeCode: nextCode,
       name: nextName,
       department: body.department !== undefined ? String(body.department).trim().slice(0, 60) : existing.department,
@@ -8388,7 +8608,12 @@ async function startServer() {
       shiftEnd: body.shiftEnd !== undefined ? String(body.shiftEnd) : existing.shiftEnd,
       offDays: Array.isArray(body.offDays) ? body.offDays.slice(0, 7) : existing.offDays,
       customOffDates: Array.isArray(body.customOffDates) ? body.customOffDates.slice(0, 31) : existing.customOffDates,
-      active: body.active !== undefined ? Boolean(body.active) : existing.active,
+      active: nextActive,
+      ...(nextResignedAt ? { resignedAt: nextResignedAt } : {}),
+      ...(nextResignReason ? { resignReason: nextResignReason } : {}),
+      ...(nextIsTraining ? { isTraining: true } : {}),
+      ...(nextTrainingEndDate ? { trainingEndDate: nextTrainingEndDate } : {}),
+      createdAt: existing.createdAt,
       updatedAt: new Date().toISOString(),
     };
     db.employees[idx] = updated;
@@ -8447,12 +8672,39 @@ async function startServer() {
         offDays: 'Hari Libur Rutin',
         customOffDates: 'Libur Khusus',
         active: 'Status Aktif',
+        resignedAt: 'Tanggal Resign',
+        resignReason: 'Keterangan Resign',
+        isTraining: 'Masa Training',
+        trainingEndDate: 'Perkiraan Selesai Training',
       }
     );
+    const isNewlyResigned = existing.active && !updated.active;
+    const isReactivated = !existing.active && updated.active;
+    const isResignDateUpdated = !updated.active && existing.resignedAt !== updated.resignedAt;
+    const isNewlyTraining = !existing.isTraining && Boolean(updated.isTraining);
+    const isTrainingCompleted = Boolean(existing.isTraining) && !updated.isTraining;
     appendActivityLog(req, {
       category: 'karyawan',
-      action: 'employee_updated',
-      summary: `Mengubah data karyawan ${updated.name} (${updated.employeeCode}).`,
+      action: isNewlyResigned
+        ? 'employee_deactivated_resign'
+        : isReactivated
+          ? 'employee_reactivated'
+          : isNewlyTraining
+            ? 'employee_training_marked'
+            : isTrainingCompleted
+              ? 'employee_training_completed'
+              : 'employee_updated',
+      summary: isNewlyResigned
+        ? `Menonaktifkan karyawan (Resign per ${updated.resignedAt || formatDateLocal(new Date())}): ${updated.name} (${updated.employeeCode})${updated.resignReason ? ` · ${updated.resignReason}` : ''}.`
+        : isReactivated
+          ? `Mengaktifkan kembali karyawan: ${updated.name} (${updated.employeeCode}).`
+          : isResignDateUpdated
+            ? `Mengubah tanggal resign karyawan ${updated.name} (${updated.employeeCode}) menjadi ${updated.resignedAt}.`
+            : isNewlyTraining
+              ? `Menandai karyawan dalam Masa Training (belum mendapat uang makan): ${updated.name} (${updated.employeeCode})${updated.trainingEndDate ? ` · s.d. ${updated.trainingEndDate}` : ''}.`
+              : isTrainingCompleted
+                ? `Menyelesaikan Masa Training karyawan ${updated.name} (${updated.employeeCode}) (berhak mendapat uang makan harian).`
+                : `Mengubah data karyawan ${updated.name} (${updated.employeeCode}).`,
       entityType: 'employee',
       entityId: updated.id,
       entityLabel: `${updated.name} (${updated.employeeCode})`,

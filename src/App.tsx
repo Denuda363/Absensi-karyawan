@@ -1352,6 +1352,9 @@ function AppWorkspace() {
                   <DayOffScheduleView
                     employees={employees}
                     attendanceRecords={attendanceRecords}
+                    lateSettlements={lateSettlements}
+                    warningLetters={warningLetters}
+                    settings={settings}
                     shifts={settings.shifts}
                     loading={loading}
                     onRefresh={loadData}
@@ -1369,6 +1372,7 @@ function AppWorkspace() {
                     employees={employees}
                     attendanceRecords={attendanceRecords}
                     lateSettlements={lateSettlements}
+                    warningLetters={warningLetters}
                     settings={settings}
                     loading={loading}
                     onRefresh={loadData}

@@ -127,17 +127,44 @@ export async function updateEmployee(
   const isScheduleOnly =
     ('offDays' in payload || 'customOffDates' in payload) &&
     !('name' in payload) &&
-    !('position' in payload);
+    !('position' in payload) &&
+    !('active' in payload) &&
+    !('isTraining' in payload);
+  const isResignDeactivation = payload.active === false;
+  const isReactivation = payload.active === true && !('name' in payload);
+  const isTrainingOnly = 'isTraining' in payload && !('name' in payload) && !isResignDeactivation;
   emitAppNotification({
-    title: isScheduleOnly
-      ? 'Jadwal Libur Karyawan Diperbarui'
-      : 'Data Karyawan Diperbarui',
-    message: `${updated.name} (${updated.position} · ${updated.department})`,
+    title: isResignDeactivation
+      ? 'Karyawan Dinonaktifkan (Resign)'
+      : isReactivation
+        ? 'Karyawan Diaktifkan Kembali'
+        : isTrainingOnly
+          ? updated.isTraining
+            ? 'Karyawan Ditandai Masa Training'
+            : 'Masa Training Karyawan Selesai'
+          : isScheduleOnly
+            ? 'Jadwal Libur Karyawan Diperbarui'
+            : 'Data Karyawan Diperbarui',
+    message: isResignDeactivation
+      ? `${updated.name} · Resign per ${updated.resignedAt || '-'}${updated.resignReason ? ` (${updated.resignReason})` : ''}`
+      : isTrainingOnly
+        ? `${updated.name} · ${
+            updated.isTraining
+              ? `Belum mendapat uang makan${updated.trainingEndDate ? ` (s.d. ${updated.trainingEndDate})` : ''}`
+              : 'Sudah berhak mendapat uang makan harian'
+          }`
+        : `${updated.name} (${updated.position} · ${updated.department})`,
     module: isScheduleOnly ? 'jadwal' : 'sdm',
-    severity: 'info',
-    actionType: isScheduleOnly ? 'update_employee_off_schedule' : 'update_employee',
+    severity: isResignDeactivation ? 'warning' : 'info',
+    actionType: isResignDeactivation
+      ? 'resign_employee'
+      : isTrainingOnly
+        ? 'update_employee_training'
+        : isScheduleOnly
+          ? 'update_employee_off_schedule'
+          : 'update_employee',
     targetLabel: updated.name,
-    targetNav: isScheduleOnly ? 'jadwal-libur' : 'matriks',
+    targetNav: isScheduleOnly || isResignDeactivation || isTrainingOnly ? 'jadwal-libur' : 'matriks',
   });
   return updated;
 }

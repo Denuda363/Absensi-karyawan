@@ -392,8 +392,20 @@ export interface Employee {
   offDays: number[]; // 0 = Minggu, 1 = Senin, ..., 6 = Sabtu
   customOffDates: string[]; // YYYY-MM-DD
   active: boolean;
+  isTraining?: boolean; // Menandai karyawan dalam masa training (belum mendapat uang makan)
+  trainingEndDate?: string; // YYYY-MM-DD perkiraan selesai masa training (opsional)
+  resignedAt?: string; // YYYY-MM-DD saat karyawan dinonaktifkan/resign
+  resignReason?: string; // Catatan/alasan resign opsional
   createdAt?: string;
   updatedAt?: string;
+}
+
+export function getEmployeeMealAllowanceRate(
+  emp: Pick<Employee, 'isTraining'>,
+  defaultRate: number
+): number {
+  if (emp.isTraining) return 0;
+  return Math.max(0, Math.round(Number(defaultRate || 0)));
 }
 
 export const LATE_REASON_PRESETS = [

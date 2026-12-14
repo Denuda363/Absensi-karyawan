@@ -11,6 +11,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  GraduationCap,
   Lock,
   Plus,
   Printer,
@@ -18,6 +19,7 @@ import {
   Table2,
   Trash2,
   Users,
+  UserX,
   X,
 } from 'lucide-react';
 import {
@@ -43,6 +45,7 @@ import {
   NavSection,
   resolveAttendanceShift,
   resolveEmployeeDefaultShiftForDate,
+  WarningLetter,
 } from '../types';
 import {
   createLateSettlement,
@@ -50,15 +53,21 @@ import {
 } from '../services/attendanceService';
 import { exportAttendanceMatrixToExcel } from '../utils/excelAttendanceExport';
 import { sanitizeProofPhotoDataUrl } from '../utils/imageCompression';
+import {
+  buildResignedEmployeeSummary,
+  ResignedEmployeeAttendanceSummary,
+} from '../utils/resignSummary';
 import { SearchableEmployeeSelect } from './SearchableEmployeeSelect';
 import { Tilt3DCard } from './Tilt3DCard';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
+import { ResignedEmployeeDetailModal } from './ResignedEmployeeDetailModal';
 import { recordExportPrintActivity } from '../services/activityLogService';
 
 interface ReportsViewProps {
   employees: Employee[];
   attendanceRecords: AttendanceRecord[];
   lateSettlements?: LateSettlement[];
+  warningLetters?: WarningLetter[];
   settings?: AppSettings;
   loading: boolean;
   onRefresh?: () => Promise<void>;
@@ -71,7 +80,7 @@ interface ReportsViewProps {
   onRequestFeatureUnlock?: (key: LockableFeatureKey) => void;
 }
 
-type ReportTab = 'kehadiran' | 'terlambat';
+type ReportTab = 'kehadiran' | 'terlambat' | 'resign';
 
 interface EmployeeMonthlySummary {
   employee: Employee;
@@ -181,6 +190,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   employees,
   attendanceRecords,
   lateSettlements = [],
+  warningLetters = [],
   settings,
   loading,
   onRefresh,
@@ -215,6 +225,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [absenceStatusFilter, setAbsenceStatusFilter] = useState<AbsenceStatusFilter>('all');
   const [absenceEmpFilter, setAbsenceEmpFilter] = useState<string>('all');
   const [absenceSearch, setAbsenceSearch] = useState<string>('');
+  const [resignPeriodMode, setResignPeriodMode] = useState<'all' | 'month'>('all');
+  const [resignSearch, setResignSearch] = useState<string>('');
+  const [detailResignEmp, setDetailResignEmp] = useState<Employee | null>(null);
   const [exportingExcel, setExportingExcel] = useState<boolean>(false);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -249,9 +262,101 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   }, [employees, deptFilter]);
 
   const departments = useMemo(() => {
-    const set = new Set(employees.filter((e) => e.active).map((e) => e.department));
+    const set = new Set(employees.map((e) => e.department));
     return ['all', ...Array.from(set).sort()];
   }, [employees]);
+
+  const resignedEmployeesTotal = useMemo(
+    () => employees.filter((e) => !e.active).length,
+    [employees]
+  );
+
+  const resignedSummaries: ResignedEmployeeAttendanceSummary[] = useMemo(() => {
+    const q = resignSearch.trim().toLowerCase();
+    const list = employees
+      .filter((emp) => {
+        if (emp.active) return false;
+        if (deptFilter !== 'all' && emp.department !== deptFilter) return false;
+        if (q) {
+          return (
+            emp.name.toLowerCase().includes(q) ||
+            emp.employeeCode.toLowerCase().includes(q) ||
+            emp.department.toLowerCase().includes(q) ||
+            emp.position.toLowerCase().includes(q) ||
+            (emp.resignReason || '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const ra = a.resignedAt || '';
+        const rb = b.resignedAt || '';
+        if (ra !== rb) return rb.localeCompare(ra);
+        return a.employeeCode.localeCompare(b.employeeCode);
+      });
+
+    return list.map((emp) =>
+      buildResignedEmployeeSummary({
+        employee: emp,
+        attendanceRecords,
+        lateSettlements,
+        warningLetters,
+        settings,
+        periodFilter: resignPeriodMode === 'month' ? selectedMonth : 'all',
+      })
+    );
+  }, [
+    employees,
+    deptFilter,
+    resignSearch,
+    attendanceRecords,
+    lateSettlements,
+    warningLetters,
+    settings,
+    resignPeriodMode,
+    selectedMonth,
+  ]);
+
+  const resignedAggregate = useMemo(() => {
+    return resignedSummaries.reduce(
+      (acc, item) => ({
+        count: acc.count + 1,
+        totalAttendedDays: acc.totalAttendedDays + item.totalAttendedDays,
+        totalHadir: acc.totalHadir + item.hadirCount,
+        totalLateCount: acc.totalLateCount + item.terlambatCount,
+        totalPulangCepat: acc.totalPulangCepat + item.pulangCepatCount,
+        totalLateMinutes: acc.totalLateMinutes + item.totalLateMinutes,
+        totalEarlyLeaveMinutes: acc.totalEarlyLeaveMinutes + item.totalEarlyLeaveMinutes,
+        totalIzin: acc.totalIzin + item.izinCount,
+        totalSakit: acc.totalSakit + item.sakitCount,
+        totalAlpha: acc.totalAlpha + item.alphaCount,
+        totalLibur: acc.totalLibur + item.liburCount,
+        totalWorkHours: Math.round((acc.totalWorkHours + item.totalWorkHours) * 10) / 10,
+        totalOvertimeHours:
+          Math.round((acc.totalOvertimeHours + item.totalOvertimeHours) * 10) / 10,
+        totalMealAllowance: acc.totalMealAllowance + item.estimatedMealAllowance,
+        totalRemainingLateMinutes:
+          acc.totalRemainingLateMinutes + item.remainingLateMinutes,
+      }),
+      {
+        count: 0,
+        totalAttendedDays: 0,
+        totalHadir: 0,
+        totalLateCount: 0,
+        totalPulangCepat: 0,
+        totalLateMinutes: 0,
+        totalEarlyLeaveMinutes: 0,
+        totalIzin: 0,
+        totalSakit: 0,
+        totalAlpha: 0,
+        totalLibur: 0,
+        totalWorkHours: 0,
+        totalOvertimeHours: 0,
+        totalMealAllowance: 0,
+        totalRemainingLateMinutes: 0,
+      }
+    );
+  }, [resignedSummaries]);
 
   const summaries: EmployeeMonthlySummary[] = useMemo(() => {
     return scopedEmployees
@@ -1378,6 +1483,100 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
   };
 
+  const handleExportResignedCsv = () => {
+    if (isReportExportLocked) {
+      onRequestFeatureUnlock?.('rekap-ekspor');
+      return;
+    }
+    const periodLabel =
+      resignPeriodMode === 'month' ? selectedMonth : 'semua-riwayat';
+    const header = [
+      'Kode',
+      'Nama Karyawan',
+      'Divisi',
+      'Jabatan',
+      'Tanggal Resign',
+      'Keterangan Resign',
+      'Status Training',
+      'Rentang Data Absensi',
+      'Total Hari Hadir (Masuk)',
+      'Hadir Tepat',
+      'Izin Terlambat',
+      'Terlambat (Hari)',
+      'Total Telat (Menit)',
+      'Pulang Cepat (Hari)',
+      'Total Plg Cepat (Menit)',
+      'Izin',
+      'Sakit (Total)',
+      'Sakit Dengan Surat',
+      'Sakit Tanpa Surat',
+      'Alpha',
+      'Libur',
+      'Rasio Kehadiran (%)',
+      'Total Jam Kerja',
+      'Lembur (Jam)',
+      'Estimasi Uang Makan (Rp)',
+      'Sisa Tunggakan Telat (Menit)',
+      'Jumlah SP',
+    ];
+    const rows = resignedSummaries.map((s) => [
+      s.employee.employeeCode,
+      `"${s.employee.name.replace(/"/g, '""')}"`,
+      `"${s.employee.department.replace(/"/g, '""')}"`,
+      `"${s.employee.position.replace(/"/g, '""')}"`,
+      s.employee.resignedAt || '-',
+      `"${(s.employee.resignReason || '-').replace(/"/g, '""')}"`,
+      s.employee.isTraining ? 'Training (Rp 0)' : 'Reguler',
+      s.firstRecordDate && s.lastRecordDate
+        ? `${s.firstRecordDate} s/d ${s.lastRecordDate}`
+        : '-',
+      s.totalAttendedDays,
+      s.hadirCount,
+      s.izinTerlambatCount,
+      s.terlambatCount,
+      s.totalLateMinutes,
+      s.pulangCepatCount,
+      s.totalEarlyLeaveMinutes,
+      s.izinCount,
+      s.sakitCount,
+      s.sakitWithNoteCount,
+      s.sakitWithoutNoteCount,
+      s.alphaCount,
+      s.liburCount,
+      `${s.attendancePct}%`,
+      s.totalWorkHours.toFixed(1),
+      s.totalOvertimeHours.toFixed(1),
+      s.estimatedMealAllowance,
+      s.remainingLateMinutes,
+      s.warningLetters.length,
+    ]);
+    const csv = [header.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `rekap-karyawan-resign-${periodLabel}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    recordExportPrintActivity({
+      action: 'export_report_csv',
+      summary: `Mengekspor CSV Rincian Karyawan Resign (${resignedSummaries.length} karyawan, periode: ${periodLabel}).`,
+      entityType: 'resigned_report',
+      entityId: periodLabel,
+      entityLabel: `Rekap Karyawan Resign (${periodLabel})`,
+      metadata: {
+        format: 'csv',
+        tab: 'resign',
+        periodMode: resignPeriodMode,
+        yearMonth: resignPeriodMode === 'month' ? selectedMonth : 'all',
+        departmentFilter: deptFilter,
+        rowCount: resignedSummaries.length,
+      },
+    });
+  };
+
   const companyProfile = settings?.companyProfile;
   const companyDisplayName =
     companyProfile?.legalName || settings?.companyName || 'KARYAPRESENSI';
@@ -1426,11 +1625,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       {/* Sub-navigation Tabs + Toolbar */}
       <div className="surface-3d rounded-2xl p-3 sm:p-4 space-y-3 sm:space-y-4 no-print">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3 pb-2.5 sm:pb-3 border-b border-slate-100">
-          <div className="grid grid-cols-2 sm:inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200/80 w-full sm:w-auto">
+          <div className="grid grid-cols-3 sm:inline-flex p-1 bg-slate-100 rounded-lg border border-slate-200/80 w-full sm:w-auto gap-1 sm:gap-0">
             <button
               type="button"
               onClick={() => setActiveTab('kehadiran')}
-              className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-2 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 activeTab === 'kehadiran'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1443,7 +1642,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('terlambat')}
-              className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-2 sm:py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-2 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 activeTab === 'terlambat'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1452,7 +1651,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               <span className="truncate">Telat &amp; Plg Cepat</span>
               <span
-                className={`font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded shrink-0 ${
+                className={`font-mono text-[10px] sm:text-[11px] tabular-nums px-1.5 py-0.5 rounded shrink-0 ${
                   lateStats.totalRemainingLateMinutes > 0
                     ? 'bg-amber-100 text-amber-800'
                     : 'bg-slate-200 text-slate-600'
@@ -1461,12 +1660,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 {lateStats.totalLateCount}
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('resign')}
+              className={`inline-flex items-center justify-center gap-1 sm:gap-2 px-2 sm:px-3.5 py-2 sm:py-1.5 text-[11px] sm:text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                activeTab === 'resign'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <UserX className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+              <span className="truncate">Karyawan Resign</span>
+              <span
+                className={`font-mono text-[10px] sm:text-[11px] tabular-nums px-1.5 py-0.5 rounded shrink-0 ${
+                  resignedEmployeesTotal > 0
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-slate-200 text-slate-600'
+                }`}
+              >
+                {resignedEmployeesTotal}
+              </span>
+            </button>
           </div>
 
           <div className="text-[11px] sm:text-xs text-slate-500">
             Periode:{' '}
             <span className="font-semibold text-slate-800">
-              {formatIndonesianMonth(selectedMonth)}
+              {activeTab === 'resign' && resignPeriodMode === 'all'
+                ? 'Semua Riwayat (Resign)'
+                : formatIndonesianMonth(selectedMonth)}
             </span>
           </div>
         </div>
@@ -1550,14 +1773,30 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 }
                 recordExportPrintActivity({
                   action: 'print_attendance_matrix',
-                  summary: `Mencetak / menyimpan PDF Laporan ${activeTab === 'kehadiran' ? 'Rekap Kehadiran' : 'Keterlambatan & Pulang Cepat'} periode ${selectedMonth}.`,
+                  summary: `Mencetak / menyimpan PDF Laporan ${
+                    activeTab === 'kehadiran'
+                      ? 'Rekap Kehadiran'
+                      : activeTab === 'terlambat'
+                      ? 'Keterlambatan & Pulang Cepat'
+                      : 'Karyawan Resign'
+                  } periode ${
+                    activeTab === 'resign' && resignPeriodMode === 'all'
+                      ? 'Semua Riwayat'
+                      : selectedMonth
+                  }.`,
                   entityType: 'attendance_report',
-                  entityId: selectedMonth,
+                  entityId:
+                    activeTab === 'resign' && resignPeriodMode === 'all'
+                      ? 'resign-all'
+                      : selectedMonth,
                   entityLabel: `Laporan ${activeTab} ${selectedMonth}`,
                   metadata: {
                     format: 'print',
                     tab: activeTab,
-                    yearMonth: selectedMonth,
+                    yearMonth:
+                      activeTab === 'resign' && resignPeriodMode === 'all'
+                        ? 'all'
+                        : selectedMonth,
                     departmentFilter: deptFilter,
                   },
                 });
@@ -1587,7 +1826,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 )}
                 <span>Ekspor CSV</span>
               </button>
-            ) : (
+            ) : activeTab === 'terlambat' ? (
               <button
                 type="button"
                 onClick={handleExportLatenessCsv}
@@ -1600,6 +1839,20 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                   <Download className="w-3.5 h-3.5" />
                 )}
                 <span>CSV Telat</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleExportResignedCsv}
+                disabled={resignedSummaries.length === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+              >
+                {isReportExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>CSV Resign</span>
               </button>
             )}
 
@@ -2672,7 +2925,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             )}
           </div>
         </>
-      ) : (
+      ) : activeTab === 'terlambat' ? (
         /* TAB: REKAP DATA KARYAWAN TERLAMBAT & GANTI KETERLAMBATAN */
         <div className="space-y-6">
           {/* Summary Header + 4 3D KPI Cards */}
@@ -3768,6 +4021,381 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             </div>
           )}
         </div>
+      ) : (
+        /* TAB 3: RINCIAN KARYAWAN RESIGN */
+        <div className="space-y-4 sm:space-y-6">
+          <div className="surface-3d-dark rounded-2xl p-4 sm:p-5 text-white print:text-slate-900 print:border print:border-slate-300 relative overflow-hidden">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-rose-500/15 blur-3xl print:hidden"
+            />
+            <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-4 border-b border-slate-800 print:border-slate-200">
+              <div>
+                <h2 className="font-display text-base sm:text-lg font-bold text-white print:text-slate-900 tracking-tight">
+                  Rekapitulasi Detail Karyawan Resign —{' '}
+                  {resignPeriodMode === 'all'
+                    ? 'Seluruh Riwayat Kerja'
+                    : formatIndonesianMonth(selectedMonth)}
+                </h2>
+                <p className="text-xs text-slate-400 print:text-slate-600 mt-0.5">
+                  Rincian lengkap jumlah hari hadir, keterlambatan, izin/sakit/alpha, jam kerja, lembur, dan uang makan sebelum resign
+                </p>
+              </div>
+              <span className="font-mono text-xs text-rose-300 print:text-slate-800 font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-slate-900/80 print:bg-slate-100 border border-slate-800 print:border-slate-200 self-start sm:self-auto">
+                {resignedAggregate.count} Karyawan Resign
+              </span>
+            </div>
+
+            <div className="relative mt-3.5 sm:mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                    Karyawan Resign
+                  </span>
+                  <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-rose-500 to-red-700 text-white flex items-center justify-center shrink-0">
+                    <UserX className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
+                  {resignedAggregate.count}{' '}
+                  <span className="text-[11px] sm:text-xs font-normal text-slate-500">org</span>
+                </div>
+                <div className="mt-1 text-[10.5px] sm:text-[11px] text-slate-500 font-mono tabular-nums">
+                  Est. Uang Makan: {formatRupiah(resignedAggregate.totalMealAllowance)}
+                </div>
+              </Tilt3DCard>
+
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                    Total Hari Hadir
+                  </span>
+                  <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-500 to-teal-700 text-white flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-emerald-700 tabular-nums">
+                  {resignedAggregate.totalAttendedDays}{' '}
+                  <span className="text-[11px] sm:text-xs font-normal text-slate-500">hari</span>
+                </div>
+                <div className="mt-1 text-[10.5px] sm:text-[11px] text-slate-600 font-mono tabular-nums truncate">
+                  Tepat {resignedAggregate.totalHadir} · Kerja {resignedAggregate.totalWorkHours.toFixed(1)}j
+                </div>
+              </Tilt3DCard>
+
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                    Telat &amp; Plg Cepat
+                  </span>
+                  <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-amber-500 to-orange-600 text-white flex items-center justify-center shrink-0">
+                    <Clock className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-amber-700 tabular-nums">
+                  {resignedAggregate.totalLateCount + resignedAggregate.totalPulangCepat}{' '}
+                  <span className="text-[11px] sm:text-xs font-normal text-slate-500">kali</span>
+                </div>
+                <div className="mt-1 text-[10.5px] sm:text-[11px] text-slate-600 font-mono tabular-nums truncate">
+                  Sisa tunggakan: {formatMinutesAsHoursMinutes(resignedAggregate.totalRemainingLateMinutes)}
+                </div>
+              </Tilt3DCard>
+
+              <Tilt3DCard className="surface-3d rounded-2xl p-3 sm:p-4 text-slate-900">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs font-semibold text-slate-500 truncate">
+                    Absen &amp; Lembur
+                  </span>
+                  <span className="icon-cube-3d w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-700 text-white flex items-center justify-center shrink-0">
+                    <CalendarDays className="w-3.5 h-3.5" />
+                  </span>
+                </div>
+                <div className="mt-2 font-mono text-lg sm:text-2xl font-bold text-slate-900 tabular-nums">
+                  {resignedAggregate.totalIzin +
+                    resignedAggregate.totalSakit +
+                    resignedAggregate.totalAlpha}{' '}
+                  <span className="text-[11px] sm:text-xs font-normal text-slate-500">absen</span>
+                </div>
+                <div className="mt-1 text-[10.5px] sm:text-[11px] text-slate-600 font-mono tabular-nums truncate">
+                  I:{resignedAggregate.totalIzin} S:{resignedAggregate.totalSakit} A:{resignedAggregate.totalAlpha} · Lembur {resignedAggregate.totalOvertimeHours.toFixed(1)}j
+                </div>
+              </Tilt3DCard>
+            </div>
+          </div>
+
+          <div className="surface-3d rounded-2xl overflow-hidden">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex p-1 bg-slate-200/70 rounded-lg border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setResignPeriodMode('all')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      resignPeriodMode === 'all'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Semua Riwayat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResignPeriodMode('month')}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      resignPeriodMode === 'month'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Bulan {formatIndonesianMonth(selectedMonth)}
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative w-full lg:w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={resignSearch}
+                  onChange={(e) => setResignSearch(e.target.value)}
+                  placeholder="Cari nama, kode, atau alasan resign..."
+                  className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                />
+              </div>
+            </div>
+
+            {resignedEmployeesTotal === 0 ? (
+              <div className="py-14 px-6 text-center">
+                <UserX className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                <p className="text-sm font-semibold text-slate-900">
+                  Belum ada karyawan berstatus Resign
+                </p>
+                <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                  Karyawan yang dinonaktifkan sebagai resign dari menu Jadwal &amp; Karyawan akan muncul di sini beserta rincian jumlah hari hadir dan riwayat absensinya.
+                </p>
+              </div>
+            ) : resignedSummaries.length === 0 ? (
+              <div className="py-12 px-6 text-center text-xs text-slate-500">
+                Tidak ada karyawan resign yang cocok dengan filter pencarian saat ini.
+              </div>
+            ) : (
+              <>
+                {/* Mobile Card List (< md) */}
+                <div className="md:hidden divide-y divide-slate-100">
+                  {resignedSummaries.map((item) => (
+                    <div key={item.employee.id} className="p-4 space-y-3 bg-rose-50/15">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-sm font-semibold text-slate-900 truncate">
+                              {item.employee.name}
+                            </span>
+                            {item.employee.isTraining && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                                <GraduationCap className="w-2.5 h-2.5" />
+                                Training
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500 mt-0.5 truncate">
+                            <span className="font-mono">{item.employee.employeeCode}</span> ·{' '}
+                            {item.employee.department} · {item.employee.position}
+                          </div>
+                        </div>
+                        <span className="font-mono text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded shrink-0">
+                          {item.employee.resignedAt
+                            ? formatIndonesianDate(item.employee.resignedAt)
+                            : 'Resign'}
+                        </span>
+                      </div>
+
+                      {item.employee.resignReason && (
+                        <div className="text-xs text-rose-800/90 bg-rose-50/70 border border-rose-200/70 rounded-lg px-2.5 py-1.5">
+                          Ket.: {item.employee.resignReason}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-4 gap-1.5 text-center font-mono tabular-nums">
+                        <div className="p-2 rounded-lg bg-emerald-50 border border-emerald-200/80">
+                          <div className="text-[10px] text-emerald-700">Hadir</div>
+                          <div className="text-sm font-bold text-emerald-900">
+                            {item.totalAttendedDays}
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-lg bg-amber-50 border border-amber-200/80">
+                          <div className="text-[10px] text-amber-700">Telat</div>
+                          <div className="text-sm font-bold text-amber-900">
+                            {item.terlambatCount}
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                          <div className="text-[10px] text-slate-600">I/S/A</div>
+                          <div className="text-xs font-bold text-slate-900 mt-0.5">
+                            {item.izinCount}/{item.sakitCount}/{item.alphaCount}
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-lg bg-blue-50 border border-blue-200/80">
+                          <div className="text-[10px] text-blue-700">Rasio</div>
+                          <div className="text-sm font-bold text-blue-900">
+                            {item.attendancePct}%
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                        <div className="text-slate-600 font-mono tabular-nums truncate">
+                          Kerja {item.totalWorkHours.toFixed(1)}j · Lembur{' '}
+                          {item.totalOvertimeHours.toFixed(1)}j · Makan{' '}
+                          <strong className="text-slate-900">
+                            {formatRupiah(item.estimatedMealAllowance)}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDetailResignEmp(item.employee)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Rincian</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-500">
+                        <th className="py-3 px-4 min-w-[210px]">Karyawan &amp; Tgl Resign</th>
+                        <th className="py-3 px-3 text-center">Rentang Data</th>
+                        <th className="py-3 px-3 text-center">Hari Hadir</th>
+                        <th className="py-3 px-3 text-center">Telat &amp; Plg Cepat</th>
+                        <th className="py-3 px-3 text-center">Izin / Sakit / Alpha</th>
+                        <th className="py-3 px-3 text-right">Jam Kerja &amp; Lembur</th>
+                        <th className="py-3 px-3 text-right">Est. Uang Makan</th>
+                        <th className="py-3 px-3 text-center">Rasio</th>
+                        <th className="py-3 px-4 text-right">Rincian</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-xs">
+                      {resignedSummaries.map((item) => (
+                        <tr key={item.employee.id} className="hover:bg-rose-50/20">
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-slate-900 text-sm">
+                                {item.employee.name}
+                              </span>
+                              {item.employee.isTraining && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded">
+                                  <GraduationCap className="w-2.5 h-2.5" />
+                                  Training
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-slate-500 mt-0.5">
+                              <span className="font-mono">{item.employee.employeeCode}</span> ·{' '}
+                              {item.employee.department} · {item.employee.position}
+                            </div>
+                            <div className="text-[11px] font-medium text-rose-700 mt-0.5">
+                              Resign:{' '}
+                              <span className="font-mono">
+                                {item.employee.resignedAt
+                                  ? formatIndonesianDate(item.employee.resignedAt)
+                                  : 'Tanggal belum diatur'}
+                              </span>
+                              {item.employee.resignReason && ` · ${item.employee.resignReason}`}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-center font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                            {item.firstRecordDate && item.lastRecordDate ? (
+                              <>
+                                <div>{item.firstRecordDate}</div>
+                                <div className="text-slate-400">s/d {item.lastRecordDate}</div>
+                              </>
+                            ) : (
+                              <span className="text-slate-400">Belum ada log</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3 text-center font-mono tabular-nums">
+                            <div className="text-sm font-bold text-emerald-700">
+                              {item.totalAttendedDays} hr
+                            </div>
+                            <div className="text-[10.5px] text-slate-500">
+                              Tepat {item.hadirCount}
+                              {item.izinTerlambatCount > 0 && ` · IT ${item.izinTerlambatCount}`}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-center font-mono tabular-nums">
+                            <div className="font-semibold text-amber-800">
+                              {item.terlambatCount}x telat
+                              {item.pulangCepatCount > 0 && ` · ${item.pulangCepatCount}x PC`}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500">
+                              {item.totalShortageMinutes > 0
+                                ? `${item.totalShortageMinutes} mnt (sisa ${item.remainingLateMinutes}m)`
+                                : '0 menit'}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-center font-mono tabular-nums">
+                            <div className="text-slate-800 font-medium">
+                              I:{item.izinCount} · S:{item.sakitCount} · A:{item.alphaCount}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500">
+                              Libur {item.liburCount} hr
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div className="font-semibold text-slate-900">
+                              {item.totalWorkHours.toFixed(1)} jam
+                            </div>
+                            <div className="text-[10.5px] text-blue-700">
+                              Lembur {item.totalOvertimeHours.toFixed(1)} jam
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                            <div className="font-semibold text-slate-900">
+                              {formatRupiah(item.estimatedMealAllowance)}
+                            </div>
+                            <div className="text-[10.5px] text-slate-500">
+                              {item.employee.isTraining
+                                ? 'Rp 0 (Training)'
+                                : `${formatRupiah(item.mealAllowanceRate)}/hr`}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-center font-mono tabular-nums">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded font-semibold ${
+                                item.attendancePct >= 85
+                                  ? 'bg-emerald-50 text-emerald-800'
+                                  : item.attendancePct >= 65
+                                  ? 'bg-amber-50 text-amber-800'
+                                  : 'bg-rose-50 text-rose-800'
+                              }`}
+                            >
+                              {item.attendancePct}%
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setDetailResignEmp(item.employee)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
+                            >
+                              <FileText className="w-3.5 h-3.5" />
+                              <span>Detail</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Print-Only HRD Sign-off Block */}
@@ -4222,6 +4850,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {detailResignEmp && (
+        <ResignedEmployeeDetailModal
+          employee={detailResignEmp}
+          attendanceRecords={attendanceRecords}
+          lateSettlements={lateSettlements}
+          warningLetters={warningLetters}
+          settings={settings}
+          isExportLocked={isReportExportLocked}
+          onRequestExportUnlock={() => onRequestFeatureUnlock?.('rekap-ekspor')}
+          onClose={() => setDetailResignEmp(null)}
+        />
       )}
     </div>
   );

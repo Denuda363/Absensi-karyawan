@@ -4,16 +4,21 @@ import {
   CalendarDays,
   CalendarOff,
   CalendarPlus,
+  FileText,
+  GraduationCap,
   HeartPulse,
   Pencil,
   Plus,
   Search,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
+  UserX,
   X,
 } from 'lucide-react';
 import {
+  AppSettings,
   AttendanceRecord,
   Employee,
   FeatureAccessSnapshot,
@@ -29,9 +34,11 @@ import {
   HARI_WEEKDAYS,
   isEmployeeOffDay,
   isSubFeatureLocked,
+  LateSettlement,
   LockableFeatureKey,
   ShiftConfig,
   UNASSIGNED_SHIFT_NAME,
+  WarningLetter,
 } from '../types';
 import {
   createAttendanceRecord,
@@ -45,11 +52,19 @@ import {
   compressImageFileToDataUrl,
   sanitizeProofPhotoDataUrl,
 } from '../utils/imageCompression';
+import {
+  buildResignedEmployeeSummary,
+  ResignedEmployeeAttendanceSummary,
+} from '../utils/resignSummary';
 import { ReadOnlyModeBanner } from './ReadOnlyModeBanner';
+import { ResignedEmployeeDetailModal } from './ResignedEmployeeDetailModal';
 
 interface DayOffScheduleViewProps {
   employees: Employee[];
   attendanceRecords?: AttendanceRecord[];
+  lateSettlements?: LateSettlement[];
+  warningLetters?: WarningLetter[];
+  settings?: AppSettings;
   shifts?: ShiftConfig[];
   loading: boolean;
   onRefresh: () => Promise<void>;
@@ -64,6 +79,9 @@ interface DayOffScheduleViewProps {
 export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   employees,
   attendanceRecords = [],
+  lateSettlements = [],
+  warningLetters = [],
+  settings,
   shifts = [],
   loading,
   onRefresh,
@@ -80,9 +98,16 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     isSuperuser,
     nowTick
   );
+  const isExportLocked = isSubFeatureLocked(
+    'rekap-ekspor',
+    featureAccess,
+    isSuperuser,
+    nowTick
+  );
   const [viewMode, setViewMode] = useState<'matriks' | 'kalender'>('matriks');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [deptFilter, setDeptFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'training' | 'resigned'>('all');
 
   // Monthly calendar state
   const [calendarMonth, setCalendarMonth] = useState<string>(getCurrentYearMonth());
@@ -111,38 +136,95 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   const [empPosition, setEmpPosition] = useState<string>('Staf');
   const [empOffDays, setEmpOffDays] = useState<number[]>([1]);
   const [empActive, setEmpActive] = useState<boolean>(true);
+  const [empResignedAt, setEmpResignedAt] = useState<string>(getTodayDateStr());
+  const [empResignReason, setEmpResignReason] = useState<string>('');
+  const [empIsTraining, setEmpIsTraining] = useState<boolean>(false);
+  const [empTrainingEndDate, setEmpTrainingEndDate] = useState<string>('');
   const [empSaving, setEmpSaving] = useState<boolean>(false);
   const [empError, setEmpError] = useState<string | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [deleteConfirmEmp, setDeleteConfirmEmp] = useState<Employee | null>(null);
   const [deletingEmp, setDeletingEmp] = useState<boolean>(false);
 
+  // Quick Resign / Reactivate modal state
+  const [resignTargetEmp, setResignTargetEmp] = useState<Employee | null>(null);
+  const [resignModalDate, setResignModalDate] = useState<string>(getTodayDateStr());
+  const [resignModalReason, setResignModalReason] = useState<string>('');
+  const [resignSaving, setResignSaving] = useState<boolean>(false);
+  const [resignModalError, setResignModalError] = useState<string | null>(null);
+  const [reactivateTargetEmp, setReactivateTargetEmp] = useState<Employee | null>(null);
+  const [reactivateSaving, setReactivateSaving] = useState<boolean>(false);
+
+  // Quick Training status modal state
+  const [trainingTargetEmp, setTrainingTargetEmp] = useState<Employee | null>(null);
+  const [trainingModalEnabled, setTrainingModalEnabled] = useState<boolean>(true);
+  const [trainingModalEndDate, setTrainingModalEndDate] = useState<string>('');
+  const [trainingSaving, setTrainingSaving] = useState<boolean>(false);
+  const [trainingModalError, setTrainingModalError] = useState<string | null>(null);
+
+  // Resigned employee detail modal
+  const [detailResignEmp, setDetailResignEmp] = useState<Employee | null>(null);
+
   const activeEmployees = useMemo(
     () => employees.filter((e) => e.active),
     [employees]
   );
 
+  const trainingEmployeesCount = useMemo(
+    () => employees.filter((e) => e.active && Boolean(e.isTraining)).length,
+    [employees]
+  );
+
+  const resignedEmployeesCount = useMemo(
+    () => employees.filter((e) => !e.active).length,
+    [employees]
+  );
+
+  const resignedSummaryMap = useMemo(() => {
+    const map = new Map<string, ResignedEmployeeAttendanceSummary>();
+    for (const emp of employees) {
+      if (!emp.active) {
+        map.set(
+          emp.id,
+          buildResignedEmployeeSummary({
+            employee: emp,
+            attendanceRecords,
+            lateSettlements,
+            warningLetters,
+            settings,
+            periodFilter: 'all',
+          })
+        );
+      }
+    }
+    return map;
+  }, [employees, attendanceRecords, lateSettlements, warningLetters, settings]);
+
   const departments = useMemo(() => {
-    const set = new Set(activeEmployees.map((e) => e.department));
+    const set = new Set(employees.map((e) => e.department));
     return ['all', ...Array.from(set).sort()];
-  }, [activeEmployees]);
+  }, [employees]);
 
   const filteredEmployees = useMemo(() => {
     return employees
       .filter((emp) => {
+        if (statusFilter === 'active' && !emp.active) return false;
+        if (statusFilter === 'training' && (!emp.active || !emp.isTraining)) return false;
+        if (statusFilter === 'resigned' && emp.active) return false;
         if (deptFilter !== 'all' && emp.department !== deptFilter) return false;
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase();
           return (
             emp.name.toLowerCase().includes(q) ||
             emp.employeeCode.toLowerCase().includes(q) ||
-            emp.department.toLowerCase().includes(q)
+            emp.department.toLowerCase().includes(q) ||
+            (emp.resignReason || '').toLowerCase().includes(q)
           );
         }
         return true;
       })
       .sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
-  }, [employees, deptFilter, searchQuery]);
+  }, [employees, statusFilter, deptFilter, searchQuery]);
 
   const weekdayCoverage = useMemo(() => {
     return HARI_WEEKDAYS.map((day) => {
@@ -357,6 +439,10 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     setEmpPosition('Staf Operasional');
     setEmpOffDays([]);
     setEmpActive(true);
+    setEmpResignedAt(getTodayDateStr());
+    setEmpResignReason('');
+    setEmpIsTraining(false);
+    setEmpTrainingEndDate('');
     setEmpError(null);
     setEmpModalOpen(true);
   };
@@ -377,8 +463,116 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     setEmpPosition(emp.position);
     setEmpOffDays([...emp.offDays]);
     setEmpActive(emp.active);
+    setEmpResignedAt(emp.resignedAt || getTodayDateStr());
+    setEmpResignReason(emp.resignReason || '');
+    setEmpIsTraining(Boolean(emp.isTraining));
+    setEmpTrainingEndDate(emp.trainingEndDate || '');
     setEmpError(null);
     setEmpModalOpen(true);
+  };
+
+  const openTrainingModal = (emp: Employee) => {
+    if (employeeMgmtLocked) {
+      onRequestFeatureUnlock?.('karyawan-kelola');
+      return;
+    }
+    if (!isAttendanceAdmin) {
+      setPageError('Mode Biasa hanya dapat melihat data. Masuk Admin Absensi untuk mengatur status training karyawan.');
+      return;
+    }
+    setTrainingTargetEmp(emp);
+    setTrainingModalEnabled(emp.isTraining ? false : true);
+    setTrainingModalEndDate(emp.trainingEndDate || '');
+    setTrainingModalError(null);
+  };
+
+  const handleConfirmTrainingModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trainingTargetEmp) return;
+    const cleanEnd = trainingModalEndDate.trim();
+    if (trainingModalEnabled && cleanEnd !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(cleanEnd)) {
+      setTrainingModalError('Format perkiraan tanggal selesai training tidak valid.');
+      return;
+    }
+    setTrainingModalError(null);
+    setTrainingSaving(true);
+    try {
+      await updateEmployee(trainingTargetEmp.id, {
+        isTraining: trainingModalEnabled,
+        trainingEndDate: trainingModalEnabled ? cleanEnd : '',
+      });
+      await onRefresh();
+      setTrainingTargetEmp(null);
+    } catch (err) {
+      setTrainingModalError(
+        err instanceof Error ? err.message : 'Gagal memperbarui status masa training.'
+      );
+    } finally {
+      setTrainingSaving(false);
+    }
+  };
+
+  const openResignModal = (emp: Employee) => {
+    if (employeeMgmtLocked) {
+      onRequestFeatureUnlock?.('karyawan-kelola');
+      return;
+    }
+    if (!isAttendanceAdmin) {
+      setPageError('Mode Biasa hanya dapat melihat data. Masuk Admin Absensi untuk menonaktifkan karyawan.');
+      return;
+    }
+    setResignTargetEmp(emp);
+    setResignModalDate(emp.resignedAt || getTodayDateStr());
+    setResignModalReason(emp.resignReason || '');
+    setResignModalError(null);
+  };
+
+  const handleConfirmResign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resignTargetEmp) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(resignModalDate)) {
+      setResignModalError('Pilih tanggal resign yang valid.');
+      return;
+    }
+    setResignModalError(null);
+    setResignSaving(true);
+    try {
+      await updateEmployee(resignTargetEmp.id, {
+        active: false,
+        resignedAt: resignModalDate,
+        resignReason: resignModalReason.trim(),
+      });
+      await onRefresh();
+      setResignTargetEmp(null);
+    } catch (err) {
+      setResignModalError(
+        err instanceof Error ? err.message : 'Gagal menonaktifkan karyawan.'
+      );
+    } finally {
+      setResignSaving(false);
+    }
+  };
+
+  const handleConfirmReactivate = async () => {
+    if (!reactivateTargetEmp) return;
+    setReactivateSaving(true);
+    setPageError(null);
+    try {
+      await updateEmployee(reactivateTargetEmp.id, {
+        active: true,
+        resignedAt: '',
+        resignReason: '',
+      });
+      await onRefresh();
+      setReactivateTargetEmp(null);
+    } catch (err) {
+      setPageError(
+        err instanceof Error ? err.message : 'Gagal mengaktifkan kembali karyawan.'
+      );
+      setReactivateTargetEmp(null);
+    } finally {
+      setReactivateSaving(false);
+    }
   };
 
   const handleSaveEmployeeModal = async (e: React.FormEvent) => {
@@ -392,6 +586,14 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
       setEmpError('Kode karyawan minimal 2 karakter.');
       return;
     }
+    if (!empActive && !/^\d{4}-\d{2}-\d{2}$/.test(empResignedAt)) {
+      setEmpError('Tanggal resign wajib diisi (format YYYY-MM-DD) saat status Resign / Nonaktif.');
+      return;
+    }
+    if (empIsTraining && empTrainingEndDate.trim() !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(empTrainingEndDate.trim())) {
+      setEmpError('Format perkiraan selesai training harus YYYY-MM-DD.');
+      return;
+    }
 
     setEmpSaving(true);
     try {
@@ -403,6 +605,10 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
           position: empPosition.trim() || 'Staf',
           offDays: empOffDays,
           active: empActive,
+          resignedAt: empActive ? '' : empResignedAt,
+          resignReason: empActive ? '' : empResignReason.trim(),
+          isTraining: empIsTraining,
+          trainingEndDate: empIsTraining ? empTrainingEndDate.trim() : '',
         });
       } else {
         await createEmployee({
@@ -416,6 +622,16 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
           offDays: empOffDays,
           customOffDates: [],
           active: empActive,
+          isTraining: empIsTraining,
+          ...(empIsTraining && empTrainingEndDate.trim()
+            ? { trainingEndDate: empTrainingEndDate.trim() }
+            : {}),
+          ...(empActive
+            ? {}
+            : {
+                resignedAt: empResignedAt,
+                resignReason: empResignReason.trim(),
+              }),
         });
       }
       await onRefresh();
@@ -489,9 +705,37 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
               </p>
             </div>
           </div>
-          <span className="font-mono text-[11px] sm:text-xs text-sky-300 font-semibold tabular-nums px-2 sm:px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-800 shrink-0">
-            {activeEmployees.length} Staf
-          </span>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span className="font-mono text-[11px] sm:text-xs text-sky-300 font-semibold tabular-nums px-2 sm:px-2.5 py-1 rounded-lg bg-slate-900/80 border border-slate-800">
+              {activeEmployees.length} Aktif
+            </span>
+            {trainingEmployeesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('matriks');
+                  setStatusFilter((prev) => (prev === 'training' ? 'all' : 'training'));
+                }}
+                title="Klik untuk memfilter karyawan Masa Training (belum mendapat uang makan)"
+                className="font-mono text-[11px] sm:text-xs text-amber-200 font-semibold tabular-nums px-2 sm:px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-500/40 hover:bg-amber-900/80 transition-colors cursor-pointer"
+              >
+                {trainingEmployeesCount} Training
+              </button>
+            )}
+            {resignedEmployeesCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('matriks');
+                  setStatusFilter((prev) => (prev === 'resigned' ? 'all' : 'resigned'));
+                }}
+                title="Klik untuk memfilter daftar karyawan Resign / Nonaktif"
+                className="font-mono text-[11px] sm:text-xs text-rose-200 font-semibold tabular-nums px-2 sm:px-2.5 py-1 rounded-lg bg-rose-950/70 border border-rose-500/40 hover:bg-rose-900/80 transition-colors cursor-pointer"
+              >
+                {resignedEmployeesCount} Resign
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="relative mt-3 sm:mt-4 flex overflow-x-auto no-scrollbar sm:grid sm:grid-cols-4 lg:grid-cols-7 gap-2 sm:gap-3 -mx-1 px-1 sm:mx-0 sm:px-0">
@@ -597,12 +841,27 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                   ))}
               </select>
 
-              {(searchQuery !== '' || deptFilter !== 'all') && (
+              <select
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as 'all' | 'active' | 'training' | 'resigned')
+                }
+                aria-label="Filter Status Karyawan"
+                className="w-full sm:w-auto px-3 py-2.5 sm:py-2 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              >
+                <option value="all">Semua Status ({employees.length})</option>
+                <option value="active">Aktif Bekerja ({activeEmployees.length})</option>
+                <option value="training">Masa Training ({trainingEmployeesCount})</option>
+                <option value="resigned">Nonaktif / Resign ({resignedEmployeesCount})</option>
+              </select>
+
+              {(searchQuery !== '' || deptFilter !== 'all' || statusFilter !== 'all') && (
                 <button
                   type="button"
                   onClick={() => {
                     setSearchQuery('');
                     setDeptFilter('all');
+                    setStatusFilter('all');
                   }}
                   className="px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
                 >
@@ -663,17 +922,39 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                   return (
                     <div
                       key={emp.id}
-                      className={`p-4 space-y-3 ${!emp.active ? 'opacity-65' : ''}`}
+                      className={`p-4 space-y-3 ${!emp.active ? 'bg-rose-50/25' : ''}`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-semibold text-slate-900 truncate">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`text-sm font-semibold truncate ${
+                                !emp.active ? 'text-slate-600' : 'text-slate-900'
+                              }`}
+                            >
                               {emp.name}
                             </span>
+                            {emp.active && emp.isTraining && (
+                              <span
+                                title="Dalam masa training — belum mendapat hitungan uang makan"
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300"
+                              >
+                                <GraduationCap className="w-2.5 h-2.5 shrink-0" />
+                                <span>
+                                  {emp.trainingEndDate
+                                    ? `Training · s.d. ${formatIndonesianDate(emp.trainingEndDate)}`
+                                    : 'Masa Training'}
+                                </span>
+                              </span>
+                            )}
                             {!emp.active && (
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
-                                Nonaktif
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200">
+                                <UserX className="w-2.5 h-2.5 shrink-0" />
+                                <span>
+                                  {emp.resignedAt
+                                    ? `Resign · ${formatIndonesianDate(emp.resignedAt)}`
+                                    : 'Resign / Nonaktif'}
+                                </span>
                               </span>
                             )}
                           </div>
@@ -683,6 +964,41 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                           <div className="text-[11px] text-slate-600 mt-1 tabular-nums">
                             {shiftDisplay.label}
                           </div>
+                          {emp.active && emp.isTraining && (
+                            <div className="text-[11px] text-amber-700 font-medium mt-0.5">
+                              Belum mendapat uang makan harian (Rp 0)
+                            </div>
+                          )}
+                          {!emp.active && emp.resignReason && (
+                            <div className="text-[11px] text-rose-700/90 mt-1">
+                              Ket. Resign: {emp.resignReason}
+                            </div>
+                          )}
+                          {!emp.active && (() => {
+                            const rSum = resignedSummaryMap.get(emp.id);
+                            if (!rSum) return null;
+                            return (
+                              <div className="mt-2 p-2.5 rounded-lg bg-white border border-rose-200/80 space-y-1.5">
+                                <div className="text-[11px] text-slate-700 font-mono tabular-nums leading-relaxed">
+                                  Hadir <strong className="text-emerald-700">{rSum.totalAttendedDays} hr</strong>
+                                  {rSum.workDaysRecorded > 0 && ` (${rSum.attendancePct}%)`}
+                                  {' · '}Telat {rSum.terlambatCount}
+                                  {' · '}Izin {rSum.izinCount}
+                                  {' · '}Sakit {rSum.sakitCount}
+                                  {' · '}Alpha {rSum.alphaCount}
+                                  {rSum.totalOvertimeHours > 0 && ` · Lembur ${rSum.totalOvertimeHours.toFixed(1)}j`}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailResignEmp(emp)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-md hover:bg-rose-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Lihat Rincian Kehadiran</span>
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
                         {todayStatus.isOff && emp.active && (
                           <span className="px-2 py-0.5 text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 rounded-md whitespace-nowrap shrink-0">
@@ -739,15 +1055,57 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                       )}
 
                       {isAttendanceAdmin && (
-                        <div className="flex items-center gap-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
                           <button
                             type="button"
                             onClick={() => openScheduleModal(emp)}
                             className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer"
                           >
                             <CalendarDays className="w-3.5 h-3.5" />
-                            <span>Atur Jadwal</span>
+                            <span>Jadwal</span>
                           </button>
+                          {emp.active && (
+                            <button
+                              type="button"
+                              onClick={() => openTrainingModal(emp)}
+                              aria-label={`Atur masa training ${emp.name}`}
+                              className={`px-2.5 py-2 text-xs font-semibold rounded-lg inline-flex items-center justify-center gap-1 border cursor-pointer ${
+                                emp.isTraining
+                                  ? 'text-amber-900 bg-amber-100 border-amber-300 hover:bg-amber-200/80'
+                                  : 'text-slate-700 bg-slate-50 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              <GraduationCap className="w-3.5 h-3.5" />
+                              <span>{emp.isTraining ? 'Selesai Training' : 'Training'}</span>
+                            </button>
+                          )}
+                          {emp.active ? (
+                            <button
+                              type="button"
+                              onClick={() => openResignModal(emp)}
+                              aria-label={`Nonaktifkan resign ${emp.name}`}
+                              className="px-2.5 py-2 text-xs font-semibold text-rose-800 bg-rose-50 border border-rose-200 hover:bg-rose-100 rounded-lg inline-flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <UserX className="w-3.5 h-3.5" />
+                              <span>Resign</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (employeeMgmtLocked) {
+                                  onRequestFeatureUnlock?.('karyawan-kelola');
+                                  return;
+                                }
+                                setReactivateTargetEmp(emp);
+                              }}
+                              aria-label={`Aktifkan kembali ${emp.name}`}
+                              className="px-2.5 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg inline-flex items-center justify-center gap-1 cursor-pointer"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>Aktifkan</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => openEditEmployeeModal(emp)}
@@ -815,14 +1173,41 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                     return (
                       <tr
                         key={emp.id}
-                        className={`hover:bg-slate-50/70 ${!emp.active ? 'opacity-60' : ''}`}
+                        className={`hover:bg-slate-50/70 ${!emp.active ? 'bg-rose-50/20' : ''}`}
                       >
                         <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium text-slate-900">{emp.name}</span>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`font-medium ${
+                                !emp.active ? 'text-slate-600' : 'text-slate-900'
+                              }`}
+                            >
+                              {emp.name}
+                            </span>
+                            {emp.active && emp.isTraining && (
+                              <span
+                                title="Dalam masa training — belum mendapat hitungan uang makan harian"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-amber-50 text-amber-800 border border-amber-300"
+                              >
+                                <GraduationCap className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {emp.trainingEndDate
+                                    ? `Training · s.d. ${formatIndonesianDate(emp.trainingEndDate)}`
+                                    : 'Masa Training'}
+                                </span>
+                              </span>
+                            )}
                             {!emp.active && (
-                              <span className="text-[11px] font-medium text-slate-500">
-                                (Nonaktif)
+                              <span
+                                title={emp.resignReason || 'Karyawan sudah resign / nonaktif'}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-md bg-rose-50 text-rose-700 border border-rose-200"
+                              >
+                                <UserX className="w-3 h-3 shrink-0" />
+                                <span>
+                                  {emp.resignedAt
+                                    ? `Resign · ${formatIndonesianDate(emp.resignedAt)}`
+                                    : 'Resign / Nonaktif'}
+                                </span>
                               </span>
                             )}
                           </div>
@@ -839,6 +1224,38 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                               </span>
                             )}
                           </div>
+                          {emp.active && emp.isTraining && (
+                            <div className="text-[11px] text-amber-700 font-medium mt-0.5">
+                              Masa Training · Belum mendapat hitungan uang makan (Rp 0)
+                            </div>
+                          )}
+                          {!emp.active && emp.resignReason && (
+                            <div className="text-[11px] text-rose-700/90 mt-0.5">
+                              Ket. Resign: {emp.resignReason}
+                            </div>
+                          )}
+                          {!emp.active && (() => {
+                            const rSum = resignedSummaryMap.get(emp.id);
+                            if (!rSum) return null;
+                            return (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                <span className="text-[11px] font-mono tabular-nums text-slate-700">
+                                  Hadir <strong className="text-emerald-700">{rSum.totalAttendedDays} hr</strong>
+                                  {rSum.workDaysRecorded > 0 && ` (${rSum.attendancePct}%)`}
+                                  {' · '}Telat {rSum.terlambatCount}
+                                  {' · '}Izin/Sakit/Alpha {rSum.izinCount}/{rSum.sakitCount}/{rSum.alphaCount}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailResignEmp(emp)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-rose-800 bg-rose-50 border border-rose-200 rounded-md hover:bg-rose-100 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Rincian</span>
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </td>
 
                         {HARI_WEEKDAYS.map((day) => {
@@ -907,6 +1324,52 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                                 <CalendarDays className="w-3.5 h-3.5" />
                                 <span>Jadwal</span>
                               </button>
+                              {emp.active && (
+                                <button
+                                  type="button"
+                                  onClick={() => openTrainingModal(emp)}
+                                  title={
+                                    emp.isTraining
+                                      ? 'Ubah atau selesaikan Masa Training karyawan'
+                                      : 'Tandai karyawan dalam Masa Training (belum mendapat uang makan)'
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                                    emp.isTraining
+                                      ? 'text-amber-900 bg-amber-100 border-amber-300 hover:bg-amber-200/80'
+                                      : 'text-slate-700 bg-slate-50 border-slate-200 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  <GraduationCap className="w-3.5 h-3.5" />
+                                  <span>{emp.isTraining ? 'Selesai Training' : 'Training'}</span>
+                                </button>
+                              )}
+                              {emp.active ? (
+                                <button
+                                  type="button"
+                                  onClick={() => openResignModal(emp)}
+                                  title="Nonaktifkan karyawan sebagai Resign & atur tanggal resign"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
+                                >
+                                  <UserX className="w-3.5 h-3.5" />
+                                  <span>Resign</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (employeeMgmtLocked) {
+                                      onRequestFeatureUnlock?.('karyawan-kelola');
+                                      return;
+                                    }
+                                    setReactivateTargetEmp(emp);
+                                  }}
+                                  title="Aktifkan kembali karyawan"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer"
+                                >
+                                  <UserCheck className="w-3.5 h-3.5" />
+                                  <span>Aktifkan</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openEditEmployeeModal(emp)}
@@ -1430,17 +1893,116 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                 </div>
               </div>
 
-              {editingEmployee && (
-                <label className="flex items-center gap-2.5 text-xs font-medium text-slate-700 pt-1">
-                  <input
-                    type="checkbox"
-                    checked={empActive}
-                    onChange={(e) => setEmpActive(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-300 text-blue-700"
-                  />
-                  <span>Status Karyawan Aktif</span>
-                </label>
-              )}
+              <div className="space-y-3 pt-1">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                    Status Keaktifan Karyawan
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEmpActive(true)}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        empActive
+                          ? 'bg-emerald-50 border-emerald-500 text-emerald-800'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      <span>Aktif Bekerja</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmpActive(false);
+                        if (!/^\d{4}-\d{2}-\d{2}$/.test(empResignedAt)) {
+                          setEmpResignedAt(getTodayDateStr());
+                        }
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                        !empActive
+                          ? 'bg-rose-50 border-rose-500 text-rose-800'
+                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <UserX className="w-3.5 h-3.5" />
+                      <span>Nonaktif (Resign)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {empActive && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={empIsTraining}
+                        onChange={(e) => {
+                          setEmpIsTraining(e.target.checked);
+                          if (!e.target.checked) setEmpTrainingEndDate('');
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                      />
+                      <span className="text-xs leading-relaxed">
+                        <span className="font-semibold text-amber-950 block">
+                          Masa Training (Belum Dapat Uang Makan)
+                        </span>
+                        <span className="text-amber-800/90">
+                          Selama ditandai sebagai training, uang makan harian karyawan ini dihitung <strong>Rp 0</strong> pada rekap matriks &amp; ekspor Excel.
+                        </span>
+                      </span>
+                    </label>
+                    {empIsTraining && (
+                      <div className="pt-1">
+                        <label className="block text-xs font-semibold text-amber-900 mb-1">
+                          Perkiraan Tanggal Selesai Training (Opsional)
+                        </label>
+                        <input
+                          type="date"
+                          value={empTrainingEndDate}
+                          onChange={(e) => setEmpTrainingEndDate(e.target.value)}
+                          className="w-full px-3 py-2 text-xs font-mono bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!empActive && (
+                  <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-rose-900 mb-1">
+                          Tanggal Resign *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={empResignedAt}
+                          onChange={(e) => setEmpResignedAt(e.target.value)}
+                          className="w-full px-3 py-2 text-xs font-mono bg-white border border-rose-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-rose-900 mb-1">
+                          Keterangan Resign (Opsional)
+                        </label>
+                        <input
+                          type="text"
+                          maxLength={200}
+                          value={empResignReason}
+                          onChange={(e) => setEmpResignReason(e.target.value)}
+                          placeholder="Contoh: Mengundurkan diri"
+                          className="w-full px-3 py-2 text-xs bg-white border border-rose-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-rose-800/90 leading-relaxed">
+                      Karyawan nonaktif ditandai sebagai <strong>Sudah Resign</strong> dan dikeluarkan dari matriks absensi aktif, jadwal shift, serta rekap gaji berjalan, sementara data historis tetap aman.
+                    </p>
+                  </div>
+                )}
+              </div>
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
@@ -1463,6 +2025,271 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Modal Nonaktifkan Karyawan (Resign + Tanggal Resign) */}
+      {resignTargetEmp && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45">
+          <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-xl w-full max-w-md overflow-hidden pb-safe">
+            <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0">
+                  <UserX className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-semibold text-slate-900">
+                    Nonaktifkan Karyawan (Resign)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {resignTargetEmp.name} ({resignTargetEmp.employeeCode})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResignTargetEmp(null)}
+                aria-label="Tutup modal resign"
+                className="p-2 -mr-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmResign} className="p-5 sm:p-6 space-y-4">
+              {resignModalError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {resignModalError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Tanggal Resign *
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={resignModalDate}
+                  onChange={(e) => setResignModalDate(e.target.value)}
+                  className="w-full px-3 py-2.5 sm:py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-600/20 focus:border-rose-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Keterangan / Alasan Resign (Opsional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={200}
+                  value={resignModalReason}
+                  onChange={(e) => setResignModalReason(e.target.value)}
+                  placeholder="Contoh: Mengundurkan diri / Pindah domisili"
+                  className="w-full px-3 py-2.5 sm:py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-600/20 focus:border-rose-600"
+                />
+              </div>
+
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                Karyawan akan ditandai <strong>Nonaktif (Resign per {resignModalDate ? formatIndonesianDate(resignModalDate) : '-'})</strong>. Anda tetap bisa mengubah tanggal resign atau mengaktifkan kembali kapan saja.
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={resignSaving}
+                  onClick={() => setResignTargetEmp(null)}
+                  className="flex-1 sm:flex-initial px-4 py-2.5 sm:py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 disabled:opacity-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={resignSaving}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-rose-700 rounded-lg hover:bg-rose-800 disabled:opacity-50 cursor-pointer"
+                >
+                  <UserX className="w-3.5 h-3.5" />
+                  <span>{resignSaving ? 'Menyimpan...' : 'Nonaktifkan & Simpan'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Aktifkan Kembali Karyawan */}
+      {reactivateTargetEmp && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45">
+          <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-xl w-full max-w-md p-5 sm:p-6 space-y-4 pb-safe">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-base font-semibold text-slate-900">
+                  Aktifkan Kembali Karyawan?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Karyawan <strong className="text-slate-900">{reactivateTargetEmp.name}</strong> ({reactivateTargetEmp.employeeCode}) sebelumnya tercatat resign
+                  {reactivateTargetEmp.resignedAt ? ` pada ${formatIndonesianDate(reactivateTargetEmp.resignedAt)}` : ''}. Mengaktifkan kembali akan memulihkan status aktif dan menghapus penanda resign.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={reactivateSaving}
+                onClick={() => setReactivateTargetEmp(null)}
+                className="flex-1 sm:flex-initial px-4 py-2.5 sm:py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 disabled:opacity-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={reactivateSaving}
+                onClick={handleConfirmReactivate}
+                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-emerald-700 rounded-lg hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+              >
+                <UserCheck className="w-3.5 h-3.5" />
+                <span>{reactivateSaving ? 'Mengaktifkan...' : 'Ya, Aktifkan Kembali'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Atur Status Masa Training */}
+      {trainingTargetEmp && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45">
+          <div className="bg-white border border-slate-200 rounded-t-3xl sm:rounded-xl w-full max-w-md overflow-hidden pb-safe">
+            <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                  <GraduationCap className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-semibold text-slate-900">
+                    Status Masa Training
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {trainingTargetEmp.name} ({trainingTargetEmp.employeeCode})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTrainingTargetEmp(null)}
+                aria-label="Tutup modal masa training"
+                className="p-2 -mr-2 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmTrainingModal} className="p-5 sm:p-6 space-y-4">
+              {trainingModalError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
+                  {trainingModalError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Pilih Status Karyawan
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTrainingModalEnabled(true)}
+                    className={`px-3 py-2.5 text-xs font-semibold rounded-lg border text-left transition-colors cursor-pointer ${
+                      trainingModalEnabled
+                        ? 'bg-amber-50 border-amber-500 text-amber-900'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                      <span>Masa Training</span>
+                    </div>
+                    <div className="text-[10px] font-normal mt-0.5 text-amber-800/90">
+                      Uang makan Rp 0
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTrainingModalEnabled(false)}
+                    className={`px-3 py-2.5 text-xs font-semibold rounded-lg border text-left transition-colors cursor-pointer ${
+                      !trainingModalEnabled
+                        ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Selesai Training</span>
+                    </div>
+                    <div className="text-[10px] font-normal mt-0.5 text-emerald-800/90">
+                      Dapat uang makan normal
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {trainingModalEnabled ? (
+                <>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Perkiraan Tanggal Selesai Training (Opsional)
+                    </label>
+                    <input
+                      type="date"
+                      value={trainingModalEndDate}
+                      onChange={(e) => setTrainingModalEndDate(e.target.value)}
+                      className="w-full px-3 py-2.5 sm:py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-amber-600/20 focus:border-amber-600"
+                    />
+                  </div>
+                  <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
+                    Selama berstatus <strong>Masa Training</strong>, karyawan ini tetap tercatat kehadirannya di matriks, namun <strong>tidak mendapat hitungan uang makan (Rp 0)</strong> pada rekap bulanan maupun ekspor Excel.
+                  </div>
+                </>
+              ) : (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 leading-relaxed">
+                  Karyawan akan dikeluarkan dari status Masa Training dan mulai berhak menerima <strong>hitungan uang makan harian normal</strong> sesuai tarif yang berlaku.
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={trainingSaving}
+                  onClick={() => setTrainingTargetEmp(null)}
+                  className="flex-1 sm:flex-initial px-4 py-2.5 sm:py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 disabled:opacity-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={trainingSaving}
+                  className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white rounded-lg disabled:opacity-50 cursor-pointer ${
+                    trainingModalEnabled
+                      ? 'bg-amber-600 hover:bg-amber-700'
+                      : 'bg-emerald-700 hover:bg-emerald-800'
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  <span>
+                    {trainingSaving
+                      ? 'Menyimpan...'
+                      : trainingModalEnabled
+                        ? 'Tandai Masa Training'
+                        : 'Selesaikan Training'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Modal Konfirmasi Hapus Karyawan */}
       {deleteConfirmEmp && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45">
@@ -1502,6 +2329,19 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {detailResignEmp && (
+        <ResignedEmployeeDetailModal
+          employee={detailResignEmp}
+          attendanceRecords={attendanceRecords}
+          lateSettlements={lateSettlements}
+          warningLetters={warningLetters}
+          settings={settings}
+          isExportLocked={isExportLocked}
+          onRequestExportUnlock={() => onRequestFeatureUnlock?.('rekap-ekspor')}
+          onClose={() => setDetailResignEmp(null)}
+        />
       )}
     </div>
   );

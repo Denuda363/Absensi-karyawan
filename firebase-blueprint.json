@@ -195,6 +195,27 @@
         "active": {
           "type": "boolean"
         },
+        "isTraining": {
+          "type": "boolean",
+          "description": "True when employee is in training period and does not receive daily meal allowance."
+        },
+        "trainingEndDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^$",
+          "description": "Optional YYYY-MM-DD estimated training completion date."
+        },
+        "resignedAt": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$|^$",
+          "description": "Optional YYYY-MM-DD resignation date when active is false."
+        },
+        "resignReason": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Optional brief resignation or deactivation note."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

@@ -756,6 +756,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   setMealHeader(mealTotalStartCol, mealEndCol, 'TOTAL UANG MAKAN (1 BULAN)');
 
   const mealFirstEmpRow = mealHdrRow + 1;
+  let sheet1GrandMealTotal = 0;
   if (sortedEmployees.length === 0) {
     ws.getRow(mealFirstEmpRow).height = 22;
     ws.mergeCells(`F${mealFirstEmpRow}:${mealEndColLetter}${mealFirstEmpRow}`);
@@ -771,7 +772,10 @@ export async function exportAttendanceMatrixToExcel(params: {
         const rec = recMap.get(`${emp.id}__${dateStr}`);
         return rec && statusToMatrixCode(rec.status) === 'H' ? acc + 1 : acc;
       }, 0);
-      const empMealTotal = empHCount * mealAllowancePerDay;
+      const isTrainingEmp = Boolean(emp.isTraining);
+      const empMealRate = isTrainingEmp ? 0 : mealAllowancePerDay;
+      const empMealTotal = empHCount * empMealRate;
+      sheet1GrandMealTotal += empMealTotal;
 
       ws.getRow(mr).height = 21;
       const rowBg = empIdx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
@@ -784,7 +788,7 @@ export async function exportAttendanceMatrixToExcel(params: {
       cId.border = LIGHT_BORDER;
 
       const cName = ws.getCell(mr, 7);
-      cName.value = emp.name;
+      cName.value = isTrainingEmp ? `${emp.name} (Training)` : emp.name;
       cName.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
       cName.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cName.alignment = { horizontal: 'left', vertical: 'middle' };
@@ -792,8 +796,8 @@ export async function exportAttendanceMatrixToExcel(params: {
 
       ws.mergeCells(`H${mr}:${colLetter(DAY_START_COL + 3)}${mr}`);
       const cDiv = ws.getCell(mr, 8);
-      cDiv.value = `${emp.department} · ${emp.position}`;
-      cDiv.font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } };
+      cDiv.value = `${emp.department} · ${emp.position}${isTrainingEmp ? ' (Masa Training - Belum Dapat Uang Makan)' : ''}`;
+      cDiv.font = { name: 'Calibri', size: 10, color: { argb: isTrainingEmp ? 'FFB45309' : 'FF334155' } };
       cDiv.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cDiv.alignment = { horizontal: 'left', vertical: 'middle' };
       applyBorderToRange(ws, mr, 8, mr, DAY_START_COL + 3, LIGHT_BORDER);
@@ -809,9 +813,9 @@ export async function exportAttendanceMatrixToExcel(params: {
 
       ws.mergeCells(`${colLetter(mealRateCol)}${mr}:${colLetter(mealTotalStartCol - 1)}${mr}`);
       const cRate = ws.getCell(mr, mealRateCol);
-      cRate.value = mealAllowancePerDay;
+      cRate.value = empMealRate;
       cRate.numFmt = '"Rp "#,##0';
-      cRate.font = { name: 'Calibri', size: 10, color: { argb: 'FF334155' } };
+      cRate.font = { name: 'Calibri', size: 10, color: { argb: isTrainingEmp ? 'FFB45309' : 'FF334155' } };
       cRate.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cRate.alignment = { horizontal: 'right', vertical: 'middle' };
       applyBorderToRange(ws, mr, mealRateCol, mr, mealTotalStartCol - 1, LIGHT_BORDER);
@@ -823,7 +827,7 @@ export async function exportAttendanceMatrixToExcel(params: {
         result: empMealTotal,
       };
       cTotal.numFmt = '"Rp "#,##0';
-      cTotal.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF065F46' } };
+      cTotal.font = { name: 'Calibri', size: 10, bold: true, color: { argb: isTrainingEmp ? 'FF64748B' : 'FF065F46' } };
       cTotal.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cTotal.alignment = { horizontal: 'right', vertical: 'middle' };
       applyBorderToRange(ws, mr, mealTotalStartCol, mr, mealEndCol, LIGHT_BORDER);
@@ -856,7 +860,7 @@ export async function exportAttendanceMatrixToExcel(params: {
 
     ws.mergeCells(`${colLetter(mealRateCol)}${mealTotalRow}:${colLetter(mealTotalStartCol - 1)}${mealTotalRow}`);
     const mTotRate = ws.getCell(mealTotalRow, mealRateCol);
-    mTotRate.value = mealAllowancePerDay;
+    mTotRate.value = sortedEmployees.every((e) => Boolean(e.isTraining)) ? 0 : mealAllowancePerDay;
     mTotRate.numFmt = '"Rp "#,##0';
     mTotRate.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF334155' } };
     mTotRate.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
@@ -868,7 +872,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     const mTotAmt = ws.getCell(mealTotalRow, mealTotalStartCol);
     mTotAmt.value = {
       formula: `SUM(${totMealColLetter}${mealFirstEmpRow}:${totMealColLetter}${mealLastEmpRow})`,
-      result: grandTotalH * mealAllowancePerDay,
+      result: sheet1GrandMealTotal,
     };
     mTotAmt.numFmt = '"Rp "#,##0';
     mTotAmt.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF065F46' } };
@@ -990,10 +994,11 @@ export async function exportAttendanceMatrixToExcel(params: {
     const pct = denom > 0 ? attendedTotal / denom : 0;
 
     const weeklyShift = getEmployeeWeeklyShiftSummary(emp.id, shifts);
-    const shiftLabel =
+    const baseShiftLabel =
       weeklyShift.uniqueShiftNames.length > 0
         ? weeklyShift.uniqueShiftNames.join(' / ')
         : 'Diatur di Jadwal Shift';
+    const shiftLabel = emp.isTraining ? `${baseShiftLabel} [Training]` : baseShiftLabel;
 
     return {
       emp,
@@ -1097,6 +1102,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   let sumTotalLibur = 0;
   let sumTotalWorkHours = 0;
   let sumTotalOvertime = 0;
+  let sumTotalMealAllowance = 0;
 
   if (summaryRowData.length === 0) {
     wsSummary.getRow(5).height = 24;
@@ -1122,6 +1128,10 @@ export async function exportAttendanceMatrixToExcel(params: {
         8
       );
 
+      const isTrainingEmp = Boolean(item.emp.isTraining);
+      const empMealRate = isTrainingEmp ? 0 : mealAllowancePerDay;
+      const empMealTotal = item.attendedTotal * empMealRate;
+
       sumTotalWorkDays += item.effectiveWorkDays;
       sumTotalHadir += item.hadirCount;
       sumTotalLate += item.terlambatCount;
@@ -1134,13 +1144,14 @@ export async function exportAttendanceMatrixToExcel(params: {
       sumTotalLibur += item.liburCount;
       sumTotalWorkHours += item.workHours;
       sumTotalOvertime += item.otHours;
+      sumTotalMealAllowance += empMealTotal;
 
       const rowBg = idx % 2 === 1 ? 'FFF8FAFC' : 'FFFFFFFF';
 
       const values: (string | number | { formula: string; result: number })[] = [
         idx + 1,
         item.emp.employeeCode,
-        item.emp.name,
+        isTrainingEmp ? `${item.emp.name} (Training)` : item.emp.name,
         item.emp.department,
         item.shiftLabel,
         item.offLabel,
@@ -1159,10 +1170,10 @@ export async function exportAttendanceMatrixToExcel(params: {
           formula: `IFERROR((H${r}+I${r}+J${r})/(H${r}+I${r}+J${r}+L${r}+M${r}+N${r}),0)`,
           result: item.pct,
         },
-        mealAllowancePerDay,
+        empMealRate,
         {
           formula: `K${r}*S${r}`,
-          result: item.attendedTotal * mealAllowancePerDay,
+          result: empMealTotal,
         },
         item.sakitWithNoteCount,
         item.sakitWithoutNoteCount,
@@ -1178,7 +1189,16 @@ export async function exportAttendanceMatrixToExcel(params: {
           name: 'Calibri',
           size: 10,
           bold: cIdx === 2 || cIdx === 10 || cIdx === 17 || cIdx === 19,
-          color: { argb: cIdx === 19 ? 'FF065F46' : 'FF0F172A' },
+          color: {
+            argb:
+              cIdx === 19
+                ? isTrainingEmp
+                  ? 'FF64748B'
+                  : 'FF065F46'
+                : cIdx === 18 && isTrainingEmp
+                  ? 'FFB45309'
+                  : 'FF0F172A',
+          },
         };
         cell.alignment = {
           horizontal:
@@ -1261,7 +1281,9 @@ export async function exportAttendanceMatrixToExcel(params: {
     totalPctCell.border = THIN_BORDER;
 
     const totalRateCell = totalRow.getCell(19);
-    totalRateCell.value = mealAllowancePerDay;
+    totalRateCell.value = summaryRowData.every((r) => Boolean(r.emp.isTraining))
+      ? 0
+      : mealAllowancePerDay;
     totalRateCell.numFmt = '"Rp "#,##0';
     totalRateCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF334155' } };
     totalRateCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
@@ -1271,7 +1293,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     const totalMealCell = totalRow.getCell(20);
     totalMealCell.value = {
       formula: `SUM(T${sumFirstRow}:T${sumLastRow})`,
-      result: totalAttAll * mealAllowancePerDay,
+      result: sumTotalMealAllowance,
     };
     totalMealCell.numFmt = '"Rp "#,##0';
     totalMealCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF065F46' } };

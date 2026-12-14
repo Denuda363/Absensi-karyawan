@@ -981,7 +981,10 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
                     subtitle: `${emp.position} · ${emp.department}`,
                     ...(emp.active
                       ? {}
-                      : { badgeText: 'Nonaktif', badgeTone: 'amber' as const }),
+                      : {
+                          badgeText: emp.resignedAt ? `Resign (${emp.resignedAt})` : 'Nonaktif',
+                          badgeTone: 'amber' as const,
+                        }),
                   }))}
                   className="w-full"
                 />

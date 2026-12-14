@@ -49,6 +49,7 @@ import {
   getDayNameIndonesian,
   getDayOfWeekFromDateStr,
   getDaysInMonth,
+  getEmployeeMealAllowanceRate,
   getMonthMetadata,
   getTodayDateStr,
   isEmployeeOffDay,
@@ -1466,7 +1467,17 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     0,
     Math.round(Number(settings?.mealAllowancePerDay ?? 10000))
   );
-  const grandMealAllowanceTotal = matrixData.totals.h * mealAllowancePerDay;
+  const trainingEmployeesInMatrix = matrixData.rows.filter((r) =>
+    Boolean(r.employee.isTraining)
+  ).length;
+  const eligibleMealH = matrixData.rows.reduce(
+    (acc, r) => (r.employee.isTraining ? acc : acc + r.summary.h),
+    0
+  );
+  const grandMealAllowanceTotal = matrixData.rows.reduce(
+    (acc, r) => acc + r.summary.h * getEmployeeMealAllowanceRate(r.employee, mealAllowancePerDay),
+    0
+  );
 
   const estimatedMatrixHeight =
     36 + Math.max(300, 56 + Math.max(1, matrixData.rows.length) * 16 + 74);
@@ -1534,6 +1545,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
             <div className="col-span-2 sm:col-span-1 rounded-xl bg-slate-900/80 border border-slate-800 px-2.5 sm:px-3 py-1.5 flex sm:block items-center justify-between gap-2">
               <div className="text-[10px] text-slate-400">
                 Uang Makan (Rp {mealAllowancePerDay.toLocaleString('id-ID')}/hr)
+                {trainingEmployeesInMatrix > 0 && (
+                  <span className="ml-1 text-amber-300/90">
+                    · {trainingEmployeesInMatrix} training Rp 0
+                  </span>
+                )}
               </div>
               <div className="font-mono text-xs sm:text-sm font-bold text-amber-300 tabular-nums">
                 Rp {grandMealAllowanceTotal.toLocaleString('id-ID')}
@@ -2731,7 +2747,15 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                             {row.employee.employeeCode}
                           </td>
                           <td className="sticky left-0 z-10 print:static bg-white border border-slate-400 px-2 sm:px-2.5 py-1 font-semibold text-slate-900 whitespace-nowrap max-w-[138px] sm:max-w-none truncate shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] print:shadow-none matrix-print-name-col">
-                            {row.employee.name}
+                            <span>{row.employee.name}</span>
+                            {row.employee.isTraining && (
+                              <span
+                                title="Masa Training — belum mendapat hitungan uang makan"
+                                className="ml-1.5 inline-block px-1 py-0 text-[9px] print:text-[6px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 rounded align-middle"
+                              >
+                                TRN
+                              </span>
+                            )}
                           </td>
                           <td className="border border-slate-400 px-2 py-1 text-center text-slate-700 whitespace-nowrap matrix-print-off-col">
                             {formatOffDaysSummary(row.employee.offDays)}
@@ -3130,7 +3154,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       </tr>
                     ) : (
                       matrixData.rows.map((row, idx) => {
-                        const empMealTotal = row.summary.h * mealAllowancePerDay;
+                        const isTrainingEmp = Boolean(row.employee.isTraining);
+                        const empMealRate = getEmployeeMealAllowanceRate(
+                          row.employee,
+                          mealAllowancePerDay
+                        );
+                        const empMealTotal = row.summary.h * empMealRate;
                         const rowBgClass = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
                         return (
                           <tr
@@ -3144,21 +3173,54 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                               {row.employee.employeeCode}
                             </td>
                             <td
-                              title={row.employee.name}
+                              title={
+                                isTrainingEmp
+                                  ? `${row.employee.name} (Masa Training — belum mendapat uang makan)`
+                                  : row.employee.name
+                              }
                               className={`sticky left-0 z-10 print:static ${rowBgClass} border border-slate-400 py-1 px-2.5 font-semibold text-slate-900 whitespace-nowrap min-w-[132px] max-w-[164px] sm:max-w-none sm:min-w-[170px] truncate shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] print:shadow-none`}
                             >
-                              {row.employee.name}
+                              <span>{row.employee.name}</span>
+                              {isTrainingEmp && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[9px] print:text-[6.5px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 rounded align-middle">
+                                  Training
+                                </span>
+                              )}
                             </td>
                             <td className="border border-slate-400 py-1 px-2.5 text-slate-700 whitespace-nowrap">
-                              {row.employee.department} · {row.employee.position}
+                              <span>
+                                {row.employee.department} · {row.employee.position}
+                              </span>
+                              {isTrainingEmp && (
+                                <span className="ml-1.5 text-[10px] print:text-[7px] font-semibold text-amber-700">
+                                  · Masa Training
+                                </span>
+                              )}
                             </td>
                             <td className="border border-slate-400 py-1 px-2 text-center font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
                               {row.summary.h} hari
                             </td>
-                            <td className="border border-slate-400 py-1 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                              Rp {mealAllowancePerDay.toLocaleString('id-ID')}
+                            <td
+                              className={`border border-slate-400 py-1 px-2.5 text-right font-mono tabular-nums whitespace-nowrap ${
+                                isTrainingEmp ? 'text-amber-700 font-semibold' : 'text-slate-700'
+                              }`}
+                            >
+                              {isTrainingEmp ? (
+                                <span>
+                                  Rp 0{' '}
+                                  <span className="text-[9px] print:text-[6.5px] font-sans font-semibold text-amber-700">
+                                    (Training)
+                                  </span>
+                                </span>
+                              ) : (
+                                `Rp ${empMealRate.toLocaleString('id-ID')}`
+                              )}
                             </td>
-                            <td className="border border-slate-400 py-1 px-2.5 text-right font-mono font-bold tabular-nums text-emerald-800 whitespace-nowrap">
+                            <td
+                              className={`border border-slate-400 py-1 px-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
+                                isTrainingEmp ? 'text-slate-500' : 'text-emerald-800'
+                              }`}
+                            >
                               Rp {empMealTotal.toLocaleString('id-ID')}
                             </td>
                           </tr>
@@ -3180,7 +3242,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           TOTAL REKAPAN UANG MAKAN ({matrixData.rows.length} KARYAWAN)
                         </td>
                         <td className="border border-slate-400 py-1.5 px-2 text-center font-mono tabular-nums text-slate-900 whitespace-nowrap">
-                          {matrixData.totals.h} hari
+                          <div>{matrixData.totals.h} hari</div>
+                          {trainingEmployeesInMatrix > 0 && (
+                            <div className="text-[9px] print:text-[6.5px] font-sans font-medium text-amber-800">
+                              {eligibleMealH} hr dpt makan
+                            </div>
+                          )}
                         </td>
                         <td className="border border-slate-400 py-1.5 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                           Rp {mealAllowancePerDay.toLocaleString('id-ID')}

@@ -453,6 +453,23 @@ function buildEmployeeDocData(emp: Employee, ownerUid: string, existingCreatedAt
       ? emp.customOffDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 31)
       : [],
     active: emp.active !== false,
+    isTraining: Boolean(emp.isTraining),
+    trainingEndDate:
+      emp.isTraining &&
+      typeof emp.trainingEndDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(emp.trainingEndDate)
+        ? emp.trainingEndDate
+        : '',
+    resignedAt:
+      emp.active === false &&
+      typeof emp.resignedAt === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(emp.resignedAt)
+        ? emp.resignedAt
+        : '',
+    resignReason:
+      emp.active === false && typeof emp.resignReason === 'string'
+        ? emp.resignReason.trim().slice(0, 200)
+        : '',
     createdAt: existingCreatedAt || serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1365,6 +1382,22 @@ export async function fetchAllStateFromFirestore(): Promise<PulledFirestoreState
         offDays: Array.isArray(x.offDays) ? x.offDays.map(Number) : [],
         customOffDates: Array.isArray(x.customOffDates) ? x.customOffDates.map(String) : [],
         active: x.active !== false,
+        ...(x.isTraining === true ? { isTraining: true } : {}),
+        ...(x.isTraining === true &&
+        typeof x.trainingEndDate === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(x.trainingEndDate)
+          ? { trainingEndDate: x.trainingEndDate }
+          : {}),
+        ...(x.active === false &&
+        typeof x.resignedAt === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(x.resignedAt)
+          ? { resignedAt: x.resignedAt }
+          : {}),
+        ...(x.active === false &&
+        typeof x.resignReason === 'string' &&
+        x.resignReason.trim()
+          ? { resignReason: x.resignReason.trim().slice(0, 200) }
+          : {}),
         createdAt: timestampToIso(x.createdAt),
         updatedAt: timestampToIso(x.updatedAt),
       };
@@ -2260,6 +2293,22 @@ export function subscribeFirestoreRealtime(
                 ? x.customOffDates.map(String)
                 : [],
               active: x.active !== false,
+              ...(x.isTraining === true ? { isTraining: true } : {}),
+              ...(x.isTraining === true &&
+              typeof x.trainingEndDate === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(x.trainingEndDate)
+                ? { trainingEndDate: x.trainingEndDate }
+                : {}),
+              ...(x.active === false &&
+              typeof x.resignedAt === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(x.resignedAt)
+                ? { resignedAt: x.resignedAt }
+                : {}),
+              ...(x.active === false &&
+              typeof x.resignReason === 'string' &&
+              x.resignReason.trim()
+                ? { resignReason: x.resignReason.trim().slice(0, 200) }
+                : {}),
               createdAt: timestampToIso(x.createdAt),
               updatedAt: timestampToIso(x.updatedAt),
             };

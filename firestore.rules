@@ -146,7 +146,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'userId', 'employeeCode', 'name', 'department', 'position',
           'shiftName', 'shiftStart', 'shiftEnd', 'offDays', 'customOffDates',
-          'active', 'createdAt', 'updatedAt'
+          'active', 'isTraining', 'trainingEndDate', 'resignedAt', 'resignReason',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && isValidId(data.userId)
@@ -162,6 +163,10 @@ service cloud.firestore {
         && data.customOffDates is list && data.customOffDates.size() <= 31
         && (data.customOffDates.size() == 0 || isValidDateStr(data.customOffDates[0]))
         && data.active is bool
+        && (!('isTraining' in data) || data.isTraining is bool)
+        && (!('trainingEndDate' in data) || (data.trainingEndDate is string && data.trainingEndDate.size() <= 10 && (data.trainingEndDate.size() == 0 || isValidDateStr(data.trainingEndDate))))
+        && (!('resignedAt' in data) || (data.resignedAt is string && data.resignedAt.size() <= 10 && (data.resignedAt.size() == 0 || isValidDateStr(data.resignedAt))))
+        && (!('resignReason' in data) || (data.resignReason is string && data.resignReason.size() <= 200))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -627,7 +632,8 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'userId', 'employeeCode', 'name', 'department', 'position',
               'shiftName', 'shiftStart', 'shiftEnd', 'offDays', 'customOffDates',
-              'active', 'updatedAt'
+              'active', 'isTraining', 'trainingEndDate', 'resignedAt', 'resignReason',
+              'updatedAt'
             ])
           ) ||
           (
