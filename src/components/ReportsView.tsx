@@ -34,9 +34,11 @@ import {
   formatIndonesianMonth,
   formatOffDaysSummary,
   getCurrentYearMonth,
+  getDaysInMonth,
   getEmployeeWeeklyShiftSummary,
   getMonthEffectiveWorkDays,
   getTodayDateStr,
+  isEmployeeOffDay,
   isEmployeeShiftAssigned,
   isSubFeatureLocked,
   LateSettlement,
@@ -239,7 +241,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [formMethod, setFormMethod] = useState<LateSettlementMethod>('tambahan_jam_kerja');
   const [formDate, setFormDate] = useState<string>(getTodayDateStr());
   const [formMinutes, setFormMinutes] = useState<number>(30);
-  const [formExtraPlacement, setFormExtraPlacement] = useState<'awal_shift' | 'akhir_shift'>('akhir_shift');
+  const [formExtraPlacement, setFormExtraPlacement] = useState<
+    'awal_shift' | 'akhir_shift' | 'hari_libur'
+  >('akhir_shift');
   const [formExtraStart, setFormExtraStart] = useState<string>('');
   const [formExtraEnd, setFormExtraEnd] = useState<string>('');
   const [formDeductionAmount, setFormDeductionAmount] = useState<number>(0);
@@ -929,6 +933,26 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     [employees, formEmpId]
   );
 
+  const selectedFormDateOffInfo = useMemo(() => {
+    if (!selectedFormEmployee || !formDate || !/^\d{4}-\d{2}-\d{2}$/.test(formDate)) {
+      return { isOff: false, reason: null as 'mingguan' | 'khusus' | null };
+    }
+    return isEmployeeOffDay(selectedFormEmployee, formDate);
+  }, [selectedFormEmployee, formDate]);
+
+  const employeeOffDatesInSelectedMonth = useMemo(() => {
+    if (!selectedFormEmployee || !/^\d{4}-\d{2}$/.test(selectedMonth)) return [];
+    const monthDates = getDaysInMonth(selectedMonth);
+    const out: Array<{ date: string; reason: 'mingguan' | 'khusus' | null }> = [];
+    for (const dateStr of monthDates) {
+      const info = isEmployeeOffDay(selectedFormEmployee, dateStr);
+      if (info.isOff) {
+        out.push({ date: dateStr, reason: info.reason });
+      }
+    }
+    return out;
+  }, [selectedFormEmployee, selectedMonth]);
+
   const resolveShiftBoundsForDate = (empId: string, dateStr: string) => {
     const emp = employees.find((e) => e.id === empId);
     const summary = lateEmployeeSummaries.find((s) => s.employee.id === empId);
@@ -987,11 +1011,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   );
 
   const computeExtraRangeForPlacement = (
-    placement: 'awal_shift' | 'akhir_shift',
+    placement: 'awal_shift' | 'akhir_shift' | 'hari_libur',
     minutes: number,
-    bounds: { shiftStart: string; shiftEnd: string }
+    bounds: { shiftStart: string; shiftEnd: string },
+    preferredStart?: string
   ) => {
     const cleanMin = Math.max(0, Math.round(minutes));
+    if (placement === 'hari_libur') {
+      const start = preferredStart || '09:00';
+      const end = cleanMin > 0 ? addMinutesToTimeStr(start, cleanMin) : start;
+      return { start, end };
+    }
     if (placement === 'awal_shift') {
       const end = bounds.shiftStart || '08:00';
       const start = cleanMin > 0 ? addMinutesToTimeStr(end, -cleanMin) : end;
@@ -1024,11 +1054,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       employeeId ||
       scopedEmployees[0]?.id ||
       '';
+    const chosenEmp = employees.find((e) => e.id === chosenEmpId) ?? null;
     const todayDate = getTodayDateStr();
     const remaining = targetSummary?.remainingLateMinutes ?? 0;
     const defaultMinutes = remaining > 0 ? Math.min(30, remaining) : 30;
     const bounds = resolveShiftBoundsForDate(chosenEmpId, todayDate);
-    const defaultPlacement: 'awal_shift' | 'akhir_shift' = 'akhir_shift';
+    const isOffToday = chosenEmp ? isEmployeeOffDay(chosenEmp, todayDate).isOff : false;
+    const defaultPlacement: 'awal_shift' | 'akhir_shift' | 'hari_libur' = isOffToday
+      ? 'hari_libur'
+      : 'akhir_shift';
     const range = computeExtraRangeForPlacement(defaultPlacement, defaultMinutes, bounds);
 
     setFormEmpId(chosenEmpId);
@@ -1048,11 +1082,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setFormEmpId(newEmpId);
     setFormError(null);
     const summary = lateEmployeeSummaries.find((s) => s.employee.id === newEmpId);
+    const emp = employees.find((e) => e.id === newEmpId) ?? null;
     const remaining = summary?.remainingLateMinutes ?? 0;
     const nextMin = remaining > 0 ? Math.min(30, remaining) : 30;
     setFormMinutes(nextMin);
+    const isOffDate = emp && formDate ? isEmployeeOffDay(emp, formDate).isOff : false;
+    const nextPlacement: 'awal_shift' | 'akhir_shift' | 'hari_libur' = isOffDate
+      ? 'hari_libur'
+      : formExtraPlacement === 'hari_libur'
+        ? 'akhir_shift'
+        : formExtraPlacement;
+    setFormExtraPlacement(nextPlacement);
     const bounds = resolveShiftBoundsForDate(newEmpId, formDate);
-    const range = computeExtraRangeForPlacement(formExtraPlacement, nextMin, bounds);
+    const range = computeExtraRangeForPlacement(nextPlacement, nextMin, bounds);
     setFormExtraStart(range.start);
     setFormExtraEnd(range.end);
     setFormDeductionAmount(nextMin * defaultRatePerMinute);
@@ -1062,18 +1104,36 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setFormDate(nextDate);
     setFormError(null);
     if (formMethod === 'tambahan_jam_kerja' && formEmpId && nextDate) {
+      const emp = employees.find((e) => e.id === formEmpId) ?? null;
+      const isOffDate = emp ? isEmployeeOffDay(emp, nextDate).isOff : false;
+      const nextPlacement: 'awal_shift' | 'akhir_shift' | 'hari_libur' = isOffDate
+        ? 'hari_libur'
+        : formExtraPlacement === 'hari_libur'
+          ? 'akhir_shift'
+          : formExtraPlacement;
+      setFormExtraPlacement(nextPlacement);
       const bounds = resolveShiftBoundsForDate(formEmpId, nextDate);
-      const range = computeExtraRangeForPlacement(formExtraPlacement, formMinutes, bounds);
+      const range = computeExtraRangeForPlacement(
+        nextPlacement,
+        formMinutes,
+        bounds,
+        nextPlacement === 'hari_libur' ? formExtraStart || '09:00' : undefined
+      );
       setFormExtraStart(range.start);
       setFormExtraEnd(range.end);
     }
   };
 
-  const handlePlacementChange = (placement: 'awal_shift' | 'akhir_shift') => {
+  const handlePlacementChange = (placement: 'awal_shift' | 'akhir_shift' | 'hari_libur') => {
     setFormExtraPlacement(placement);
     setFormError(null);
     const bounds = resolveShiftBoundsForDate(formEmpId, formDate);
-    const range = computeExtraRangeForPlacement(placement, formMinutes, bounds);
+    const range = computeExtraRangeForPlacement(
+      placement,
+      formMinutes,
+      bounds,
+      placement === 'hari_libur' ? '09:00' : undefined
+    );
     setFormExtraStart(range.start);
     setFormExtraEnd(range.end);
   };
@@ -1083,7 +1143,11 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setFormMinutes(clean);
     setFormError(null);
     if (formMethod === 'tambahan_jam_kerja' && clean > 0) {
-      if (formExtraPlacement === 'awal_shift') {
+      if (formExtraPlacement === 'hari_libur') {
+        const anchorStart = formExtraStart || '09:00';
+        setFormExtraStart(anchorStart);
+        setFormExtraEnd(addMinutesToTimeStr(anchorStart, clean));
+      } else if (formExtraPlacement === 'awal_shift') {
         const anchorEnd = formExtraEnd || selectedFormShiftBounds.shiftStart || '08:00';
         setFormExtraEnd(anchorEnd);
         setFormExtraStart(addMinutesToTimeStr(anchorEnd, -clean));
@@ -1100,10 +1164,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     setFormExtraStart(nextStart);
     setFormExtraEnd(nextEnd);
     setFormError(null);
-    if (nextEnd && nextEnd === selectedFormShiftBounds.shiftStart && nextStart !== selectedFormShiftBounds.shiftEnd) {
-      setFormExtraPlacement('awal_shift');
-    } else if (nextStart && nextStart === selectedFormShiftBounds.shiftEnd) {
-      setFormExtraPlacement('akhir_shift');
+    if (formExtraPlacement !== 'hari_libur') {
+      if (
+        nextEnd &&
+        nextEnd === selectedFormShiftBounds.shiftStart &&
+        nextStart !== selectedFormShiftBounds.shiftEnd
+      ) {
+        setFormExtraPlacement('awal_shift');
+      } else if (nextStart && nextStart === selectedFormShiftBounds.shiftEnd) {
+        setFormExtraPlacement('akhir_shift');
+      }
     }
     const diff = calculateTimeDiffMinutes(nextStart, nextEnd);
     if (diff > 0) {
@@ -1147,7 +1217,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     try {
       const empName = selectedFormEmployee?.name || 'Karyawan';
       const placementLabel =
-        formExtraPlacement === 'awal_shift' ? 'di awal shift' : 'setelah akhir shift';
+        formExtraPlacement === 'hari_libur'
+          ? 'di hari libur karyawan'
+          : formExtraPlacement === 'awal_shift'
+            ? 'di awal shift'
+            : 'setelah akhir shift';
+      const placementShortLabel =
+        formExtraPlacement === 'hari_libur'
+          ? 'Hari Libur'
+          : formExtraPlacement === 'awal_shift'
+            ? 'Awal Shift'
+            : 'Akhir Shift';
       const timeRangeDesc =
         formExtraStart && formExtraEnd ? ` (${formExtraStart}–${formExtraEnd})` : '';
       const defaultNote =
@@ -1177,9 +1257,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       const nextRemaining = Math.max(0, remaining - formMinutes);
       setBannerMessage(
         formMethod === 'tambahan_jam_kerja'
-          ? `Ganti kekurangan jam ${empName} sebesar ${formMinutes} menit (${
-              formExtraPlacement === 'awal_shift' ? 'Awal Shift' : 'Akhir Shift'
-            }${formExtraStart && formExtraEnd ? ` · ${formExtraStart}–${formExtraEnd}` : ''}) dicatat. Sisa tunggakan: ${nextRemaining} menit.`
+          ? `Ganti kekurangan jam ${empName} sebesar ${formMinutes} menit (${placementShortLabel}${
+              formExtraStart && formExtraEnd ? ` · ${formExtraStart}–${formExtraEnd}` : ''
+            }) dicatat. Sisa tunggakan: ${nextRemaining} menit.`
           : `Potongan gaji ${empName} untuk ${formMinutes} menit kekurangan jam (${formatRupiah(
               formDeductionAmount
             )}) dicatat. Sisa tunggakan: ${nextRemaining} menit.`
@@ -3533,13 +3613,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             {st.method === 'tambahan_jam_kerja'
                               ? st.extraWorkStart && st.extraWorkEnd
                                 ? (() => {
+                                    const emp = employees.find((e) => e.id === st.employeeId);
+                                    const isOff =
+                                      (emp ? isEmployeeOffDay(emp, st.date).isOff : false) ||
+                                      /hari libur/i.test(st.notes || '');
                                     const empBounds = resolveShiftBoundsForDate(st.employeeId, st.date);
-                                    const pos =
-                                      st.extraWorkEnd === empBounds.shiftStart
+                                    const pos = isOff
+                                      ? ' · Hari Libur'
+                                      : st.extraWorkEnd === empBounds.shiftStart
                                         ? ' · Awal Shift'
                                         : st.extraWorkStart === empBounds.shiftEnd
-                                        ? ' · Akhir Shift'
-                                        : '';
+                                          ? ' · Akhir Shift'
+                                          : '';
                                     return `${st.extraWorkStart}–${st.extraWorkEnd}${pos}`;
                                   })()
                                 : 'Manual'
@@ -3616,13 +3701,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           {st.method === 'tambahan_jam_kerja'
                             ? st.extraWorkStart && st.extraWorkEnd
                               ? (() => {
+                                  const emp = employees.find((e) => e.id === st.employeeId);
+                                  const isOff =
+                                    (emp ? isEmployeeOffDay(emp, st.date).isOff : false) ||
+                                    /hari libur/i.test(st.notes || '');
                                   const empBounds = resolveShiftBoundsForDate(st.employeeId, st.date);
-                                  const pos =
-                                    st.extraWorkEnd === empBounds.shiftStart
+                                  const pos = isOff
+                                    ? ' · Hari Libur'
+                                    : st.extraWorkEnd === empBounds.shiftStart
                                       ? ' · Awal Shift'
                                       : st.extraWorkStart === empBounds.shiftEnd
-                                      ? ' · Akhir Shift'
-                                      : '';
+                                        ? ' · Akhir Shift'
+                                        : '';
                                   return `${st.extraWorkStart} – ${st.extraWorkEnd}${pos}`;
                                 })()
                               : 'Jam tambahan manual'
@@ -4551,7 +4641,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                       <span>Tambahan Jam Kerja</span>
                     </div>
                     <div className="text-[11px] text-slate-500 mt-1">
-                      Ganti di awal shift atau setelah jam pulang
+                      Ganti di awal shift, akhir shift, atau hari libur
                     </div>
                   </button>
 
@@ -4639,18 +4729,39 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
               {/* Method-specific fields */}
               {formMethod === 'tambahan_jam_kerja' ? (
-                <div className="p-3.5 bg-blue-50/50 border border-blue-200/80 rounded-lg space-y-3">
+                <div
+                  className={`p-3.5 border rounded-lg space-y-3 ${
+                    formExtraPlacement === 'hari_libur'
+                      ? 'bg-emerald-50/60 border-emerald-200'
+                      : 'bg-blue-50/50 border-blue-200/80'
+                  }`}
+                >
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                    <div className="text-xs font-semibold text-blue-950">
+                    <div
+                      className={`text-xs font-semibold ${
+                        formExtraPlacement === 'hari_libur' ? 'text-emerald-950' : 'text-blue-950'
+                      }`}
+                    >
                       Waktu Penggantian Jam Kerja
                     </div>
-                    <span className="text-[11px] font-mono text-blue-800">
-                      {selectedFormShiftBounds.shiftName}: {selectedFormShiftBounds.shiftStart}–{selectedFormShiftBounds.shiftEnd}
-                    </span>
+                    {selectedFormDateOffInfo.isOff ? (
+                      <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded w-fit">
+                        Hari Libur Karyawan (
+                        {selectedFormDateOffInfo.reason === 'khusus'
+                          ? 'Libur Khusus'
+                          : 'Libur Mingguan'}
+                        )
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-mono text-blue-800">
+                        {selectedFormShiftBounds.shiftName}: {selectedFormShiftBounds.shiftStart}–
+                        {selectedFormShiftBounds.shiftEnd}
+                      </span>
+                    )}
                   </div>
 
-                  {/* Placement Toggle: Awal Shift vs Akhir Shift */}
-                  <div className="grid grid-cols-2 gap-2">
+                  {/* Placement Toggle: Awal Shift vs Akhir Shift vs Hari Libur */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => handlePlacementChange('awal_shift')}
@@ -4666,7 +4777,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           formExtraPlacement === 'awal_shift' ? 'text-blue-100' : 'text-slate-500'
                         }`}
                       >
-                        Sebelum masuk ({selectedFormShiftBounds.shiftStart})
+                        Sebelum {selectedFormShiftBounds.shiftStart}
                       </div>
                     </button>
 
@@ -4685,15 +4796,71 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           formExtraPlacement === 'akhir_shift' ? 'text-blue-100' : 'text-slate-500'
                         }`}
                       >
-                        Setelah pulang ({selectedFormShiftBounds.shiftEnd})
+                        Setelah {selectedFormShiftBounds.shiftEnd}
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handlePlacementChange('hari_libur')}
+                      className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer ${
+                        formExtraPlacement === 'hari_libur'
+                          ? 'bg-emerald-700 border-emerald-700 text-white shadow-xs'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-emerald-50/70'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">Hari Libur</div>
+                      <div
+                        className={`text-[10.5px] mt-0.5 ${
+                          formExtraPlacement === 'hari_libur' ? 'text-emerald-100' : 'text-slate-500'
+                        }`}
+                      >
+                        Masuk di hari libur
                       </div>
                     </button>
                   </div>
 
+                  {formExtraPlacement === 'hari_libur' && employeeOffDatesInSelectedMonth.length > 0 && (
+                    <div className="space-y-1.5 pt-0.5">
+                      <div className="text-[11px] font-medium text-emerald-900">
+                        Pilih cepat tanggal libur {selectedFormEmployee?.name || 'karyawan'} ({formatIndonesianMonth(selectedMonth)}):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {employeeOffDatesInSelectedMonth.slice(0, 12).map((offItem) => {
+                          const isSelectedDate = formDate === offItem.date;
+                          return (
+                            <button
+                              key={offItem.date}
+                              type="button"
+                              onClick={() => handleFormDateChange(offItem.date)}
+                              className={`px-2 py-1 text-[11px] font-mono rounded-md border transition-colors cursor-pointer ${
+                                isSelectedDate
+                                  ? 'bg-emerald-700 border-emerald-700 text-white font-semibold'
+                                  : 'bg-white border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                              }`}
+                            >
+                              {offItem.date.slice(8, 10)}/{offItem.date.slice(5, 7)}
+                              {offItem.reason === 'khusus' ? ' *' : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {formExtraPlacement === 'hari_libur' &&
+                    !selectedFormDateOffInfo.isOff &&
+                    selectedFormEmployee && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                        Tanggal <strong>{formDate}</strong> bukan jadwal libur rutin (
+                        {formatOffDaysSummary(selectedFormEmployee.offDays)}). Anda tetap bisa menyimpannya atau pilih tanggal libur di atas.
+                      </div>
+                    )}
+
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-[11px] text-slate-600 mb-1">
-                        Mulai Tambahan
+                        {formExtraPlacement === 'hari_libur' ? 'Jam Mulai Pengganti' : 'Mulai Tambahan'}
                       </label>
                       <input
                         type="time"
@@ -4706,7 +4873,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     </div>
                     <div>
                       <label className="block text-[11px] text-slate-600 mb-1">
-                        Selesai Tambahan
+                        {formExtraPlacement === 'hari_libur' ? 'Jam Selesai Pengganti' : 'Selesai Tambahan'}
                       </label>
                       <input
                         type="time"
@@ -4719,10 +4886,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="text-[11px] text-blue-900/80">
-                    {formExtraPlacement === 'awal_shift'
-                      ? `Karyawan datang lebih awal sebelum jam mulai shift (${formExtraStart || '—'} s/d ${formExtraEnd || '—'}).`
-                      : `Karyawan menambah jam kerja setelah jam pulang shift (${formExtraStart || '—'} s/d ${formExtraEnd || '—'}).`}
+                  <div
+                    className={`text-[11px] ${
+                      formExtraPlacement === 'hari_libur' ? 'text-emerald-900/90' : 'text-blue-900/80'
+                    }`}
+                  >
+                    {formExtraPlacement === 'hari_libur'
+                      ? `Karyawan mengganti utang jam kerja pada hari libur (${formExtraStart || '—'} s/d ${formExtraEnd || '—'}).`
+                      : formExtraPlacement === 'awal_shift'
+                        ? `Karyawan datang lebih awal sebelum jam mulai shift (${formExtraStart || '—'} s/d ${formExtraEnd || '—'}).`
+                        : `Karyawan menambah jam kerja setelah jam pulang shift (${formExtraStart || '—'} s/d ${formExtraEnd || '—'}).`}
                   </div>
                 </div>
               ) : (

@@ -227,7 +227,9 @@ export async function createAttendanceRecord(payload: {
   );
   notifyLocalScopeMutation('attendance', 'create_attendance');
   if (isFirestoreEngineActive()) {
-    void upsertAttendanceFirestore(rec).catch(() => undefined);
+    void upsertAttendanceFirestore(rec).catch((err) => {
+      console.warn('[Firestore] Gagal menyinkronkan data absensi baru:', err);
+    });
   }
   const statusLabel = ATTENDANCE_STATUS_META[rec.status]?.label ?? rec.status;
   const timeInfo = [
@@ -285,7 +287,9 @@ export async function updateAttendanceRecord(
   );
   notifyLocalScopeMutation('attendance', 'update_attendance');
   if (isFirestoreEngineActive()) {
-    void upsertAttendanceFirestore(rec).catch(() => undefined);
+    void upsertAttendanceFirestore(rec).catch((err) => {
+      console.warn('[Firestore] Gagal menyinkronkan perubahan absensi:', err);
+    });
   }
   const statusLabel = ATTENDANCE_STATUS_META[rec.status]?.label ?? rec.status;
   const timeInfo = [

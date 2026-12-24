@@ -164,6 +164,16 @@ export async function exportAttendanceMatrixToExcel(params: {
     }
   }
 
+  const makeupSettlementMap = new Map<string, LateSettlement[]>();
+  for (const st of lateSettlements) {
+    if (st.method !== 'tambahan_jam_kerja') continue;
+    if (!st.date || !st.date.startsWith(yearMonth)) continue;
+    const key = `${st.employeeId}__${st.date}`;
+    const list = makeupSettlementMap.get(key);
+    if (list) list.push(st);
+    else makeupSettlementMap.set(key, [st]);
+  }
+
   const workbook = new ExcelJS.Workbook();
   workbook.creator = companyName;
   workbook.created = new Date();
@@ -378,9 +388,14 @@ export async function exportAttendanceMatrixToExcel(params: {
         const cell = ws.getCell(r, col);
         const rec = recMap.get(`${emp.id}__${dateStr}`);
         const scheduledOff = isEmployeeOffDay(emp, dateStr).isOff;
+        const makeupList = makeupSettlementMap.get(`${emp.id}__${dateStr}`) ?? [];
+        const isDayOffMakeup =
+          makeupList.length > 0 &&
+          (scheduledOff || rec?.status === 'libur') &&
+          (!rec || rec.status === 'libur');
 
         const rawCode = rec ? statusToMatrixCode(rec.status) : '';
-        const code = rawCode || (scheduledOff ? 'L' : '');
+        const code = isDayOffMakeup ? 'G' : rawCode || (scheduledOff ? 'L' : '');
         cell.value = code || null;
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
         cell.border = THIN_BORDER;
@@ -420,6 +435,24 @@ export async function exportAttendanceMatrixToExcel(params: {
           grandTotalA++;
           cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: mcArgb.alpha.text } };
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: mcArgb.alpha.bg } };
+        } else if (code === 'G') {
+          cell.value = 'G';
+          cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0284C7' } };
+          const totalMin = makeupList.reduce(
+            (sum, st) => sum + Math.max(0, Number(st.minutesSettled || 0)),
+            0
+          );
+          const ranges = makeupList
+            .map((st) =>
+              st.extraWorkStart && st.extraWorkEnd
+                ? `${st.extraWorkStart}-${st.extraWorkEnd}`
+                : ''
+            )
+            .filter(Boolean);
+          cell.note = `Ganti Utang Jam di Hari Libur: ${totalMin} mnt${
+            ranges.length > 0 ? ` (${ranges.join(', ')})` : ''
+          }`;
         } else if (code === 'L' || scheduledOff || rec?.status === 'libur') {
           cell.value = 'L';
           cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: mcArgb.libur.text } };
@@ -707,6 +740,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     'S = SAKIT',
     'A = ALPHA',
     'L = LIBUR KARYAWAN',
+    'G = GANTI JAM KERJA (HARI LIBUR)',
   ];
   legendItems.forEach((txt, idx) => {
     const r = 22 + idx;

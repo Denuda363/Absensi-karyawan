@@ -363,6 +363,11 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
   const [sickModalError, setSickModalError] = useState<string | null>(null);
   const [sickModalFeedback, setSickModalFeedback] = useState<string | null>(null);
   const [quickTogglingSickEmpId, setQuickTogglingSickEmpId] = useState<string | null>(null);
+  const [sickPhotoPreview, setSickPhotoPreview] = useState<{
+    title: string;
+    subtitle: string;
+    photoUrl: string;
+  } | null>(null);
 
   const shifts = settings.shifts;
 
@@ -875,6 +880,15 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
 
   const persistSickModalDate = async (advanceToNextDay: boolean) => {
     if (!sickModalDate) return;
+    const isAnyPhotoBusy = Object.values(sickModalDraftMap).some((d) =>
+      Boolean(d?.photoBusy)
+    );
+    if (isAnyPhotoBusy) {
+      setSickModalError(
+        'Tunggu proses kompresi foto surat sakit selesai sebelum menyimpan.'
+      );
+      return;
+    }
 
     setSavingSickModal(true);
     setSickModalError(null);
@@ -6110,32 +6124,48 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                                             ? 'Ganti Surat Sakit'
                                             : 'Upload Foto Surat Sakit (Opsional)'}
                                       </span>
-                                      <input
-                                        type="file"
-                                        accept="image/*"
-                                        disabled={draft.photoBusy}
-                                        onChange={(e) => handleSickDraftPhotoUpload(emp.id, e)}
-                                        className="hidden"
-                                      />
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          disabled={draft.photoBusy}
+                                          onChange={(e) => handleSickDraftPhotoUpload(emp.id, e)}
+                                          className="sr-only"
+                                        />
                                     </label>
                                     {hasLetter && (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setSickModalDraftMap((prev) => ({
-                                            ...prev,
-                                            [emp.id]: {
-                                              ...draft,
-                                              sickNotePhoto: '',
-                                              photoError: undefined,
-                                            },
-                                          }))
-                                        }
-                                        className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
-                                      >
-                                        <Trash2 className="w-3 h-3" />
-                                        <span>Hapus Surat</span>
-                                      </button>
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setSickPhotoPreview({
+                                              title: `Surat Sakit · ${emp.name}`,
+                                              subtitle: `${sickModalDate} · Dengan surat sakit`,
+                                              photoUrl: draft.sickNotePhoto,
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-blue-700 bg-white border border-blue-200 rounded-lg hover:bg-blue-50 cursor-pointer"
+                                        >
+                                          <Eye className="w-3 h-3" />
+                                          <span>Lihat</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setSickModalDraftMap((prev) => ({
+                                              ...prev,
+                                              [emp.id]: {
+                                                ...draft,
+                                                sickNotePhoto: '',
+                                                photoError: undefined,
+                                              },
+                                            }))
+                                          }
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-red-700 bg-white border border-red-200 rounded-lg hover:bg-red-50 cursor-pointer"
+                                        >
+                                          <Trash2 className="w-3 h-3" />
+                                          <span>Hapus Surat</span>
+                                        </button>
+                                      </>
                                     )}
                                     <div className="flex-1 min-w-[180px] relative">
                                       <FileText className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -6154,8 +6184,29 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                                       />
                                     </div>
                                   </div>
+                                  {hasLetter && (
+                                    <div className="flex items-center gap-2.5 p-2 bg-emerald-50/60 border border-emerald-200 rounded-lg">
+                                      <img
+                                        src={draft.sickNotePhoto}
+                                        alt={`Surat sakit ${emp.name}`}
+                                        referrerPolicy="no-referrer"
+                                        onClick={() =>
+                                          setSickPhotoPreview({
+                                            title: `Surat Sakit · ${emp.name}`,
+                                            subtitle: `${sickModalDate} · Dengan surat sakit`,
+                                            photoUrl: draft.sickNotePhoto,
+                                          })
+                                        }
+                                        className="w-12 h-12 object-cover rounded border border-emerald-200 bg-white shrink-0 cursor-pointer"
+                                      />
+                                      <div className="min-w-0 text-[11px] text-emerald-900">
+                                        <div className="font-semibold">Foto surat sakit siap disimpan</div>
+                                        <div className="text-emerald-700">Klik foto atau tombol <strong>Lihat</strong> untuk memperbesar.</div>
+                                      </div>
+                                    </div>
+                                  )}
                                   {draft.photoError && (
-                                    <p className="text-[11px] font-medium text-red-700">
+                                    <p className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
                                       {draft.photoError}
                                     </p>
                                   )}
@@ -6170,36 +6221,49 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                 })()}
               </div>
 
-              <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 shrink-0 pb-safe">
-                <button
-                  type="button"
-                  onClick={() => setSickModalDate(null)}
-                  className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="button"
-                  disabled={savingSickModal}
-                  onClick={() => void persistSickModalDate(true)}
-                  className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-purple-900 bg-purple-100 hover:bg-purple-200 border border-purple-300 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <span>
-                    Simpan &amp; Atur {nextDayShort} ({sickModalNextDate.slice(8, 10)}/{sickModalNextDate.slice(5, 7)})
-                  </span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingSickModal}
-                  className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 disabled:bg-slate-400 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <HeartPulse className="w-3.5 h-3.5" />
-                  <span>
-                    {savingSickModal ? 'Menyimpan...' : 'Simpan & Selesai'}
-                  </span>
-                </button>
-              </div>
+              {(() => {
+                const anyPhotoBusy = Object.values(sickModalDraftMap).some((d) =>
+                  Boolean(d?.photoBusy)
+                );
+                return (
+                  <div className="p-4 border-t border-slate-200 bg-slate-50 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 shrink-0 pb-safe">
+                    <button
+                      type="button"
+                      onClick={() => setSickModalDate(null)}
+                      className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSickModal || anyPhotoBusy}
+                      onClick={() => void persistSickModalDate(true)}
+                      className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-purple-900 bg-purple-100 hover:bg-purple-200 border border-purple-300 disabled:opacity-50 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>
+                        {anyPhotoBusy
+                          ? 'Memproses Foto...'
+                          : `Simpan & Atur ${nextDayShort} (${sickModalNextDate.slice(8, 10)}/${sickModalNextDate.slice(5, 7)})`}
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingSickModal || anyPhotoBusy}
+                      className="px-4 py-2.5 sm:py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 disabled:bg-slate-400 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <HeartPulse className="w-3.5 h-3.5" />
+                      <span>
+                        {savingSickModal
+                          ? 'Menyimpan...'
+                          : anyPhotoBusy
+                            ? 'Memproses Foto...'
+                            : 'Simpan & Selesai'}
+                      </span>
+                    </button>
+                  </div>
+                );
+              })()}
             </form>
           </div>
         </div>
@@ -6376,6 +6440,45 @@ export const ShiftScheduleView: React.FC<ShiftScheduleViewProps> = ({
                   <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {sickPhotoPreview && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75 no-print"
+          onClick={() => setSickPhotoPreview(null)}
+        >
+          <div
+            className="bg-white rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 truncate">
+                  {sickPhotoPreview.title}
+                </div>
+                <div className="text-xs text-slate-500 font-mono">
+                  {sickPhotoPreview.subtitle}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSickPhotoPreview(null)}
+                aria-label="Tutup pratinjau"
+                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-md cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-100 flex items-center justify-center max-h-[75vh] overflow-auto">
+              <img
+                src={sickPhotoPreview.photoUrl}
+                alt={sickPhotoPreview.title}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[68vh] object-contain rounded border border-slate-200 bg-white"
+              />
             </div>
           </div>
         </div>

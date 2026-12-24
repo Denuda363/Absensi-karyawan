@@ -4,6 +4,7 @@ import {
   CalendarDays,
   CalendarOff,
   CalendarPlus,
+  Eye,
   FileText,
   GraduationCap,
   HeartPulse,
@@ -124,6 +125,13 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   const [newSickDate, setNewSickDate] = useState<string>(getTodayDateStr());
   const [newSickPhoto, setNewSickPhoto] = useState<string>('');
   const [newSickPhotoBusy, setNewSickPhotoBusy] = useState<boolean>(false);
+  const [newSickPhotoError, setNewSickPhotoError] = useState<string | null>(null);
+  const [busyExistingSickDate, setBusyExistingSickDate] = useState<string | null>(null);
+  const [sickPhotoPreview, setSickPhotoPreview] = useState<{
+    title: string;
+    subtitle: string;
+    photoUrl: string;
+  } | null>(null);
   const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
 
@@ -303,6 +311,8 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     setEditSickDates(empSickEntries);
     setNewSickDate(today);
     setNewSickPhoto('');
+    setNewSickPhotoError(null);
+    setBusyExistingSickDate(null);
     setScheduleError(null);
   };
 
@@ -333,27 +343,63 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
     e.target.value = '';
     if (!file) return;
     setNewSickPhotoBusy(true);
+    setNewSickPhotoError(null);
     setScheduleError(null);
     try {
       const compressed = await compressImageFileToDataUrl(file);
       setNewSickPhoto(compressed);
     } catch (err) {
-      setScheduleError(
-        err instanceof Error ? err.message : 'Gagal memproses foto surat sakit.'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memproses foto surat sakit.';
+      setNewSickPhotoError(msg);
+      setScheduleError(msg);
     } finally {
       setNewSickPhotoBusy(false);
+    }
+  };
+
+  const handleExistingSickPhotoChange = async (
+    dateStr: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBusyExistingSickDate(dateStr);
+    setNewSickPhotoError(null);
+    setScheduleError(null);
+    try {
+      const compressed = await compressImageFileToDataUrl(file);
+      setEditSickDates((prev) =>
+        prev.map((item) =>
+          item.date === dateStr ? { ...item, sickNotePhoto: compressed } : item
+        )
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memproses foto surat sakit.';
+      setNewSickPhotoError(msg);
+      setScheduleError(msg);
+    } finally {
+      setBusyExistingSickDate(null);
     }
   };
 
   const handleAddSickDate = () => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(newSickDate)) return;
     const cleanPhoto = sanitizeProofPhotoDataUrl(newSickPhoto);
+    setNewSickPhotoError(null);
     setEditSickDates((prev) => {
       const existsIdx = prev.findIndex((item) => item.date === newSickDate);
       if (existsIdx >= 0) {
         return prev.map((item, idx) =>
-          idx === existsIdx ? { ...item, sickNotePhoto: cleanPhoto } : item
+          idx === existsIdx
+            ? {
+                ...item,
+                // Preserve existing sick note photo if no new photo was uploaded
+                sickNotePhoto: cleanPhoto || item.sickNotePhoto,
+              }
+            : item
         );
       }
       return [...prev, { date: newSickDate, sickNotePhoto: cleanPhoto, notes: '' }].sort(
@@ -366,7 +412,12 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
   const handleSaveSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingScheduleEmp) return;
+    if (newSickPhotoBusy || busyExistingSickDate) {
+      setNewSickPhotoError('Tunggu proses kompresi foto surat sakit selesai sebelum menyimpan.');
+      return;
+    }
     setScheduleError(null);
+    setNewSickPhotoError(null);
     setSavingSchedule(true);
     try {
       await updateEmployee(editingScheduleEmp.id, {
@@ -374,10 +425,27 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
         customOffDates: editCustomDates,
       });
 
+      // Auto-merge pending uploaded sick note photo so users never lose it if they click Save directly
+      let finalSickDates = editSickDates;
+      const pendingPhoto = sanitizeProofPhotoDataUrl(newSickPhoto);
+      if (pendingPhoto && /^\d{4}-\d{2}-\d{2}$/.test(newSickDate)) {
+        const existsIdx = finalSickDates.findIndex((item) => item.date === newSickDate);
+        if (existsIdx >= 0) {
+          finalSickDates = finalSickDates.map((item, idx) =>
+            idx === existsIdx ? { ...item, sickNotePhoto: pendingPhoto } : item
+          );
+        } else {
+          finalSickDates = [
+            ...finalSickDates,
+            { date: newSickDate, sickNotePhoto: pendingPhoto, notes: '' },
+          ].sort((a, b) => a.date.localeCompare(b.date));
+        }
+      }
+
       const existingSickRecords = attendanceRecords.filter(
         (r) => r.employeeId === editingScheduleEmp.id && r.status === 'sakit'
       );
-      const nextSickByDate = new Map(editSickDates.map((item) => [item.date, item]));
+      const nextSickByDate = new Map(finalSickDates.map((item) => [item.date, item]));
 
       for (const existingRec of existingSickRecords) {
         if (!nextSickByDate.has(existingRec.date)) {
@@ -385,7 +453,7 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
         }
       }
 
-      for (const item of editSickDates) {
+      for (const item of finalSickDates) {
         const existingOnDate = attendanceRecords.find(
           (r) => r.employeeId === editingScheduleEmp.id && r.date === item.date
         );
@@ -412,6 +480,7 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
       }
 
       await onRefresh();
+      setNewSickPhoto('');
       setEditingScheduleEmp(null);
     } catch (err) {
       setScheduleError(
@@ -1686,8 +1755,8 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                 )}
               </div>
 
-              <div className="pt-3 border-t border-slate-100">
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-purple-900 mb-2">
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-purple-900">
                   <HeartPulse className="w-3.5 h-3.5 text-purple-700" />
                   <span>Tanggal Sakit Karyawan (Otomatis Keluar dari Shift)</span>
                 </label>
@@ -1702,9 +1771,9 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                     <Upload className="w-3.5 h-3.5" />
                     <span>
                       {newSickPhotoBusy
-                        ? 'Proses...'
+                        ? 'Mengompresi...'
                         : newSickPhoto
-                          ? 'Surat Siap'
+                          ? 'Ganti Surat'
                           : 'Surat Sakit'}
                     </span>
                     <input
@@ -1712,44 +1781,170 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                       accept="image/*"
                       disabled={newSickPhotoBusy}
                       onChange={handleNewSickPhotoChange}
-                      className="hidden"
+                      className="sr-only"
                     />
                   </label>
                   <button
                     type="button"
+                    disabled={newSickPhotoBusy}
                     onClick={handleAddSickDate}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-purple-700 hover:bg-purple-800 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>Tandai Sakit</span>
                   </button>
                 </div>
 
-                {editSickDates.length > 0 && (
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {editSickDates.map((item) => (
-                      <div
-                        key={item.date}
-                        className="inline-flex items-center gap-2 px-2.5 py-1 bg-purple-50 border border-purple-200 rounded-md text-xs text-purple-950"
-                      >
-                        <span className="font-mono font-semibold">{item.date}</span>
-                        <span className="text-[10px] font-semibold text-purple-700">
-                          ({item.sickNotePhoto ? 'Dengan Surat' : 'Tanpa Surat'})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditSickDates((prev) =>
-                              prev.filter((d) => d.date !== item.date)
-                            )
-                          }
-                          aria-label={`Hapus tanggal sakit ${item.date}`}
-                          className="text-purple-500 hover:text-red-700 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                {newSickPhotoError && (
+                  <p className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    {newSickPhotoError}
+                  </p>
+                )}
+
+                {newSickPhoto && (
+                  <div className="flex items-center gap-2.5 p-2 bg-purple-50/70 border border-purple-200 rounded-lg">
+                    <img
+                      src={newSickPhoto}
+                      alt="Pratinjau surat sakit"
+                      referrerPolicy="no-referrer"
+                      className="w-12 h-12 object-cover rounded border border-purple-200 shrink-0 bg-white"
+                    />
+                    <div className="flex-1 min-w-0 text-[11px] text-purple-950">
+                      <div className="font-semibold">Foto surat siap untuk {newSickDate}</div>
+                      <div className="text-purple-700">
+                        Klik <strong>Tandai Sakit</strong> atau langsung <strong>Simpan Jadwal</strong>.
                       </div>
-                    ))}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSickPhotoPreview({
+                            title: `Surat Sakit · ${editingScheduleEmp?.name || 'Karyawan'}`,
+                            subtitle: `${newSickDate} · Belum disimpan`,
+                            photoUrl: newSickPhoto,
+                          })
+                        }
+                        className="p-1.5 text-blue-700 bg-white border border-blue-200 rounded-md hover:bg-blue-50 cursor-pointer"
+                        title="Perbesar surat sakit"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewSickPhoto('');
+                          setNewSickPhotoError(null);
+                        }}
+                        className="p-1.5 text-red-700 bg-white border border-red-200 rounded-md hover:bg-red-50 cursor-pointer"
+                        title="Hapus foto surat sakit"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {editSickDates.length > 0 && (
+                  <div className="mt-2 space-y-2">
+                    {editSickDates.map((item) => {
+                      const hasPhoto = Boolean(sanitizeProofPhotoDataUrl(item.sickNotePhoto));
+                      const isRowBusy = busyExistingSickDate === item.date;
+                      return (
+                        <div
+                          key={item.date}
+                          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 bg-purple-50 border border-purple-200 rounded-lg text-xs text-purple-950"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {hasPhoto && (
+                              <img
+                                src={item.sickNotePhoto}
+                                alt={`Surat sakit ${item.date}`}
+                                referrerPolicy="no-referrer"
+                                className="w-9 h-9 object-cover rounded border border-purple-200 shrink-0 bg-white"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-mono font-semibold">{item.date}</div>
+                              <div
+                                className={`text-[10px] font-semibold ${
+                                  hasPhoto ? 'text-emerald-700' : 'text-amber-700'
+                                }`}
+                              >
+                                {hasPhoto ? 'Dengan Surat Sakit' : 'Tanpa Surat Sakit'}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <label className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-purple-900 bg-white border border-purple-200 rounded-md hover:bg-purple-100 cursor-pointer">
+                              <Upload className="w-3 h-3" />
+                              <span>
+                                {isRowBusy
+                                  ? 'Proses...'
+                                  : hasPhoto
+                                    ? 'Ganti'
+                                    : 'Upload Surat'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={isRowBusy}
+                                onChange={(e) => handleExistingSickPhotoChange(item.date, e)}
+                                className="sr-only"
+                              />
+                            </label>
+                            {hasPhoto && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSickPhotoPreview({
+                                      title: `Surat Sakit · ${editingScheduleEmp?.name || 'Karyawan'}`,
+                                      subtitle: item.date,
+                                      photoUrl: item.sickNotePhoto,
+                                    })
+                                  }
+                                  title={`Lihat surat sakit ${item.date}`}
+                                  className="p-1 text-blue-700 bg-white border border-blue-200 rounded-md hover:bg-blue-50 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditSickDates((prev) =>
+                                      prev.map((d) =>
+                                        d.date === item.date
+                                          ? { ...d, sickNotePhoto: '' }
+                                          : d
+                                      )
+                                    )
+                                  }
+                                  title={`Hapus surat sakit ${item.date}`}
+                                  className="px-2 py-1 text-[11px] font-medium text-amber-800 bg-white border border-amber-200 rounded-md hover:bg-amber-50 cursor-pointer"
+                                >
+                                  Lepas Surat
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditSickDates((prev) =>
+                                  prev.filter((d) => d.date !== item.date)
+                                )
+                              }
+                              aria-label={`Hapus tanggal sakit ${item.date}`}
+                              title={`Hapus status sakit ${item.date}`}
+                              className="p-1 text-purple-500 hover:text-red-700 hover:bg-red-50 rounded-md cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1768,10 +1963,14 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={savingSchedule}
+                  disabled={savingSchedule || newSickPhotoBusy || Boolean(busyExistingSickDate)}
                   className="flex-1 sm:flex-initial px-4 py-2.5 sm:py-2 text-sm font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
                 >
-                  {savingSchedule ? 'Menyimpan...' : 'Simpan Jadwal'}
+                  {savingSchedule
+                    ? 'Menyimpan...'
+                    : newSickPhotoBusy || busyExistingSickDate
+                      ? 'Memproses Foto...'
+                      : 'Simpan Jadwal'}
                 </button>
               </div>
             </form>
@@ -2342,6 +2541,45 @@ export const DayOffScheduleView: React.FC<DayOffScheduleViewProps> = ({
           onRequestExportUnlock={() => onRequestFeatureUnlock?.('rekap-ekspor')}
           onClose={() => setDetailResignEmp(null)}
         />
+      )}
+
+      {sickPhotoPreview && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-950/75"
+          onClick={() => setSickPhotoPreview(null)}
+        >
+          <div
+            className="bg-white rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 truncate">
+                  {sickPhotoPreview.title}
+                </div>
+                <div className="text-xs text-slate-500 font-mono">
+                  {sickPhotoPreview.subtitle}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSickPhotoPreview(null)}
+                aria-label="Tutup pratinjau"
+                className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-md cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4 bg-slate-100 flex items-center justify-center max-h-[75vh] overflow-auto">
+              <img
+                src={sickPhotoPreview.photoUrl}
+                alt={sickPhotoPreview.title}
+                referrerPolicy="no-referrer"
+                className="max-w-full max-h-[68vh] object-contain rounded border border-slate-200 bg-white"
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

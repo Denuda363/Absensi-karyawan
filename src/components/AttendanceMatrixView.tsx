@@ -125,6 +125,28 @@ function addMinutesToTime(timeStr: string, minutesToAdd: number): string {
   return `${hh}:${mm}`;
 }
 
+const DAY_OFF_MAKEUP_STYLE = {
+  bg: '#0284C7',
+  text: '#FFFFFF',
+} as const;
+
+function formatMakeupSettlementsSummary(items: LateSettlement[]): string {
+  if (!items.length) return '';
+  const totalMinutes = items.reduce(
+    (sum, st) => sum + Math.max(0, Number(st.minutesSettled || 0)),
+    0
+  );
+  const ranges = items
+    .map((st) =>
+      st.extraWorkStart && st.extraWorkEnd
+        ? `${st.extraWorkStart}–${st.extraWorkEnd}`
+        : ''
+    )
+    .filter(Boolean);
+  const rangeStr = ranges.length > 0 ? ` (${ranges.join(', ')})` : '';
+  return `${totalMinutes} mnt${rangeStr}`;
+}
+
 export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   employees,
   attendanceRecords,
@@ -301,6 +323,19 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     return map;
   }, [attendanceRecords, selectedMonth]);
 
+  const makeupSettlementMap = useMemo(() => {
+    const map = new Map<string, LateSettlement[]>();
+    for (const st of lateSettlements) {
+      if (st.method !== 'tambahan_jam_kerja') continue;
+      if (!st.date || !st.date.startsWith(selectedMonth)) continue;
+      const key = `${st.employeeId}__${st.date}`;
+      const list = map.get(key);
+      if (list) list.push(st);
+      else map.set(key, [st]);
+    }
+    return map;
+  }, [lateSettlements, selectedMonth]);
+
   const filteredLogRecords = useMemo(() => {
     return attendanceRecords
       .filter((rec) => {
@@ -359,9 +394,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
       const cells = days.map((dateStr, dIdx) => {
         const rec = recordMap.get(`${emp.id}__${dateStr}`) ?? null;
         const scheduledOff = isEmployeeOffDay(emp, dateStr);
+        const makeupList = makeupSettlementMap.get(`${emp.id}__${dateStr}`) ?? [];
         const rawCode = rec ? statusToMatrixCode(rec.status) : '';
         const isOff = scheduledOff.isOff || rec?.status === 'libur';
-        const code = rawCode || (scheduledOff.isOff ? 'L' : '');
+        const isDayOffMakeup =
+          makeupList.length > 0 && isOff && (!rec || rec.status === 'libur');
+        const code = isDayOffMakeup ? 'G' : rawCode || (scheduledOff.isOff ? 'L' : '');
 
         if (code === 'H') {
           empH++;
@@ -390,6 +428,8 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
           rec,
           code,
           isOff,
+          isDayOffMakeup,
+          makeupSettlements: makeupList,
         };
       });
 
@@ -416,7 +456,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         a: grandA,
       },
     };
-  }, [scopedEmployees, days, recordMap]);
+  }, [scopedEmployees, days, recordMap, makeupSettlementMap]);
 
   const handleExportExcel = async () => {
     if (isMatrixExportLocked) {
@@ -2090,13 +2130,23 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       ? shiftInfo.label
                       : 'Belum ada jadwal shift';
 
-                    const effectiveCode = rec
-                      ? statusToMatrixCode(rec.status)
-                      : scheduledOff.isOff
-                      ? 'L'
-                      : '';
+                    const makeupList =
+                      makeupSettlementMap.get(`${emp.id}__${resolvedMobileDate}`) ?? [];
+                    const isDayOffMakeup =
+                      makeupList.length > 0 &&
+                      (scheduledOff.isOff || rec?.status === 'libur') &&
+                      (!rec || rec.status === 'libur');
+                    const effectiveCode = isDayOffMakeup
+                      ? 'G'
+                      : rec
+                        ? statusToMatrixCode(rec.status)
+                        : scheduledOff.isOff
+                          ? 'L'
+                          : '';
                     const colorPair =
-                      effectiveCode === 'H'
+                      effectiveCode === 'G'
+                        ? DAY_OFF_MAKEUP_STYLE
+                        : effectiveCode === 'H'
                         ? rec?.status === 'terlambat'
                           ? matrixColors.terlambat
                           : rec?.status === 'izin_terlambat'
@@ -2114,11 +2164,15 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         ? matrixColors.libur
                         : null;
 
-                    const statusLabel = rec
-                      ? ATTENDANCE_STATUS_META[rec.status].label
-                      : scheduledOff.isOff
-                      ? 'Jadwal Libur'
-                      : 'Belum Dicatat';
+                    const statusLabel = isDayOffMakeup
+                      ? 'Ganti Jam (Libur)'
+                      : rec
+                        ? ATTENDANCE_STATUS_META[rec.status].label
+                        : scheduledOff.isOff
+                          ? 'Jadwal Libur'
+                          : 'Belum Dicatat';
+
+                    const makeupSummaryText = formatMakeupSettlementsSummary(makeupList);
 
                     return (
                       <div
@@ -2126,7 +2180,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                         className={`bg-white border rounded-2xl p-3.5 shadow-xs space-y-2.5 transition-opacity ${
                           isSaving ? 'opacity-65' : ''
                         } ${
-                          rec?.status === 'terlambat'
+                          isDayOffMakeup
+                            ? 'border-sky-300'
+                            : rec?.status === 'terlambat'
                             ? 'border-amber-200'
                             : rec?.status === 'pulang_cepat'
                             ? 'border-orange-200'
@@ -2166,16 +2222,25 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           </div>
                         </div>
 
-                        {(rec?.checkIn || rec?.checkOut || rec?.notes || rec?.lateReason) && (
+                        {(rec?.checkIn ||
+                          rec?.checkOut ||
+                          rec?.notes ||
+                          rec?.lateReason ||
+                          makeupList.length > 0) && (
                           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 bg-slate-50 px-2.5 py-1.5 rounded-lg font-mono tabular-nums">
-                            {rec.checkIn && <span>Masuk: {rec.checkIn}</span>}
-                            {rec.checkOut && <span>Pulang: {rec.checkOut}</span>}
-                            {rec.overtimeHours > 0 && (
+                            {makeupList.length > 0 && (
+                              <span className="text-sky-700 font-semibold">
+                                Ganti Jam: {makeupSummaryText}
+                              </span>
+                            )}
+                            {rec?.checkIn && <span>Masuk: {rec.checkIn}</span>}
+                            {rec?.checkOut && <span>Pulang: {rec.checkOut}</span>}
+                            {rec && rec.overtimeHours > 0 && (
                               <span className="text-blue-700 font-semibold">
                                 Lembur +{rec.overtimeHours}j
                               </span>
                             )}
-                            {(rec.lateReason || rec.notes) && (
+                            {rec && (rec.lateReason || rec.notes) && (
                               <span className="font-sans text-slate-500 truncate max-w-full">
                                 {rec.lateReason || rec.notes}
                               </span>
@@ -2499,9 +2564,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     const pair = matrixColors[item.key];
                     const rowClass = `w-full text-left px-2.5 py-1.5 print:px-1.5 print:py-0.5 border-b border-slate-200 xl:border-0 print:border-0 flex items-center justify-between gap-1.5 ${
                       isAttendanceAdmin ? 'hover:bg-blue-50/70 transition-colors cursor-pointer group' : ''
-                    } ${idx % 2 === 0 ? 'border-r sm:border-r' : 'sm:border-r'} ${
-                      idx >= 6 ? 'border-b-0' : ''
-                    }`;
+                    } ${idx % 2 === 0 ? 'border-r sm:border-r' : 'sm:border-r'}`;
                     const innerContent = (
                       <>
                         <div className="flex items-center gap-2 print:gap-1 min-w-0">
@@ -2537,6 +2600,23 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                       </div>
                     );
                   })}
+                  <div
+                    title="Ganti / cicil utang jam kerja pada hari libur karyawan"
+                    className="w-full text-left px-2.5 py-1.5 print:px-1.5 print:py-0.5 flex items-center justify-between gap-1.5 col-span-2 sm:col-span-1 border-b-0"
+                  >
+                    <div className="flex items-center gap-2 print:gap-1 min-w-0">
+                      <span
+                        style={{
+                          backgroundColor: DAY_OFF_MAKEUP_STYLE.bg,
+                          color: DAY_OFF_MAKEUP_STYLE.text,
+                        }}
+                        className="inline-flex items-center justify-center w-4 h-4 print:w-2.5 print:h-2.5 font-mono font-bold text-[10px] print:text-[6.5px] shrink-0"
+                      >
+                        G
+                      </span>
+                      <span className="truncate">GANTI JAM (LIBUR)</span>
+                    </div>
+                  </div>
                 </div>
                 {isAttendanceAdmin && (
                   <div className="no-print px-2 py-1 bg-slate-50 border-t border-slate-200 text-[9.5px] text-slate-500 text-center">
@@ -2805,6 +2885,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                 backgroundColor: matrixColors.alpha.bg,
                                 color: matrixColors.alpha.text,
                               };
+                            } else if (cell.code === 'G') {
+                              cellClasses = 'font-bold hover:brightness-95 transition-[filter]';
+                              cellStyle = {
+                                backgroundColor: DAY_OFF_MAKEUP_STYLE.bg,
+                                color: DAY_OFF_MAKEUP_STYLE.text,
+                              };
                             } else if (cell.code === 'L' || cell.isOff) {
                               cellClasses = 'font-bold hover:brightness-95 transition-[filter]';
                               cellStyle = {
@@ -2852,7 +2938,15 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                   )
                                 : 0;
 
-                            const tooltip = cell.rec
+                            const makeupSummaryText = formatMakeupSettlementsSummary(
+                              cell.makeupSettlements
+                            );
+
+                            const tooltip = cell.isDayOffMakeup
+                              ? `${row.employee.name} (${cell.date}): Ganti Utang Jam Kerja di Hari Libur · ${makeupSummaryText}${
+                                  isAttendanceAdmin ? ' — Klik untuk detail/input' : ''
+                                }`
+                              : cell.rec
                               ? `${row.employee.name} (${cell.date}): ${
                                   cell.rec.shiftName
                                     ? `${cell.rec.shiftName} · `
@@ -2898,6 +2992,10 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                 }${
                                   cell.rec.overtimeHours > 0
                                     ? ` · Lembur ${cell.rec.overtimeHours}j`
+                                    : ''
+                                }${
+                                  makeupSummaryText
+                                    ? ` · [Ganti Jam: ${makeupSummaryText}]`
                                     : ''
                                 }`
                               : cell.isOff
@@ -4291,7 +4389,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           accept="image/*"
                           disabled={inputPhotoBusy}
                           onChange={handleLateProofFileChange}
-                          className="hidden"
+                          className="sr-only"
                         />
                       </label>
                       {inputLateProofPhoto && (
@@ -4395,7 +4493,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                           accept="image/*"
                           disabled={inputSickPhotoBusy}
                           onChange={handleSickNoteFileChange}
-                          className="hidden"
+                          className="sr-only"
                         />
                       </label>
                       {inputSickNotePhoto && (
