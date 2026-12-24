@@ -3703,11 +3703,12 @@ async function upsertRowsSupabase(
   sb: SupabaseClient,
   table: string,
   rows: Record<string, unknown>[],
-  onConflict = 'id'
+  onConflict = 'id',
+  batchSize = 200
 ): Promise<{ rowCount: number; error?: string }> {
   if (rows.length === 0) return { rowCount: 0 };
   let total = 0;
-  for (const batch of chunkArray(rows, 200)) {
+  for (const batch of chunkArray(rows, Math.max(1, batchSize))) {
     const { error } = await sb.from(table).upsert(batch, { onConflict });
     if (error) {
       return { rowCount: total, error: error.message };
@@ -3797,13 +3798,17 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
   }
   const uniqueAttList = Array.from(attSourceByKey.values());
   const buildAttRowsPayload = (opts: {
-    stripOptionalCols: boolean;
+    stripSickNoteCol: boolean;
+    stripLateOptionalCols: boolean;
     encodeUnsupportedStatus: boolean;
   }): Record<string, unknown>[] =>
     uniqueAttList.map((a) => {
       const shouldEncodeStatus =
         opts.encodeUnsupportedStatus &&
         (a.status === 'pulang_cepat' || a.status === 'izin_terlambat');
+      const isSick = a.status === 'sakit';
+      const cleanSickPhoto = sanitizeProofPhotoDataUrlServer(a.sickNotePhoto) || null;
+      const cleanLatePhoto = sanitizeProofPhotoDataUrlServer(a.lateProofPhoto) || null;
       const row: Record<string, unknown> = {
         id: a.id,
         employee_id: a.employeeId,
@@ -3825,32 +3830,57 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
         created_at: a.createdAt || nowIso,
         updated_at: a.updatedAt || nowIso,
       };
-      if (!opts.stripOptionalCols) {
+      if (!opts.stripLateOptionalCols) {
         row.late_reason = a.lateReason || null;
-        row.late_proof_photo = sanitizeProofPhotoDataUrlServer(a.lateProofPhoto) || null;
-        row.sick_note_photo = sanitizeProofPhotoDataUrlServer(a.sickNotePhoto) || null;
+        // Fallback: if Supabase table lacks sick_note_photo column, persist sick note photo in
+        // late_proof_photo (mutually exclusive: only 'sakit' uses sick notes, never late proofs).
+        row.late_proof_photo =
+          opts.stripSickNoteCol && isSick ? cleanSickPhoto : cleanLatePhoto;
+      }
+      if (!opts.stripSickNoteCol) {
+        row.sick_note_photo = isSick ? cleanSickPhoto : null;
       }
       return row;
     });
 
-  let stripOptionalCols = false;
+  const hasAnyAttPhoto = uniqueAttList.some(
+    (a) => Boolean(a.lateProofPhoto) || Boolean(a.sickNotePhoto)
+  );
+  const attBatchSize = hasAnyAttPhoto ? 25 : 200;
+
+  let stripSickNoteCol = false;
+  let stripLateOptionalCols = false;
   let encodeUnsupportedStatus = false;
   let r3: { rowCount: number; error?: string } = { rowCount: 0 };
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     r3 = await upsertRowsSupabase(
       sb,
       'attendance_records',
-      buildAttRowsPayload({ stripOptionalCols, encodeUnsupportedStatus }),
-      'employee_id,attendance_date'
+      buildAttRowsPayload({
+        stripSickNoteCol,
+        stripLateOptionalCols,
+        encodeUnsupportedStatus,
+      }),
+      'employee_id,attendance_date',
+      attBatchSize
     );
     if (!r3.error) break;
     if (
-      !stripOptionalCols &&
-      /(late_reason|late_proof_photo|sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+      !stripSickNoteCol &&
+      /(sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
         r3.error
       )
     ) {
-      stripOptionalCols = true;
+      stripSickNoteCol = true;
+      continue;
+    }
+    if (
+      !stripLateOptionalCols &&
+      /(late_reason|late_proof_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+        r3.error
+      )
+    ) {
+      stripLateOptionalCols = true;
       continue;
     }
     if (
@@ -4596,12 +4626,16 @@ function queueSupabaseSync(scope: 'attendance' | 'payroll' | 'finance' | 'securi
     for (const s of scopes) {
       markSupabaseWriteActivity(s);
       try {
-        if (s === 'attendance') await syncAttendanceModuleToSupabase(cfg);
-        else if (s === 'payroll') await syncPayrollModuleToSupabase(cfg);
+        if (s === 'attendance') {
+          const res = await syncAttendanceModuleToSupabase(cfg);
+          if (res.failed.length > 0) {
+            console.warn('[Supabase Sync] attendance failed:', res.failed);
+          }
+        } else if (s === 'payroll') await syncPayrollModuleToSupabase(cfg);
         else if (s === 'finance') await syncFinanceModuleToSupabase(cfg);
         else if (s === 'security') await syncSecurityModuleToSupabase(cfg);
-      } catch {
-        // Non-blocking background sync; errors reported in DB diagnostics
+      } catch (err) {
+        console.warn(`[Supabase Sync] ${s} error:`, err);
       }
       markSupabaseWriteActivity(s);
     }
@@ -4681,20 +4715,31 @@ async function pullAttendanceModuleFromSupabase(cfg: DatabaseConnectionConfigDat
     attendanceRecords: attRows
       .map((a: Record<string, unknown>) => {
         const unpacked = unpackShiftFromNotesServer(String(a.notes || ''));
+        const resolvedStatus =
+          unpacked.statusTag || (a.status as AttendanceData['status']) || 'hadir';
+        const isSick = resolvedStatus === 'sakit';
+        const canCarryLateProof =
+          resolvedStatus === 'terlambat' || resolvedStatus === 'pulang_cepat';
+        const resolvedSickPhoto =
+          sanitizeProofPhotoDataUrlServer(a.sick_note_photo) ||
+          (isSick ? sanitizeProofPhotoDataUrlServer(a.late_proof_photo) : undefined);
+        const resolvedLateProofPhoto = canCarryLateProof
+          ? sanitizeProofPhotoDataUrlServer(a.late_proof_photo)
+          : undefined;
         return {
           id: String(a.id),
           employeeId: String(a.employee_id),
           employeeName: String(a.employee_name || ''),
           date: String(a.attendance_date || '').slice(0, 10),
-          status: unpacked.statusTag || (a.status as AttendanceData['status']) || 'hadir',
+          status: resolvedStatus,
           ...(unpacked.shiftName ? { shiftName: unpacked.shiftName } : {}),
           checkIn: String(a.check_in || ''),
           checkOut: String(a.check_out || ''),
           overtimeHours: Number(a.overtime_hours || 0),
           notes: unpacked.notes,
           lateReason: a.late_reason ? String(a.late_reason) : undefined,
-          lateProofPhoto: sanitizeProofPhotoDataUrlServer(a.late_proof_photo),
-          sickNotePhoto: sanitizeProofPhotoDataUrlServer(a.sick_note_photo),
+          lateProofPhoto: resolvedLateProofPhoto,
+          sickNotePhoto: resolvedSickPhoto,
           latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
           latePermitEstimatedArrival: a.late_permit_estimated_arrival
             ? String(a.late_permit_estimated_arrival)
@@ -5385,20 +5430,31 @@ async function pullAllSupabaseToLocal(): Promise<{
       if (attRows.length > 0 || hasAnyRemoteData) {
         curAtt.attendanceRecords = attRows.map((a: Record<string, unknown>) => {
           const unpacked = unpackShiftFromNotesServer(String(a.notes || ''));
+          const resolvedStatus =
+            unpacked.statusTag || (a.status as AttendanceData['status']) || 'hadir';
+          const isSick = resolvedStatus === 'sakit';
+          const canCarryLateProof =
+            resolvedStatus === 'terlambat' || resolvedStatus === 'pulang_cepat';
+          const resolvedSickPhoto =
+            sanitizeProofPhotoDataUrlServer(a.sick_note_photo) ||
+            (isSick ? sanitizeProofPhotoDataUrlServer(a.late_proof_photo) : undefined);
+          const resolvedLateProofPhoto = canCarryLateProof
+            ? sanitizeProofPhotoDataUrlServer(a.late_proof_photo)
+            : undefined;
           return {
             id: String(a.id),
             employeeId: String(a.employee_id),
             employeeName: String(a.employee_name || ''),
             date: String(a.attendance_date || '').slice(0, 10),
-            status: unpacked.statusTag || (a.status as AttendanceData['status']) || 'hadir',
+            status: resolvedStatus,
             ...(unpacked.shiftName ? { shiftName: unpacked.shiftName } : {}),
             checkIn: String(a.check_in || ''),
             checkOut: String(a.check_out || ''),
             overtimeHours: Number(a.overtime_hours || 0),
             notes: unpacked.notes,
             lateReason: a.late_reason ? String(a.late_reason) : undefined,
-            lateProofPhoto: sanitizeProofPhotoDataUrlServer(a.late_proof_photo),
-            sickNotePhoto: sanitizeProofPhotoDataUrlServer(a.sick_note_photo),
+            lateProofPhoto: resolvedLateProofPhoto,
+            sickNotePhoto: resolvedSickPhoto,
             latePermitReason: a.late_permit_reason ? String(a.late_permit_reason) : undefined,
             latePermitEstimatedArrival: a.late_permit_estimated_arrival
               ? String(a.late_permit_estimated_arrival)
