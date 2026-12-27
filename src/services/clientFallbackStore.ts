@@ -167,8 +167,26 @@ function writeStorageItem(key: string, value: string): void {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(key, value);
     }
-  } catch {
-    // ignore quota or privacy mode failure
+  } catch (err) {
+    // Attempt recovery when localStorage quota is hit by shrinking the bloated activity log cache
+    if (typeof window !== 'undefined' && window.localStorage && key !== LS_ACTIVITY_LOGS_KEY) {
+      try {
+        const rawLogs = window.localStorage.getItem(LS_ACTIVITY_LOGS_KEY);
+        if (rawLogs) {
+          const parsedLogs = JSON.parse(rawLogs);
+          if (Array.isArray(parsedLogs) && parsedLogs.length > 150) {
+            window.localStorage.setItem(LS_ACTIVITY_LOGS_KEY, JSON.stringify(parsedLogs.slice(0, 150)));
+          } else if (rawLogs.length > 200_000) {
+            window.localStorage.removeItem(LS_ACTIVITY_LOGS_KEY);
+          }
+        }
+        window.localStorage.setItem(key, value);
+        return;
+      } catch {
+        // fall through to warning
+      }
+    }
+    console.warn(`[Storage] Gagal menyimpan ${key} ke localStorage:`, err);
   }
 }
 
@@ -1535,11 +1553,36 @@ function readAttendanceDbSync(): ClientAppDatabaseState {
 }
 
 let attendanceSyncQueue: Promise<void> = Promise.resolve();
+let payrollSyncQueue: Promise<void> = Promise.resolve();
+let financeSyncQueue: Promise<void> = Promise.resolve();
 const lastBrowserWriteByScope: Record<'attendance' | 'payroll' | 'finance', number> = {
   attendance: 0,
   payroll: 0,
   finance: 0,
 };
+const browserScopeWriteGen: Record<'attendance' | 'payroll' | 'finance', number> = {
+  attendance: 0,
+  payroll: 0,
+  finance: 0,
+};
+const activeBrowserSyncCount: Record<'attendance' | 'payroll' | 'finance', number> = {
+  attendance: 0,
+  payroll: 0,
+  finance: 0,
+};
+const browserRetryCountByScope: Record<'attendance' | 'payroll' | 'finance', number> = {
+  attendance: 0,
+  payroll: 0,
+  finance: 0,
+};
+const browserSyncedRowHashes = {
+  app_settings: new Map<string, string>(),
+  employees: new Map<string, string>(),
+  attendance_records: new Map<string, string>(),
+  late_settlements: new Map<string, string>(),
+  warning_letters: new Map<string, string>(),
+};
+let lastBrowserActivityLogsRemoteUpdatedAt = '';
 const lastBrowserPullByScope: Record<'attendance' | 'payroll' | 'finance', number> = {
   attendance: 0,
   payroll: 0,
@@ -1552,19 +1595,113 @@ function markBrowserScopeWrite(scope: 'attendance' | 'payroll' | 'finance'): voi
   lastBrowserWriteByScope[scope] = Date.now();
 }
 
-function writeAttendanceDbSync(db: ClientAppDatabaseState): void {
+function canApplyBrowserRemotePull(
+  scope: 'attendance' | 'payroll' | 'finance',
+  startGen: number
+): boolean {
+  return (
+    browserScopeWriteGen[scope] === startGen &&
+    activeBrowserSyncCount[scope] === 0 &&
+    activeBrowserDeleteCount === 0
+  );
+}
+
+function scheduleBrowserScopeSyncRetry(scope: 'attendance' | 'payroll' | 'finance'): void {
+  if (typeof window === 'undefined') return;
+  const attempt = browserRetryCountByScope[scope] + 1;
+  browserRetryCountByScope[scope] = attempt;
+  if (attempt > 3) return;
+  const delayMs = 1500 * Math.pow(2, attempt - 1);
+  window.setTimeout(() => {
+    if (scope === 'attendance') enqueueBrowserAttendanceSync();
+    else if (scope === 'payroll') enqueueBrowserPayrollSync();
+    else enqueueBrowserFinanceSync();
+  }, delayMs);
+}
+
+function enqueueBrowserAttendanceSync(): void {
+  activeBrowserSyncCount.attendance += 1;
   markBrowserScopeWrite('attendance');
-  writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(db));
   attendanceSyncQueue = attendanceSyncQueue
     .then(async () => {
       markBrowserScopeWrite('attendance');
       const latest = readAttendanceDbSync();
-      await syncAttendanceToSupabaseBrowser(latest);
+      const res = await syncAttendanceToSupabaseBrowser(latest, { onlyChanged: true });
       markBrowserScopeWrite('attendance');
+      if (res.failed.length > 0) {
+        console.warn('[Supabase Browser Sync] attendance failed:', res.failed);
+        scheduleBrowserScopeSyncRetry('attendance');
+      } else {
+        browserRetryCountByScope.attendance = 0;
+      }
     })
     .catch((err) => {
       console.warn('[Supabase Browser Sync] attendance error:', err);
+      scheduleBrowserScopeSyncRetry('attendance');
+    })
+    .finally(() => {
+      markBrowserScopeWrite('attendance');
+      activeBrowserSyncCount.attendance = Math.max(0, activeBrowserSyncCount.attendance - 1);
     });
+}
+
+function enqueueBrowserPayrollSync(): void {
+  activeBrowserSyncCount.payroll += 1;
+  markBrowserScopeWrite('payroll');
+  payrollSyncQueue = payrollSyncQueue
+    .then(async () => {
+      markBrowserScopeWrite('payroll');
+      const latest = readPayrollDbSync();
+      const res = await syncPayrollToSupabaseBrowser(latest);
+      markBrowserScopeWrite('payroll');
+      if (res.failed.length > 0) {
+        console.warn('[Supabase Browser Sync] payroll failed:', res.failed);
+        scheduleBrowserScopeSyncRetry('payroll');
+      } else {
+        browserRetryCountByScope.payroll = 0;
+      }
+    })
+    .catch((err) => {
+      console.warn('[Supabase Browser Sync] payroll error:', err);
+      scheduleBrowserScopeSyncRetry('payroll');
+    })
+    .finally(() => {
+      markBrowserScopeWrite('payroll');
+      activeBrowserSyncCount.payroll = Math.max(0, activeBrowserSyncCount.payroll - 1);
+    });
+}
+
+function enqueueBrowserFinanceSync(): void {
+  activeBrowserSyncCount.finance += 1;
+  markBrowserScopeWrite('finance');
+  financeSyncQueue = financeSyncQueue
+    .then(async () => {
+      markBrowserScopeWrite('finance');
+      const latest = readFinanceDbSync('akun_1');
+      const res = await syncFinanceToSupabaseBrowser(latest);
+      markBrowserScopeWrite('finance');
+      if (res.failed.length > 0) {
+        console.warn('[Supabase Browser Sync] finance failed:', res.failed);
+        scheduleBrowserScopeSyncRetry('finance');
+      } else {
+        browserRetryCountByScope.finance = 0;
+      }
+    })
+    .catch((err) => {
+      console.warn('[Supabase Browser Sync] finance error:', err);
+      scheduleBrowserScopeSyncRetry('finance');
+    })
+    .finally(() => {
+      markBrowserScopeWrite('finance');
+      activeBrowserSyncCount.finance = Math.max(0, activeBrowserSyncCount.finance - 1);
+    });
+}
+
+function writeAttendanceDbSync(db: ClientAppDatabaseState): void {
+  browserScopeWriteGen.attendance += 1;
+  markBrowserScopeWrite('attendance');
+  writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(db));
+  enqueueBrowserAttendanceSync();
 }
 
 function readPayrollDbSync(): PayrollDatabaseState {
@@ -1590,11 +1727,10 @@ function readPayrollDbSync(): PayrollDatabaseState {
 }
 
 function writePayrollDbSync(db: PayrollDatabaseState): void {
+  browserScopeWriteGen.payroll += 1;
   markBrowserScopeWrite('payroll');
   writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(db));
-  void syncPayrollToSupabaseBrowser(db).finally(() => {
-    markBrowserScopeWrite('payroll');
-  });
+  enqueueBrowserPayrollSync();
 }
 
 function prefixClientIdForWorkspace(id: string, workspace: FinanceWorkspaceId): string {
@@ -1686,12 +1822,11 @@ function writeFinanceDbSync(
   workspace: FinanceWorkspaceId = 'akun_1'
 ): void {
   const storageKey = workspace === 'akun_2' ? LS_FINANCE_2_KEY : LS_FINANCE_KEY;
+  browserScopeWriteGen.finance += 1;
   markBrowserScopeWrite('finance');
   writeStorageItem(storageKey, JSON.stringify({ ...db, workspaceId: workspace }));
   if (workspace === 'akun_1') {
-    void syncFinanceToSupabaseBrowser(db).finally(() => {
-      markBrowserScopeWrite('finance');
-    });
+    enqueueBrowserFinanceSync();
   }
 }
 
@@ -1754,6 +1889,29 @@ function getBrowserSupabaseClient(cfg?: DatabaseConnectionConfig): SupabaseClien
   });
 }
 
+async function fetchAllRowsBrowserSupabase(
+  sb: SupabaseClient,
+  table: string,
+  pageSize = 1000
+): Promise<{ data: Record<string, unknown>[]; error: { message: string } | null }> {
+  const allRows: Record<string, unknown>[] = [];
+  let from = 0;
+  while (true) {
+    const to = from + pageSize - 1;
+    const { data, error } = await sb.from(table).select('*').range(from, to);
+    if (error) {
+      return { data: [], error: { message: error.message } };
+    }
+    const batch = Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+    allRows.push(...batch);
+    if (batch.length < pageSize) {
+      break;
+    }
+    from += pageSize;
+  }
+  return { data: allRows, error: null };
+}
+
 async function upsertBrowserSupabase(
   sb: SupabaseClient,
   table: string,
@@ -1781,32 +1939,80 @@ async function deleteBrowserSupabaseRow(table: string, id: string): Promise<void
     : table.startsWith('finance_')
       ? 'finance'
       : 'attendance';
+  browserScopeWriteGen[scope] += 1;
   activeBrowserDeleteCount += 1;
   markBrowserScopeWrite(scope);
   try {
+    if (table === 'employees' || table === 'late_settlements' || table === 'warning_letters') {
+      browserSyncedRowHashes[table].delete(id);
+    } else if (table === 'attendance_records') {
+      for (const k of Array.from(browserSyncedRowHashes.attendance_records.keys())) {
+        if (k.includes(id)) browserSyncedRowHashes.attendance_records.delete(k);
+      }
+    }
     const sb = getBrowserSupabaseClient();
     if (!sb) return;
-    await sb.from(table).delete().eq('id', id);
+    const { error } = await sb.from(table).delete().eq('id', id);
+    if (error) {
+      console.warn(`[Supabase Browser Delete] ${table}/${id} failed:`, error.message);
+    }
     markBrowserScopeWrite(scope);
-  } catch {
-    // non-blocking remote delete
+  } catch (err) {
+    console.warn(`[Supabase Browser Delete] ${table}/${id} error:`, err);
   } finally {
     activeBrowserDeleteCount = Math.max(0, activeBrowserDeleteCount - 1);
   }
 }
 
-async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Promise<{
+async function syncAttendanceToSupabaseBrowser(
+  db: ClientAppDatabaseState,
+  opts?: { onlyChanged?: boolean }
+): Promise<{
   synced: { tableName: string; rowCount: number }[];
   failed: { tableName: string; error: string }[];
 }> {
   const sb = getBrowserSupabaseClient();
   if (!sb) return { synced: [], failed: [] };
   const nowIso = new Date().toISOString();
+  const onlyChanged = Boolean(opts?.onlyChanged);
   const synced: { tableName: string; rowCount: number }[] = [];
   const failed: { tableName: string; error: string }[] = [];
 
+  const filterChangedRows = (
+    tableKey: keyof typeof browserSyncedRowHashes,
+    rows: Record<string, unknown>[],
+    keyFn: (r: Record<string, unknown>) => string
+  ): { toPush: Record<string, unknown>[]; nextHashes: Map<string, string> } => {
+    const prevMap = browserSyncedRowHashes[tableKey];
+    const nextHashes = new Map<string, string>();
+    const toPush: Record<string, unknown>[] = [];
+    for (const r of rows) {
+      const k = keyFn(r);
+      const sig = JSON.stringify(r);
+      nextHashes.set(k, sig);
+      if (!onlyChanged || prevMap.get(k) !== sig) {
+        toPush.push(r);
+      }
+    }
+    return { toPush, nextHashes };
+  };
+
+  const commitHashes = (
+    tableKey: keyof typeof browserSyncedRowHashes,
+    nextHashes: Map<string, string>,
+    pushedOnly: boolean
+  ) => {
+    if (!pushedOnly) {
+      browserSyncedRowHashes[tableKey] = nextHashes;
+    } else {
+      for (const [k, v] of nextHashes.entries()) {
+        browserSyncedRowHashes[tableKey].set(k, v);
+      }
+    }
+  };
+
   try {
-    const r1 = await upsertBrowserSupabase(sb, 'app_settings', [
+    const settingsPayload = [
       {
         id: 'default',
         company_name: db.settings.companyName,
@@ -1825,9 +2031,18 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
         },
         updated_at: nowIso,
       },
-    ]);
-    if (r1.error) failed.push({ tableName: 'app_settings', error: r1.error });
-    else synced.push({ tableName: 'app_settings', rowCount: r1.rowCount });
+    ];
+    const nextSettingsSig = JSON.stringify({ ...settingsPayload[0], updated_at: '' });
+    if (!onlyChanged || browserSyncedRowHashes.app_settings.get('default') !== nextSettingsSig) {
+      const r1 = await upsertBrowserSupabase(sb, 'app_settings', settingsPayload);
+      if (r1.error) failed.push({ tableName: 'app_settings', error: r1.error });
+      else {
+        browserSyncedRowHashes.app_settings.set('default', nextSettingsSig);
+        synced.push({ tableName: 'app_settings', rowCount: r1.rowCount });
+      }
+    } else {
+      synced.push({ tableName: 'app_settings', rowCount: 0 });
+    }
 
     const buildEmpRowsPayload = (includeResignCols: boolean, includeTrainingCols: boolean) =>
       db.employees.map((e) => {
@@ -1858,15 +2073,30 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
         }
         return base;
       });
-    let r2 = await upsertBrowserSupabase(sb, 'employees', buildEmpRowsPayload(true, true));
-    if (r2.error && /is_training|training_end_date|PGRST204|42703/i.test(r2.error)) {
-      r2 = await upsertBrowserSupabase(sb, 'employees', buildEmpRowsPayload(true, false));
+    const empDiff = filterChangedRows(
+      'employees',
+      buildEmpRowsPayload(true, true),
+      (r) => String(r.id || '')
+    );
+    if (empDiff.toPush.length === 0) {
+      synced.push({ tableName: 'employees', rowCount: 0 });
+    } else {
+      const changedEmpIds = new Set(empDiff.toPush.map((r) => String(r.id || '')));
+      const pickChangedEmp = (rows: Record<string, unknown>[]) =>
+        onlyChanged ? rows.filter((r) => changedEmpIds.has(String(r.id || ''))) : rows;
+      let r2 = await upsertBrowserSupabase(sb, 'employees', pickChangedEmp(buildEmpRowsPayload(true, true)));
+      if (r2.error && /is_training|training_end_date|PGRST204|42703/i.test(r2.error)) {
+        r2 = await upsertBrowserSupabase(sb, 'employees', pickChangedEmp(buildEmpRowsPayload(true, false)));
+      }
+      if (r2.error && /resigned_at|resign_reason|PGRST204|42703/i.test(r2.error)) {
+        r2 = await upsertBrowserSupabase(sb, 'employees', pickChangedEmp(buildEmpRowsPayload(false, false)));
+      }
+      if (r2.error) failed.push({ tableName: 'employees', error: r2.error });
+      else {
+        commitHashes('employees', empDiff.nextHashes, onlyChanged);
+        synced.push({ tableName: 'employees', rowCount: r2.rowCount });
+      }
     }
-    if (r2.error && /resigned_at|resign_reason|PGRST204|42703/i.test(r2.error)) {
-      r2 = await upsertBrowserSupabase(sb, 'employees', buildEmpRowsPayload(false, false));
-    }
-    if (r2.error) failed.push({ tableName: 'employees', error: r2.error });
-    else synced.push({ tableName: 'employees', rowCount: r2.rowCount });
 
     const attSourceByKey = new Map<string, AttendanceRecord>();
     for (const a of db.attendanceRecords) {
@@ -1927,122 +2157,159 @@ async function syncAttendanceToSupabaseBrowser(db: ClientAppDatabaseState): Prom
         return row;
       });
 
-    const hasAnyAttPhoto = uniqueAttList.some(
-      (a) => Boolean(a.lateProofPhoto) || Boolean(a.sickNotePhoto)
+    const canonicalAttRows = buildAttRowsPayload({
+      stripSickNoteCol: false,
+      stripLateOptionalCols: false,
+      encodeUnsupportedStatus: false,
+    });
+    const attDiff = filterChangedRows(
+      'attendance_records',
+      canonicalAttRows,
+      (r) => `${String(r.employee_id || '')}__${String(r.attendance_date || '')}`
     );
-    const attBatchSize = hasAnyAttPhoto ? 25 : 200;
+    if (attDiff.toPush.length === 0) {
+      synced.push({ tableName: 'attendance_records', rowCount: 0 });
+    } else {
+      const changedAttKeys = new Set(
+        attDiff.toPush.map((r) => `${String(r.employee_id || '')}__${String(r.attendance_date || '')}`)
+      );
+      const hasAnyAttPhoto = attDiff.toPush.some(
+        (r) => Boolean(r.late_proof_photo) || Boolean(r.sick_note_photo)
+      );
+      const attBatchSize = hasAnyAttPhoto ? 25 : 200;
 
-    let stripSickNoteCol = false;
-    let stripLateOptionalCols = false;
-    let encodeUnsupportedStatus = false;
-    let r3: { rowCount: number; error?: string } = { rowCount: 0 };
-    for (let attempt = 0; attempt < 4; attempt++) {
-      r3 = await upsertBrowserSupabase(
-        sb,
-        'attendance_records',
-        buildAttRowsPayload({
+      let stripSickNoteCol = false;
+      let stripLateOptionalCols = false;
+      let encodeUnsupportedStatus = false;
+      let r3: { rowCount: number; error?: string } = { rowCount: 0 };
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const candidateRows = buildAttRowsPayload({
           stripSickNoteCol,
           stripLateOptionalCols,
           encodeUnsupportedStatus,
-        }),
-        'employee_id,attendance_date',
-        attBatchSize
-      );
-      if (!r3.error) break;
-      if (
-        !stripSickNoteCol &&
-        /(sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
-          r3.error
-        )
-      ) {
-        stripSickNoteCol = true;
-        continue;
+        });
+        const rowsToPush = onlyChanged
+          ? candidateRows.filter((r) =>
+              changedAttKeys.has(`${String(r.employee_id || '')}__${String(r.attendance_date || '')}`)
+            )
+          : candidateRows;
+        r3 = await upsertBrowserSupabase(
+          sb,
+          'attendance_records',
+          rowsToPush,
+          'employee_id,attendance_date',
+          attBatchSize
+        );
+        if (!r3.error) break;
+        if (
+          !stripSickNoteCol &&
+          /(sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+            r3.error
+          )
+        ) {
+          stripSickNoteCol = true;
+          continue;
+        }
+        if (
+          !stripLateOptionalCols &&
+          /(late_reason|late_proof_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+            r3.error
+          )
+        ) {
+          stripLateOptionalCols = true;
+          continue;
+        }
+        if (
+          !encodeUnsupportedStatus &&
+          /(attendance_records_status_check|23514|violates check constraint)/i.test(r3.error)
+        ) {
+          encodeUnsupportedStatus = true;
+          continue;
+        }
+        break;
       }
-      if (
-        !stripLateOptionalCols &&
-        /(late_reason|late_proof_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
-          r3.error
-        )
-      ) {
-        stripLateOptionalCols = true;
-        continue;
+      if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
+      else {
+        commitHashes('attendance_records', attDiff.nextHashes, onlyChanged);
+        synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
       }
-      if (
-        !encodeUnsupportedStatus &&
-        /(attendance_records_status_check|23514|violates check constraint)/i.test(r3.error)
-      ) {
-        encodeUnsupportedStatus = true;
-        continue;
-      }
-      break;
     }
-    if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
-    else synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
 
-    const r4 = await upsertBrowserSupabase(
-      sb,
-      'late_settlements',
-      db.lateSettlements.map((s) => ({
-        id: s.id,
-        employee_id: s.employeeId,
-        employee_name: s.employeeName,
-        year_month: s.yearMonth,
-        settlement_date: s.date,
-        method: s.method,
-        minutes_settled: s.minutesSettled,
-        extra_work_start: s.extraWorkStart || null,
-        extra_work_end: s.extraWorkEnd || null,
-        deduction_amount: s.deductionAmount ?? null,
-        notes: s.notes || '',
-        recorded_by: s.recordedBy || 'Admin HR',
-        created_at: s.createdAt || nowIso,
-      }))
-    );
-    if (r4.error) failed.push({ tableName: 'late_settlements', error: r4.error });
-    else synced.push({ tableName: 'late_settlements', rowCount: r4.rowCount });
+    const lsetRowsPayload = db.lateSettlements.map((s) => ({
+      id: s.id,
+      employee_id: s.employeeId,
+      employee_name: s.employeeName,
+      year_month: s.yearMonth,
+      settlement_date: s.date,
+      method: s.method,
+      minutes_settled: s.minutesSettled,
+      extra_work_start: s.extraWorkStart || null,
+      extra_work_end: s.extraWorkEnd || null,
+      deduction_amount: s.deductionAmount ?? null,
+      notes: s.notes || '',
+      recorded_by: s.recordedBy || 'Admin HR',
+      created_at: s.createdAt || nowIso,
+    }));
+    const lsetDiff = filterChangedRows('late_settlements', lsetRowsPayload, (r) => String(r.id || ''));
+    if (lsetDiff.toPush.length === 0) {
+      synced.push({ tableName: 'late_settlements', rowCount: 0 });
+    } else {
+      const r4 = await upsertBrowserSupabase(sb, 'late_settlements', lsetDiff.toPush);
+      if (r4.error) failed.push({ tableName: 'late_settlements', error: r4.error });
+      else {
+        commitHashes('late_settlements', lsetDiff.nextHashes, onlyChanged);
+        synced.push({ tableName: 'late_settlements', rowCount: r4.rowCount });
+      }
+    }
 
     const warningLetters = Array.isArray(db.warningLetters) ? db.warningLetters : [];
-    const r5 = await upsertBrowserSupabase(
-      sb,
-      'warning_letters',
-      warningLetters.map((w) => ({
-        id: w.id,
-        letter_number: w.letterNumber,
-        level: w.level,
-        title: w.title,
-        employee_id: w.employeeId,
-        employee_name: w.employeeName,
-        employee_position: w.employeePosition,
-        letter_date: w.letterDate || '',
-        city: w.city || '',
-        use_blank_date: Boolean(w.useBlankDate),
-        company_header_name: w.companyHeaderName || '',
-        company_header_address: w.companyHeaderAddress || '',
-        company_header_license: w.companyHeaderLicense || '',
-        show_logo: Boolean(w.showLogo),
-        recipient_intro: w.recipientIntro || '',
-        violations_intro: w.violationsIntro || '',
-        violations: Array.isArray(w.violations) ? w.violations : [],
-        closing_paragraph_1: w.closingParagraph1 || '',
-        closing_paragraph_2: w.closingParagraph2 || '',
-        recipient_sign_label: w.recipientSignLabel || 'Penerima SP',
-        issuer_sign_label: w.issuerSignLabel || 'Pembuat SP',
-        issuer_name: w.issuerName || 'Owner',
-        notes: w.notes || '',
-        recorded_by: w.recordedBy || 'Admin HR',
-        created_at: w.createdAt || nowIso,
-        updated_at: w.updatedAt || nowIso,
-      }))
-    );
-    if (r5.error) {
-      if (!/(42P01|PGRST205|does not exist|Could not find the table)/i.test(r5.error)) {
-        failed.push({ tableName: 'warning_letters', error: r5.error });
-      }
+    const wlRowsPayload = warningLetters.map((w) => ({
+      id: w.id,
+      letter_number: w.letterNumber,
+      level: w.level,
+      title: w.title,
+      employee_id: w.employeeId,
+      employee_name: w.employeeName,
+      employee_position: w.employeePosition,
+      letter_date: w.letterDate || '',
+      city: w.city || '',
+      use_blank_date: Boolean(w.useBlankDate),
+      company_header_name: w.companyHeaderName || '',
+      company_header_address: w.companyHeaderAddress || '',
+      company_header_license: w.companyHeaderLicense || '',
+      show_logo: Boolean(w.showLogo),
+      recipient_intro: w.recipientIntro || '',
+      violations_intro: w.violationsIntro || '',
+      violations: Array.isArray(w.violations) ? w.violations : [],
+      closing_paragraph_1: w.closingParagraph1 || '',
+      closing_paragraph_2: w.closingParagraph2 || '',
+      recipient_sign_label: w.recipientSignLabel || 'Penerima SP',
+      issuer_sign_label: w.issuerSignLabel || 'Pembuat SP',
+      issuer_name: w.issuerName || 'Owner',
+      notes: w.notes || '',
+      recorded_by: w.recordedBy || 'Admin HR',
+      created_at: w.createdAt || nowIso,
+      updated_at: w.updatedAt || nowIso,
+    }));
+    const wlDiff = filterChangedRows('warning_letters', wlRowsPayload, (r) => String(r.id || ''));
+    if (wlDiff.toPush.length === 0) {
+      synced.push({ tableName: 'warning_letters', rowCount: 0 });
     } else {
-      synced.push({ tableName: 'warning_letters', rowCount: r5.rowCount });
+      const r5 = await upsertBrowserSupabase(sb, 'warning_letters', wlDiff.toPush);
+      if (r5.error) {
+        if (!/(42P01|PGRST205|does not exist|Could not find the table)/i.test(r5.error)) {
+          failed.push({ tableName: 'warning_letters', error: r5.error });
+        }
+      } else {
+        commitHashes('warning_letters', wlDiff.nextHashes, onlyChanged);
+        synced.push({ tableName: 'warning_letters', rowCount: r5.rowCount });
+      }
     }
-  } catch {
-    // non-blocking remote sync
+  } catch (err) {
+    failed.push({
+      tableName: 'attendance_sync',
+      error: err instanceof Error ? err.message : 'Gagal sinkronisasi absensi ke Supabase.',
+    });
   }
 
   return { synced, failed };
@@ -2325,6 +2592,10 @@ async function pullAllFromSupabaseBrowser(): Promise<{
   const syncedTables: { tableName: string; rowCount: number }[] = [];
   const failedTables: { tableName: string; error: string }[] = [];
 
+  const startGenAtt = browserScopeWriteGen.attendance;
+  const startGenPay = browserScopeWriteGen.payroll;
+  const startGenFin = browserScopeWriteGen.finance;
+
   const curAtt = readAttendanceDbSync();
   let attChanged = false;
 
@@ -2358,6 +2629,10 @@ async function pullAllFromSupabaseBrowser(): Promise<{
           rawCp && rawCp._matrixColors && typeof rawCp._matrixColors === 'object'
             ? normalizeMatrixColors(rawCp._matrixColors as Partial<MatrixColorSettings>)
             : curAtt.settings.matrixColors,
+        financeWorkspaces:
+          rawCp && Array.isArray(rawCp._financeWorkspaces)
+            ? normalizeFinanceWorkspaces(rawCp._financeWorkspaces as FinanceWorkspaceConfig[])
+            : curAtt.settings.financeWorkspaces,
         activePeriodWarning:
           rawCp && rawCp._activePeriodWarning && typeof rawCp._activePeriodWarning === 'object'
             ? normalizeActivePeriodWarningSettings(
@@ -2373,7 +2648,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: empRows, error: empErr } = await sb.from('employees').select('*');
+  const { data: empRows, error: empErr } = await fetchAllRowsBrowserSupabase(sb, 'employees');
   if (empErr) failedTables.push({ tableName: 'employees', error: empErr.message });
   else {
     syncedTables.push({ tableName: 'employees', rowCount: empRows?.length || 0 });
@@ -2391,7 +2666,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: attRows, error: attErr } = await sb.from('attendance_records').select('*');
+  const { data: attRows, error: attErr } = await fetchAllRowsBrowserSupabase(sb, 'attendance_records');
   if (attErr) failedTables.push({ tableName: 'attendance_records', error: attErr.message });
   else {
     syncedTables.push({ tableName: 'attendance_records', rowCount: attRows?.length || 0 });
@@ -2444,7 +2719,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: lsetRows, error: lsetErr } = await sb.from('late_settlements').select('*');
+  const { data: lsetRows, error: lsetErr } = await fetchAllRowsBrowserSupabase(sb, 'late_settlements');
   if (lsetErr) failedTables.push({ tableName: 'late_settlements', error: lsetErr.message });
   else {
     syncedTables.push({ tableName: 'late_settlements', rowCount: lsetRows?.length || 0 });
@@ -2471,7 +2746,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: wlRows, error: wlErr } = await sb.from('warning_letters').select('*');
+  const { data: wlRows, error: wlErr } = await fetchAllRowsBrowserSupabase(sb, 'warning_letters');
   if (wlErr) {
     if (!/(42P01|PGRST205|does not exist|Could not find the table)/i.test(wlErr.message)) {
       failedTables.push({ tableName: 'warning_letters', error: wlErr.message });
@@ -2514,7 +2789,9 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  if (attChanged) writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(curAtt));
+  if (attChanged && canApplyBrowserRemotePull('attendance', startGenAtt)) {
+    writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(curAtt));
+  }
 
   const curPay = readPayrollDbSync();
   let payChanged = false;
@@ -2542,7 +2819,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: pProfRows, error: pProfErr } = await sb.from('payroll_profiles').select('*');
+  const { data: pProfRows, error: pProfErr } = await fetchAllRowsBrowserSupabase(sb, 'payroll_profiles');
   if (pProfErr) failedTables.push({ tableName: 'payroll_profiles', error: pProfErr.message });
   else {
     syncedTables.push({ tableName: 'payroll_profiles', rowCount: pProfRows?.length || 0 });
@@ -2574,7 +2851,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: pAdjRows, error: pAdjErr } = await sb.from('payroll_adjustments').select('*');
+  const { data: pAdjRows, error: pAdjErr } = await fetchAllRowsBrowserSupabase(sb, 'payroll_adjustments');
   if (pAdjErr) failedTables.push({ tableName: 'payroll_adjustments', error: pAdjErr.message });
   else {
     syncedTables.push({ tableName: 'payroll_adjustments', rowCount: pAdjRows?.length || 0 });
@@ -2595,7 +2872,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: pRaiseRows, error: pRaiseErr } = await sb.from('payroll_raises').select('*');
+  const { data: pRaiseRows, error: pRaiseErr } = await fetchAllRowsBrowserSupabase(sb, 'payroll_raises');
   if (pRaiseErr) failedTables.push({ tableName: 'payroll_raises', error: pRaiseErr.message });
   else {
     syncedTables.push({ tableName: 'payroll_raises', rowCount: pRaiseRows?.length || 0 });
@@ -2628,7 +2905,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: pStatRows, error: pStatErr } = await sb.from('payroll_statuses').select('*');
+  const { data: pStatRows, error: pStatErr } = await fetchAllRowsBrowserSupabase(sb, 'payroll_statuses');
   if (pStatErr) failedTables.push({ tableName: 'payroll_statuses', error: pStatErr.message });
   else {
     syncedTables.push({ tableName: 'payroll_statuses', rowCount: pStatRows?.length || 0 });
@@ -2645,12 +2922,14 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  if (payChanged) writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(curPay));
+  if (payChanged && canApplyBrowserRemotePull('payroll', startGenPay)) {
+    writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(curPay));
+  }
 
   const curFin = readFinanceDbSync();
   let finChanged = false;
 
-  const { data: fAccRows, error: fAccErr } = await sb.from('finance_accounts').select('*');
+  const { data: fAccRows, error: fAccErr } = await fetchAllRowsBrowserSupabase(sb, 'finance_accounts');
   if (fAccErr) failedTables.push({ tableName: 'finance_accounts', error: fAccErr.message });
   else {
     syncedTables.push({ tableName: 'finance_accounts', rowCount: fAccRows?.length || 0 });
@@ -2669,7 +2948,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: fCatRows, error: fCatErr } = await sb.from('finance_categories').select('*');
+  const { data: fCatRows, error: fCatErr } = await fetchAllRowsBrowserSupabase(sb, 'finance_categories');
   if (fCatErr) failedTables.push({ tableName: 'finance_categories', error: fCatErr.message });
   else {
     syncedTables.push({ tableName: 'finance_categories', rowCount: fCatRows?.length || 0 });
@@ -2685,7 +2964,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: fTxRows, error: fTxErr } = await sb.from('finance_transactions').select('*');
+  const { data: fTxRows, error: fTxErr } = await fetchAllRowsBrowserSupabase(sb, 'finance_transactions');
   if (fTxErr) failedTables.push({ tableName: 'finance_transactions', error: fTxErr.message });
   else {
     syncedTables.push({ tableName: 'finance_transactions', rowCount: fTxRows?.length || 0 });
@@ -2712,7 +2991,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  const { data: fTrRows, error: fTrErr } = await sb.from('finance_transfers').select('*');
+  const { data: fTrRows, error: fTrErr } = await fetchAllRowsBrowserSupabase(sb, 'finance_transfers');
   if (fTrErr) failedTables.push({ tableName: 'finance_transfers', error: fTrErr.message });
   else {
     syncedTables.push({ tableName: 'finance_transfers', rowCount: fTrRows?.length || 0 });
@@ -2734,7 +3013,7 @@ async function pullAllFromSupabaseBrowser(): Promise<{
     }
   }
 
-  if (finChanged) {
+  if (finChanged && canApplyBrowserRemotePull('finance', startGenFin)) {
     writeStorageItem(LS_FINANCE_KEY, JSON.stringify(normalizeFinanceDb(curFin)));
   }
 
@@ -2844,12 +3123,13 @@ async function pullBrowserScopeFromSupabase(
   if (!sb) return false;
 
   if (scope === 'attendance') {
+    const startGen = browserScopeWriteGen.attendance;
     const [settingsRes, empRes, attRes, lsetRes, wlRes] = await Promise.all([
       sb.from('app_settings').select('*').eq('id', 'default').limit(1),
-      sb.from('employees').select('*'),
-      sb.from('attendance_records').select('*'),
-      sb.from('late_settlements').select('*'),
-      sb.from('warning_letters').select('*'),
+      fetchAllRowsBrowserSupabase(sb, 'employees'),
+      fetchAllRowsBrowserSupabase(sb, 'attendance_records'),
+      fetchAllRowsBrowserSupabase(sb, 'late_settlements'),
+      fetchAllRowsBrowserSupabase(sb, 'warning_letters'),
     ]);
     if (settingsRes.error || empRes.error || attRes.error || lsetRes.error) return false;
     const wlMissing =
@@ -2898,6 +3178,10 @@ async function pullBrowserScopeFromSupabase(
                   rawCp && rawCp._matrixColors && typeof rawCp._matrixColors === 'object'
                     ? normalizeMatrixColors(rawCp._matrixColors as Partial<MatrixColorSettings>)
                     : prev.settings.matrixColors,
+                financeWorkspaces:
+                  rawCp && Array.isArray(rawCp._financeWorkspaces)
+                    ? normalizeFinanceWorkspaces(rawCp._financeWorkspaces as FinanceWorkspaceConfig[])
+                    : prev.settings.financeWorkspaces,
                 activePeriodWarning:
                   rawCp && rawCp._activePeriodWarning && typeof rawCp._activePeriodWarning === 'object'
                     ? normalizeActivePeriodWarningSettings(
@@ -3025,6 +3309,9 @@ async function pullBrowserScopeFromSupabase(
             .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
         : prev.warningLetters || [],
     };
+    if (!canApplyBrowserRemotePull('attendance', startGen)) {
+      return false;
+    }
     if (canonicalClientAttSig(prev) !== canonicalClientAttSig(next)) {
       writeStorageItem(LS_ATTENDANCE_KEY, JSON.stringify(next));
       if (notifyOnChange) notifyScopeRefresh('attendance', 'supabase');
@@ -3034,12 +3321,13 @@ async function pullBrowserScopeFromSupabase(
   }
 
   if (scope === 'payroll') {
+    const startGen = browserScopeWriteGen.payroll;
     const [pSetRes, pProfRes, pAdjRes, pRaiseRes, pStatRes] = await Promise.all([
       sb.from('payroll_settings').select('*').eq('id', 'default').limit(1),
-      sb.from('payroll_profiles').select('*'),
-      sb.from('payroll_adjustments').select('*'),
-      sb.from('payroll_raises').select('*'),
-      sb.from('payroll_statuses').select('*'),
+      fetchAllRowsBrowserSupabase(sb, 'payroll_profiles'),
+      fetchAllRowsBrowserSupabase(sb, 'payroll_adjustments'),
+      fetchAllRowsBrowserSupabase(sb, 'payroll_raises'),
+      fetchAllRowsBrowserSupabase(sb, 'payroll_statuses'),
     ]);
     if (pSetRes.error || pProfRes.error || pAdjRes.error || pRaiseRes.error || pStatRes.error) return false;
     const pSetRows = pSetRes.data || [];
@@ -3146,6 +3434,9 @@ async function pullBrowserScopeFromSupabase(
         }))
         .sort((a, b) => a.id.localeCompare(b.id)),
     };
+    if (!canApplyBrowserRemotePull('payroll', startGen)) {
+      return false;
+    }
     if (canonicalClientPaySig(prev) !== canonicalClientPaySig(next)) {
       writeStorageItem(LS_PAYROLL_KEY, JSON.stringify(next));
       if (notifyOnChange) notifyScopeRefresh('payroll', 'supabase');
@@ -3154,11 +3445,12 @@ async function pullBrowserScopeFromSupabase(
     return false;
   }
 
+  const startGenFin = browserScopeWriteGen.finance;
   const [fAccRes, fCatRes, fTxRes, fTrRes] = await Promise.all([
-    sb.from('finance_accounts').select('*'),
-    sb.from('finance_categories').select('*'),
-    sb.from('finance_transactions').select('*'),
-    sb.from('finance_transfers').select('*'),
+    fetchAllRowsBrowserSupabase(sb, 'finance_accounts'),
+    fetchAllRowsBrowserSupabase(sb, 'finance_categories'),
+    fetchAllRowsBrowserSupabase(sb, 'finance_transactions'),
+    fetchAllRowsBrowserSupabase(sb, 'finance_transfers'),
   ]);
   if (fAccRes.error || fCatRes.error || fTxRes.error || fTrRes.error) return false;
   const fAccRows = fAccRes.data || [];
@@ -3233,6 +3525,9 @@ async function pullBrowserScopeFromSupabase(
       }))
       .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)),
   });
+  if (!canApplyBrowserRemotePull('finance', startGenFin)) {
+    return false;
+  }
   if (canonicalClientFinSig(prev) !== canonicalClientFinSig(next)) {
     writeStorageItem(LS_FINANCE_KEY, JSON.stringify(next));
     if (notifyOnChange) notifyScopeRefresh('finance', 'supabase');
@@ -3257,7 +3552,11 @@ function startBrowserSupabaseRealtimeSync(): void {
           : tbl.startsWith('finance_')
             ? 'finance'
             : 'attendance';
-        if (activeBrowserDeleteCount > 0 || Date.now() - lastBrowserWriteByScope[scope] < 1800) {
+        if (
+          activeBrowserSyncCount[scope] > 0 ||
+          activeBrowserDeleteCount > 0 ||
+          Date.now() - lastBrowserWriteByScope[scope] < 1800
+        ) {
           return;
         }
         void pullBrowserScopeFromSupabase(scope, true).catch(() => undefined);
@@ -3267,13 +3566,28 @@ function startBrowserSupabaseRealtimeSync(): void {
     // Non-blocking fallback to poller below
   }
 
+  window.addEventListener('online', () => {
+    for (const scope of ['attendance', 'payroll', 'finance'] as const) {
+      if (browserRetryCountByScope[scope] > 0) {
+        browserRetryCountByScope[scope] = 0;
+        if (scope === 'attendance') enqueueBrowserAttendanceSync();
+        else if (scope === 'payroll') enqueueBrowserPayrollSync();
+        else enqueueBrowserFinanceSync();
+      }
+    }
+  });
+
   window.setInterval(() => {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     const cfg = readDbConfig();
     if (cfg.engine !== 'supabase') return;
     for (const scope of ['attendance', 'payroll', 'finance'] as const) {
-      if (activeBrowserDeleteCount === 0 && Date.now() - lastBrowserWriteByScope[scope] >= 1800) {
+      if (
+        activeBrowserSyncCount[scope] === 0 &&
+        activeBrowserDeleteCount === 0 &&
+        Date.now() - lastBrowserWriteByScope[scope] >= 1800
+      ) {
         void pullBrowserScopeFromSupabase(scope, true).catch(() => undefined);
       }
     }
@@ -3287,7 +3601,11 @@ async function ensureBrowserScopeFreshFromSupabase(
 ): Promise<void> {
   startBrowserSupabaseRealtimeSync();
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-  if (activeBrowserDeleteCount > 0 || Date.now() - lastBrowserWriteByScope[scope] < 1800) {
+  if (
+    activeBrowserSyncCount[scope] > 0 ||
+    activeBrowserDeleteCount > 0 ||
+    Date.now() - lastBrowserWriteByScope[scope] < 1800
+  ) {
     return;
   }
   if (Date.now() - lastBrowserPullByScope[scope] < 650) {
@@ -4423,7 +4741,7 @@ async function syncActivityLogsToSupabaseBrowser(logs?: ActivityLogEntry[]): Pro
   const clearedBeforeIso = readActivityLogsClearedBeforeIso();
   const nowIso = new Date().toISOString();
   try {
-    await upsertBrowserSupabase(sb, 'app_settings', [
+    const res = await upsertBrowserSupabase(sb, 'app_settings', [
       {
         id: CLIENT_ACTIVITY_SUPABASE_ROW_ID,
         company_name: 'ACTIVITY_LOGS_V1',
@@ -4439,6 +4757,9 @@ async function syncActivityLogsToSupabaseBrowser(logs?: ActivityLogEntry[]): Pro
         updated_at: nowIso,
       },
     ]);
+    if (!res.error) {
+      lastBrowserActivityLogsRemoteUpdatedAt = nowIso;
+    }
   } catch {
     // non-blocking remote sync
   }
@@ -4459,12 +4780,32 @@ async function pullActivityLogsFromSupabaseBrowser(notifyOnChange = false): Prom
   const sb = getBrowserSupabaseClient();
   if (!sb) return false;
   try {
+    const localLogs = readClientActivityLogsSync();
+    // Lightweight version check first so 4.5s polling never re-downloads ~1MB unnecessarily
+    const metaRes = await sb
+      .from('app_settings')
+      .select('id, updated_at')
+      .eq('id', CLIENT_ACTIVITY_SUPABASE_ROW_ID)
+      .limit(1);
+    if (metaRes.error || !metaRes.data || metaRes.data.length === 0) return false;
+    const remoteUpdatedAt = String((metaRes.data[0] as Record<string, unknown>).updated_at || '');
+    if (
+      remoteUpdatedAt &&
+      remoteUpdatedAt === lastBrowserActivityLogsRemoteUpdatedAt &&
+      localLogs.length > 0
+    ) {
+      return false;
+    }
+
     const { data, error } = await sb
       .from('app_settings')
       .select('id, company_profile, updated_at')
       .eq('id', CLIENT_ACTIVITY_SUPABASE_ROW_ID)
       .limit(1);
     if (error || !data || data.length === 0) return false;
+    if (remoteUpdatedAt) {
+      lastBrowserActivityLogsRemoteUpdatedAt = remoteUpdatedAt;
+    }
     const raw = (data[0] as Record<string, unknown>).company_profile as
       | { logs?: ActivityLogEntry[]; clearedBeforeIso?: string }
       | undefined;
@@ -4483,7 +4824,6 @@ async function pullActivityLogsFromSupabaseBrowser(notifyOnChange = false): Prom
       writeActivityLogsClearedBeforeIso(effectiveCleared);
     }
 
-    const localLogs = readClientActivityLogsSync();
     const merged = mergeClientActivityLogLists(localLogs, raw.logs, effectiveCleared);
     const prevTop = localLogs[0]?.id || '';
     const nextTop = merged[0]?.id || '';

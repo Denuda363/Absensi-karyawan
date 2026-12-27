@@ -1410,6 +1410,7 @@ function writeDb(data: DatabaseSchema): void {
   }
   fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2), 'utf-8');
   if (!isBootHydratingSupabase) {
+    bumpServerScopeWriteGen('attendance');
     markSupabaseWriteActivity('attendance');
     queueSupabaseSync('attendance');
     broadcastRealtimeEvent('attendance', 'write');
@@ -1755,6 +1756,7 @@ function writePayrollDb(data: PayrollDatabaseSchema): void {
   }
   fs.writeFileSync(PAYROLL_DB_FILE, JSON.stringify(data, null, 2), 'utf-8');
   if (!isBootHydratingSupabase) {
+    bumpServerScopeWriteGen('payroll');
     markSupabaseWriteActivity('payroll');
     queueSupabaseSync('payroll');
     broadcastRealtimeEvent('payroll', 'write');
@@ -1893,6 +1895,7 @@ function writeSecurityConfig(cfg: SecurityConfigData): void {
   }
   fs.writeFileSync(SECURITY_CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf-8');
   if (!isBootHydratingSupabase) {
+    bumpServerScopeWriteGen('security');
     markSupabaseWriteActivity('security');
     queueSupabaseSync('security');
     broadcastRealtimeEvent('security', 'write');
@@ -3699,6 +3702,29 @@ function chunkArray<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+async function fetchAllRowsSupabase(
+  sb: SupabaseClient,
+  table: string,
+  pageSize = 1000
+): Promise<{ data: Record<string, unknown>[]; error: { message: string } | null }> {
+  const allRows: Record<string, unknown>[] = [];
+  let from = 0;
+  while (true) {
+    const to = from + pageSize - 1;
+    const { data, error } = await sb.from(table).select('*').range(from, to);
+    if (error) {
+      return { data: [], error: { message: error.message } };
+    }
+    const batch = Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+    allRows.push(...batch);
+    if (batch.length < pageSize) {
+      break;
+    }
+    from += pageSize;
+  }
+  return { data: allRows, error: null };
+}
+
 async function upsertRowsSupabase(
   sb: SupabaseClient,
   table: string,
@@ -3718,7 +3744,10 @@ async function upsertRowsSupabase(
   return { rowCount: total };
 }
 
-async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData): Promise<{
+async function syncAttendanceModuleToSupabase(
+  cfg?: DatabaseConnectionConfigData,
+  opts?: { onlyChanged?: boolean }
+): Promise<{
   synced: { tableName: string; rowCount: number }[];
   failed: { tableName: string; error: string }[];
 }> {
@@ -3726,10 +3755,44 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
   const sb = getSupabaseClientForConfig(activeCfg);
   const db = readDb();
   const nowIso = new Date().toISOString();
+  const onlyChanged = Boolean(opts?.onlyChanged);
   const synced: { tableName: string; rowCount: number }[] = [];
   const failed: { tableName: string; error: string }[] = [];
 
-  const r1 = await upsertRowsSupabase(sb, 'app_settings', [
+  const filterChangedRows = (
+    tableKey: keyof typeof serverSyncedRowHashes,
+    rows: Record<string, unknown>[],
+    keyFn: (r: Record<string, unknown>) => string
+  ): { toPush: Record<string, unknown>[]; nextHashes: Map<string, string> } => {
+    const prevMap = serverSyncedRowHashes[tableKey];
+    const nextHashes = new Map<string, string>();
+    const toPush: Record<string, unknown>[] = [];
+    for (const r of rows) {
+      const k = keyFn(r);
+      const sig = JSON.stringify(r);
+      nextHashes.set(k, sig);
+      if (!onlyChanged || prevMap.get(k) !== sig) {
+        toPush.push(r);
+      }
+    }
+    return { toPush, nextHashes };
+  };
+
+  const commitHashes = (
+    tableKey: keyof typeof serverSyncedRowHashes,
+    nextHashes: Map<string, string>,
+    pushedOnly: boolean
+  ) => {
+    if (!pushedOnly) {
+      serverSyncedRowHashes[tableKey] = nextHashes;
+    } else {
+      for (const [k, v] of nextHashes.entries()) {
+        serverSyncedRowHashes[tableKey].set(k, v);
+      }
+    }
+  };
+
+  const settingsPayload = [
     {
       id: 'default',
       company_name: db.settings.companyName,
@@ -3748,9 +3811,20 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
       },
       updated_at: nowIso,
     },
-  ]);
-  if (r1.error) failed.push({ tableName: 'app_settings', error: r1.error });
-  else synced.push({ tableName: 'app_settings', rowCount: r1.rowCount });
+  ];
+  const settingsComparePayload = [{ ...settingsPayload[0], updated_at: '' }];
+  const prevSettingsSig = serverSyncedRowHashes.app_settings.get('default');
+  const nextSettingsSig = JSON.stringify(settingsComparePayload[0]);
+  if (!onlyChanged || prevSettingsSig !== nextSettingsSig) {
+    const r1 = await upsertRowsSupabase(sb, 'app_settings', settingsPayload);
+    if (r1.error) failed.push({ tableName: 'app_settings', error: r1.error });
+    else {
+      serverSyncedRowHashes.app_settings.set('default', nextSettingsSig);
+      synced.push({ tableName: 'app_settings', rowCount: r1.rowCount });
+    }
+  } else {
+    synced.push({ tableName: 'app_settings', rowCount: 0 });
+  }
 
   const buildEmpRowsPayload = (includeResignCols: boolean, includeTrainingCols: boolean) =>
     db.employees.map((e) => {
@@ -3781,15 +3855,30 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
       }
       return base;
     });
-  let r2 = await upsertRowsSupabase(sb, 'employees', buildEmpRowsPayload(true, true));
-  if (r2.error && /is_training|training_end_date|PGRST204|42703/i.test(r2.error)) {
-    r2 = await upsertRowsSupabase(sb, 'employees', buildEmpRowsPayload(true, false));
+  const empDiffAll = filterChangedRows(
+    'employees',
+    buildEmpRowsPayload(true, true),
+    (r) => String(r.id || '')
+  );
+  if (empDiffAll.toPush.length === 0) {
+    synced.push({ tableName: 'employees', rowCount: 0 });
+  } else {
+    const changedEmpIds = new Set(empDiffAll.toPush.map((r) => String(r.id || '')));
+    const pickChanged = (rows: Record<string, unknown>[]) =>
+      onlyChanged ? rows.filter((r) => changedEmpIds.has(String(r.id || ''))) : rows;
+    let r2 = await upsertRowsSupabase(sb, 'employees', pickChanged(buildEmpRowsPayload(true, true)));
+    if (r2.error && /is_training|training_end_date|PGRST204|42703/i.test(r2.error)) {
+      r2 = await upsertRowsSupabase(sb, 'employees', pickChanged(buildEmpRowsPayload(true, false)));
+    }
+    if (r2.error && /resigned_at|resign_reason|PGRST204|42703/i.test(r2.error)) {
+      r2 = await upsertRowsSupabase(sb, 'employees', pickChanged(buildEmpRowsPayload(false, false)));
+    }
+    if (r2.error) failed.push({ tableName: 'employees', error: r2.error });
+    else {
+      commitHashes('employees', empDiffAll.nextHashes, onlyChanged);
+      synced.push({ tableName: 'employees', rowCount: r2.rowCount });
+    }
   }
-  if (r2.error && /resigned_at|resign_reason|PGRST204|42703/i.test(r2.error)) {
-    r2 = await upsertRowsSupabase(sb, 'employees', buildEmpRowsPayload(false, false));
-  }
-  if (r2.error) failed.push({ tableName: 'employees', error: r2.error });
-  else synced.push({ tableName: 'employees', rowCount: r2.rowCount });
 
   const attSourceByKey = new Map<string, AttendanceData>();
   for (const a of db.attendanceRecords) {
@@ -3843,57 +3932,83 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
       return row;
     });
 
-  const hasAnyAttPhoto = uniqueAttList.some(
-    (a) => Boolean(a.lateProofPhoto) || Boolean(a.sickNotePhoto)
+  const canonicalAttRows = buildAttRowsPayload({
+    stripSickNoteCol: false,
+    stripLateOptionalCols: false,
+    encodeUnsupportedStatus: false,
+  });
+  const attDiff = filterChangedRows(
+    'attendance_records',
+    canonicalAttRows,
+    (r) => `${String(r.employee_id || '')}__${String(r.attendance_date || '')}`
   );
-  const attBatchSize = hasAnyAttPhoto ? 25 : 200;
+  if (attDiff.toPush.length === 0) {
+    synced.push({ tableName: 'attendance_records', rowCount: 0 });
+  } else {
+    const changedAttKeys = new Set(
+      attDiff.toPush.map((r) => `${String(r.employee_id || '')}__${String(r.attendance_date || '')}`)
+    );
+    const hasAnyAttPhoto = attDiff.toPush.some(
+      (r) => Boolean(r.late_proof_photo) || Boolean(r.sick_note_photo)
+    );
+    const attBatchSize = hasAnyAttPhoto ? 25 : 200;
 
-  let stripSickNoteCol = false;
-  let stripLateOptionalCols = false;
-  let encodeUnsupportedStatus = false;
-  let r3: { rowCount: number; error?: string } = { rowCount: 0 };
-  for (let attempt = 0; attempt < 4; attempt++) {
-    r3 = await upsertRowsSupabase(
-      sb,
-      'attendance_records',
-      buildAttRowsPayload({
+    let stripSickNoteCol = false;
+    let stripLateOptionalCols = false;
+    let encodeUnsupportedStatus = false;
+    let r3: { rowCount: number; error?: string } = { rowCount: 0 };
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const candidateRows = buildAttRowsPayload({
         stripSickNoteCol,
         stripLateOptionalCols,
         encodeUnsupportedStatus,
-      }),
-      'employee_id,attendance_date',
-      attBatchSize
-    );
-    if (!r3.error) break;
-    if (
-      !stripSickNoteCol &&
-      /(sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
-        r3.error
-      )
-    ) {
-      stripSickNoteCol = true;
-      continue;
+      });
+      const rowsToPush = onlyChanged
+        ? candidateRows.filter((r) =>
+            changedAttKeys.has(`${String(r.employee_id || '')}__${String(r.attendance_date || '')}`)
+          )
+        : candidateRows;
+      r3 = await upsertRowsSupabase(
+        sb,
+        'attendance_records',
+        rowsToPush,
+        'employee_id,attendance_date',
+        attBatchSize
+      );
+      if (!r3.error) break;
+      if (
+        !stripSickNoteCol &&
+        /(sick_note_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+          r3.error
+        )
+      ) {
+        stripSickNoteCol = true;
+        continue;
+      }
+      if (
+        !stripLateOptionalCols &&
+        /(late_reason|late_proof_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
+          r3.error
+        )
+      ) {
+        stripLateOptionalCols = true;
+        continue;
+      }
+      if (
+        !encodeUnsupportedStatus &&
+        /(attendance_records_status_check|23514|violates check constraint)/i.test(r3.error)
+      ) {
+        encodeUnsupportedStatus = true;
+        continue;
+      }
+      break;
     }
-    if (
-      !stripLateOptionalCols &&
-      /(late_reason|late_proof_photo|PGRST204|42703|column .* does not exist|Could not find the .* column)/i.test(
-        r3.error
-      )
-    ) {
-      stripLateOptionalCols = true;
-      continue;
+    if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
+    else {
+      commitHashes('attendance_records', attDiff.nextHashes, onlyChanged);
+      synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
     }
-    if (
-      !encodeUnsupportedStatus &&
-      /(attendance_records_status_check|23514|violates check constraint)/i.test(r3.error)
-    ) {
-      encodeUnsupportedStatus = true;
-      continue;
-    }
-    break;
   }
-  if (r3.error) failed.push({ tableName: 'attendance_records', error: r3.error });
-  else synced.push({ tableName: 'attendance_records', rowCount: r3.rowCount });
 
   const lsetRows = db.lateSettlements.map((s) => ({
     id: s.id,
@@ -3910,9 +4025,17 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
     recorded_by: s.recordedBy || 'Admin HR',
     created_at: s.createdAt || nowIso,
   }));
-  const r4 = await upsertRowsSupabase(sb, 'late_settlements', lsetRows);
-  if (r4.error) failed.push({ tableName: 'late_settlements', error: r4.error });
-  else synced.push({ tableName: 'late_settlements', rowCount: r4.rowCount });
+  const lsetDiff = filterChangedRows('late_settlements', lsetRows, (r) => String(r.id || ''));
+  if (lsetDiff.toPush.length === 0) {
+    synced.push({ tableName: 'late_settlements', rowCount: 0 });
+  } else {
+    const r4 = await upsertRowsSupabase(sb, 'late_settlements', lsetDiff.toPush);
+    if (r4.error) failed.push({ tableName: 'late_settlements', error: r4.error });
+    else {
+      commitHashes('late_settlements', lsetDiff.nextHashes, onlyChanged);
+      synced.push({ tableName: 'late_settlements', rowCount: r4.rowCount });
+    }
+  }
 
   const wlRows = (db.warningLetters || []).map((w) => ({
     id: w.id,
@@ -3942,13 +4065,19 @@ async function syncAttendanceModuleToSupabase(cfg?: DatabaseConnectionConfigData
     created_at: w.createdAt || nowIso,
     updated_at: w.updatedAt || nowIso,
   }));
-  const r5 = await upsertRowsSupabase(sb, 'warning_letters', wlRows);
-  if (r5.error) {
-    if (!/(42P01|PGRST205|does not exist|Could not find the table)/i.test(r5.error)) {
-      failed.push({ tableName: 'warning_letters', error: r5.error });
-    }
+  const wlDiff = filterChangedRows('warning_letters', wlRows, (r) => String(r.id || ''));
+  if (wlDiff.toPush.length === 0) {
+    synced.push({ tableName: 'warning_letters', rowCount: 0 });
   } else {
-    synced.push({ tableName: 'warning_letters', rowCount: r5.rowCount });
+    const r5 = await upsertRowsSupabase(sb, 'warning_letters', wlDiff.toPush);
+    if (r5.error) {
+      if (!/(42P01|PGRST205|does not exist|Could not find the table)/i.test(r5.error)) {
+        failed.push({ tableName: 'warning_letters', error: r5.error });
+      }
+    } else {
+      commitHashes('warning_letters', wlDiff.nextHashes, onlyChanged);
+      synced.push({ tableName: 'warning_letters', rowCount: r5.rowCount });
+    }
   }
 
   return { synced, failed };
@@ -4195,6 +4324,63 @@ const lastScopeWriteAt: Record<'attendance' | 'payroll' | 'finance' | 'security'
   finance: 0,
   security: 0,
 };
+const serverScopeWriteGen: Record<'attendance' | 'payroll' | 'finance' | 'security', number> = {
+  attendance: 0,
+  payroll: 0,
+  finance: 0,
+  security: 0,
+};
+const activeSupabaseSyncCounts: Record<'attendance' | 'payroll' | 'finance' | 'security', number> = {
+  attendance: 0,
+  payroll: 0,
+  finance: 0,
+  security: 0,
+};
+const serverSyncedRowHashes = {
+  app_settings: new Map<string, string>(),
+  employees: new Map<string, string>(),
+  attendance_records: new Map<string, string>(),
+  late_settlements: new Map<string, string>(),
+  warning_letters: new Map<string, string>(),
+};
+function clearServerRowSyncHashes(): void {
+  serverSyncedRowHashes.app_settings.clear();
+  serverSyncedRowHashes.employees.clear();
+  serverSyncedRowHashes.attendance_records.clear();
+  serverSyncedRowHashes.late_settlements.clear();
+  serverSyncedRowHashes.warning_letters.clear();
+}
+function applySilentRemoteWrite(fn: () => void): void {
+  const prevBoot = isBootHydratingSupabase;
+  isBootHydratingSupabase = true;
+  try {
+    fn();
+  } finally {
+    isBootHydratingSupabase = prevBoot;
+  }
+}
+function bumpServerScopeWriteGen(scope: 'attendance' | 'payroll' | 'finance' | 'security'): void {
+  serverScopeWriteGen[scope] += 1;
+}
+function hasAnyActiveSupabaseSync(): boolean {
+  return (
+    activeSupabaseSyncCounts.attendance > 0 ||
+    activeSupabaseSyncCounts.payroll > 0 ||
+    activeSupabaseSyncCounts.finance > 0 ||
+    activeSupabaseSyncCounts.security > 0
+  );
+}
+function canApplyRemotePullForScope(
+  scope: 'attendance' | 'payroll' | 'finance' | 'security',
+  startGen: number
+): boolean {
+  return (
+    serverScopeWriteGen[scope] === startGen &&
+    activeSupabaseSyncCounts[scope] === 0 &&
+    !pendingSupabaseScopes.has(scope) &&
+    activeSupabaseDeleteCount === 0
+  );
+}
 const lastScopePullAt: Record<'attendance' | 'payroll' | 'finance', number> = {
   attendance: 0,
   payroll: 0,
@@ -4205,11 +4391,18 @@ let lastFeatureAccessPullAt = 0;
 let inFlightFeatureAccessPull: Promise<void> | null = null;
 let lastActivityLogsPullAt = 0;
 let lastActivityLogsWriteAt = 0;
+let lastActivityLogsRemoteUpdatedAt = '';
 let inFlightActivityLogsPull: Promise<void> | null = null;
 let activityLogsSyncTimer: NodeJS.Timeout | null = null;
 let activityLogsClearedBeforeIso = '';
 let activeSupabaseDeleteCount = 0;
 const pendingSupabaseScopes = new Set<'attendance' | 'payroll' | 'finance' | 'security'>();
+const supabaseScopeRetryCounts: Record<'attendance' | 'payroll' | 'finance' | 'security', number> = {
+  attendance: 0,
+  payroll: 0,
+  finance: 0,
+  security: 0,
+};
 let supabaseSyncTimer: NodeJS.Timeout | null = null;
 let supabaseRealtimeClient: SupabaseClient | null = null;
 let supabaseRealtimeChannel: RealtimeChannel | null = null;
@@ -4335,7 +4528,7 @@ async function syncActivityLogsModuleToSupabase(cfg?: DatabaseConnectionConfigDa
     const localLogs = readActivityLogs();
     const nowIso = new Date().toISOString();
     lastActivityLogsWriteAt = Date.now();
-    await upsertRowsSupabase(sb, 'app_settings', [
+    const actRes = await upsertRowsSupabase(sb, 'app_settings', [
       {
         id: 'activity_logs_v1',
         company_name: 'ACTIVITY_LOGS_V1',
@@ -4350,6 +4543,9 @@ async function syncActivityLogsModuleToSupabase(cfg?: DatabaseConnectionConfigDa
         updated_at: nowIso,
       },
     ]);
+    if (!actRes.error) {
+      lastActivityLogsRemoteUpdatedAt = nowIso;
+    }
     lastActivityLogsWriteAt = Date.now();
   } catch {
     // Non-blocking remote audit sync
@@ -4376,6 +4572,26 @@ function queueActivityLogsSyncToSupabase(): void {
 
 async function pullActivityLogsFromSupabase(cfg: DatabaseConnectionConfigData): Promise<boolean> {
   const sb = getSupabaseClientForConfig(cfg);
+  const localLogs = readActivityLogs();
+  // Lightweight version check first so polling doesn't repeatedly download ~1MB of logs
+  const metaRes = await sb
+    .from('app_settings')
+    .select('id, updated_at')
+    .eq('id', 'activity_logs_v1')
+    .limit(1);
+  if (metaRes.error) return false;
+  const metaRows = metaRes.data || [];
+  if (metaRows.length === 0) {
+    if (localLogs.length > 0) {
+      await syncActivityLogsModuleToSupabase(cfg);
+    }
+    return false;
+  }
+  const remoteUpdatedAt = String((metaRows[0] as Record<string, unknown>).updated_at || '');
+  if (remoteUpdatedAt && remoteUpdatedAt === lastActivityLogsRemoteUpdatedAt && localLogs.length > 0) {
+    return false;
+  }
+
   const res = await sb
     .from('app_settings')
     .select('id, company_profile, updated_at')
@@ -4383,12 +4599,9 @@ async function pullActivityLogsFromSupabase(cfg: DatabaseConnectionConfigData): 
     .limit(1);
   if (res.error) return false;
   const rows = res.data || [];
-  const localLogs = readActivityLogs();
-  if (rows.length === 0) {
-    if (localLogs.length > 0) {
-      await syncActivityLogsModuleToSupabase(cfg);
-    }
-    return false;
+  if (rows.length === 0) return false;
+  if (remoteUpdatedAt) {
+    lastActivityLogsRemoteUpdatedAt = remoteUpdatedAt;
   }
   const row = rows[0] as Record<string, unknown>;
   const profile = row.company_profile as
@@ -4605,7 +4818,10 @@ async function ensureFeatureAccessFreshFromSupabase(
   await run;
 }
 
-function queueSupabaseSync(scope: 'attendance' | 'payroll' | 'finance' | 'security'): void {
+function queueSupabaseSync(
+  scope: 'attendance' | 'payroll' | 'finance' | 'security',
+  delayMs = 40
+): void {
   if (isBootHydratingSupabase) return;
   try {
     const cfg = readDatabaseConfig();
@@ -4624,50 +4840,93 @@ function queueSupabaseSync(scope: 'attendance' | 'payroll' | 'finance' | 'securi
     if (cfg.engine !== 'supabase') return;
     markSupabaseWriteActivity();
     for (const s of scopes) {
+      activeSupabaseSyncCounts[s] += 1;
       markSupabaseWriteActivity(s);
+      let hadError = false;
       try {
+        let res: { synced: { tableName: string; rowCount: number }[]; failed: { tableName: string; error: string }[] };
         if (s === 'attendance') {
-          const res = await syncAttendanceModuleToSupabase(cfg);
-          if (res.failed.length > 0) {
-            console.warn('[Supabase Sync] attendance failed:', res.failed);
-          }
-        } else if (s === 'payroll') await syncPayrollModuleToSupabase(cfg);
-        else if (s === 'finance') await syncFinanceModuleToSupabase(cfg);
-        else if (s === 'security') await syncSecurityModuleToSupabase(cfg);
+          res = await syncAttendanceModuleToSupabase(cfg, { onlyChanged: true });
+        } else if (s === 'payroll') {
+          res = await syncPayrollModuleToSupabase(cfg);
+        } else if (s === 'finance') {
+          res = await syncFinanceModuleToSupabase(cfg);
+        } else {
+          res = await syncSecurityModuleToSupabase(cfg);
+        }
+        if (res.failed.length > 0) {
+          hadError = true;
+          console.warn(`[Supabase Sync] ${s} failed:`, res.failed);
+        }
       } catch (err) {
+        hadError = true;
         console.warn(`[Supabase Sync] ${s} error:`, err);
+      } finally {
+        markSupabaseWriteActivity(s);
+        activeSupabaseSyncCounts[s] = Math.max(0, activeSupabaseSyncCounts[s] - 1);
       }
-      markSupabaseWriteActivity(s);
+      if (hadError) {
+        const tries = supabaseScopeRetryCounts[s] + 1;
+        supabaseScopeRetryCounts[s] = tries;
+        if (tries <= 3) {
+          const backoffMs = 1500 * Math.pow(2, tries - 1);
+          setTimeout(() => {
+            queueSupabaseSync(s, 0);
+          }, backoffMs);
+        }
+      } else {
+        supabaseScopeRetryCounts[s] = 0;
+      }
     }
     markSupabaseWriteActivity();
-  }, 40);
+    if (pendingSupabaseScopes.size > 0 && !supabaseSyncTimer) {
+      supabaseSyncTimer = setTimeout(() => {
+        supabaseSyncTimer = null;
+        const nextScopes = Array.from(pendingSupabaseScopes);
+        pendingSupabaseScopes.clear();
+        for (const ns of nextScopes) queueSupabaseSync(ns, 0);
+      }, 60);
+    }
+  }, Math.max(0, delayMs));
 }
 
 async function deleteSupabaseRowById(table: string, id: string): Promise<void> {
   const scope = inferScopeFromTableName(table);
+  bumpServerScopeWriteGen(scope);
   activeSupabaseDeleteCount += 1;
   markSupabaseWriteActivity(scope);
   try {
+    if (table === 'employees' || table === 'late_settlements' || table === 'warning_letters') {
+      serverSyncedRowHashes[table].delete(id);
+    } else if (table === 'attendance_records') {
+      for (const k of Array.from(serverSyncedRowHashes.attendance_records.keys())) {
+        if (k.includes(id)) serverSyncedRowHashes.attendance_records.delete(k);
+      }
+    }
     const cfg = readDatabaseConfig();
     if (cfg.engine !== 'supabase') return;
     const sb = getSupabaseClientForConfig(cfg);
-    await sb.from(table).delete().eq('id', id);
+    const { error } = await sb.from(table).delete().eq('id', id);
+    if (error) {
+      console.warn(`[Supabase Delete] ${table}/${id} failed:`, error.message);
+    }
     markSupabaseWriteActivity(scope);
-  } catch {
-    // Non-blocking delete sync
+  } catch (err) {
+    console.warn(`[Supabase Delete] ${table}/${id} error:`, err);
   } finally {
     activeSupabaseDeleteCount = Math.max(0, activeSupabaseDeleteCount - 1);
   }
 }
 
 async function pullAttendanceModuleFromSupabase(cfg: DatabaseConnectionConfigData): Promise<boolean> {
+  const startGen = serverScopeWriteGen.attendance;
   const sb = getSupabaseClientForConfig(cfg);
   const [settingsRes, empRes, attRes, lsetRes, wlRes] = await Promise.all([
     sb.from('app_settings').select('*').eq('id', 'default').limit(1),
-    sb.from('employees').select('*'),
-    sb.from('attendance_records').select('*'),
-    sb.from('late_settlements').select('*'),
-    sb.from('warning_letters').select('*'),
+    fetchAllRowsSupabase(sb, 'employees'),
+    fetchAllRowsSupabase(sb, 'attendance_records'),
+    fetchAllRowsSupabase(sb, 'late_settlements'),
+    fetchAllRowsSupabase(sb, 'warning_letters'),
   ]);
   if (settingsRes.error || empRes.error || attRes.error || lsetRes.error) {
     return false;
@@ -4810,27 +5069,27 @@ async function pullAttendanceModuleFromSupabase(cfg: DatabaseConnectionConfigDat
       : prevAtt.warningLetters || [],
   };
 
+  if (!canApplyRemotePullForScope('attendance', startGen)) {
+    return false;
+  }
   if (prevSig !== canonicalAttendanceSignature(nextAtt)) {
-    const prevBoot = isBootHydratingSupabase;
-    isBootHydratingSupabase = true;
-    try {
+    applySilentRemoteWrite(() => {
       writeDb(nextAtt);
-    } finally {
-      isBootHydratingSupabase = prevBoot;
-    }
+    });
     return true;
   }
   return false;
 }
 
 async function pullPayrollModuleFromSupabase(cfg: DatabaseConnectionConfigData): Promise<boolean> {
+  const startGen = serverScopeWriteGen.payroll;
   const sb = getSupabaseClientForConfig(cfg);
   const [pSetRes, pProfRes, pAdjRes, pRaiseRes, pStatRes] = await Promise.all([
     sb.from('payroll_settings').select('*').eq('id', 'default').limit(1),
-    sb.from('payroll_profiles').select('*'),
-    sb.from('payroll_adjustments').select('*'),
-    sb.from('payroll_raises').select('*'),
-    sb.from('payroll_statuses').select('*'),
+    fetchAllRowsSupabase(sb, 'payroll_profiles'),
+    fetchAllRowsSupabase(sb, 'payroll_adjustments'),
+    fetchAllRowsSupabase(sb, 'payroll_raises'),
+    fetchAllRowsSupabase(sb, 'payroll_statuses'),
   ]);
   if (pSetRes.error || pProfRes.error || pAdjRes.error || pRaiseRes.error || pStatRes.error) {
     return false;
@@ -4940,26 +5199,26 @@ async function pullPayrollModuleFromSupabase(cfg: DatabaseConnectionConfigData):
       .sort((a, b) => a.id.localeCompare(b.id)),
   };
 
+  if (!canApplyRemotePullForScope('payroll', startGen)) {
+    return false;
+  }
   if (prevSig !== canonicalPayrollSignature(nextPay)) {
-    const prevBoot = isBootHydratingSupabase;
-    isBootHydratingSupabase = true;
-    try {
+    applySilentRemoteWrite(() => {
       writePayrollDb(nextPay);
-    } finally {
-      isBootHydratingSupabase = prevBoot;
-    }
+    });
     return true;
   }
   return false;
 }
 
 async function pullFinanceModuleFromSupabase(cfg: DatabaseConnectionConfigData): Promise<boolean> {
+  const startGen = serverScopeWriteGen.finance;
   const sb = getSupabaseClientForConfig(cfg);
   const [fAccRes, fCatRes, fTxRes, fTrRes] = await Promise.all([
-    sb.from('finance_accounts').select('*'),
-    sb.from('finance_categories').select('*'),
-    sb.from('finance_transactions').select('*'),
-    sb.from('finance_transfers').select('*'),
+    fetchAllRowsSupabase(sb, 'finance_accounts'),
+    fetchAllRowsSupabase(sb, 'finance_categories'),
+    fetchAllRowsSupabase(sb, 'finance_transactions'),
+    fetchAllRowsSupabase(sb, 'finance_transfers'),
   ]);
   if (fAccRes.error || fCatRes.error || fTxRes.error || fTrRes.error) {
     return false;
@@ -5061,14 +5320,13 @@ async function pullFinanceModuleFromSupabase(cfg: DatabaseConnectionConfigData):
     },
     'akun_1'
   );
+  if (!canApplyRemotePullForScope('finance', startGen)) {
+    return false;
+  }
   if (prevSig1 !== canonicalFinanceSignature(nextFin1)) {
-    const prevBoot = isBootHydratingSupabase;
-    isBootHydratingSupabase = true;
-    try {
+    applySilentRemoteWrite(() => {
       writeFinanceDb(nextFin1, 'akun_1');
-    } finally {
-      isBootHydratingSupabase = prevBoot;
-    }
+    });
     changed = true;
   }
 
@@ -5087,13 +5345,9 @@ async function pullFinanceModuleFromSupabase(cfg: DatabaseConnectionConfigData):
       'akun_2'
     );
     if (prevSig2 !== canonicalFinanceSignature(nextFin2)) {
-      const prevBoot = isBootHydratingSupabase;
-      isBootHydratingSupabase = true;
-      try {
+      applySilentRemoteWrite(() => {
         writeFinanceDb(nextFin2, 'akun_2');
-      } finally {
-        isBootHydratingSupabase = prevBoot;
-      }
+      });
       changed = true;
     }
   }
@@ -5110,6 +5364,7 @@ async function ensureScopeFreshFromSupabase(
   }
   if (
     pendingSupabaseScopes.has(scope) ||
+    activeSupabaseSyncCounts[scope] > 0 ||
     activeSupabaseDeleteCount > 0 ||
     Date.now() - lastScopeWriteAt[scope] < 1800
   ) {
@@ -5154,6 +5409,7 @@ async function syncRemoteChangesFromSupabase(triggerLabel: string): Promise<void
   if (
     isBootHydratingSupabase ||
     pendingSupabaseScopes.size > 0 ||
+    hasAnyActiveSupabaseSync() ||
     activeSupabaseDeleteCount > 0 ||
     Date.now() - lastSupabaseWriteAt < 1800
   ) {
@@ -5331,8 +5587,10 @@ async function pullAllSupabaseToLocal(): Promise<{
     const syncedTables: { tableName: string; rowCount: number }[] = [];
     const failedTables: { tableName: string; error: string }[] = [];
 
-    isBootHydratingSupabase = true;
-    try {
+    const startGenAtt = serverScopeWriteGen.attendance;
+    const startGenPay = serverScopeWriteGen.payroll;
+    const startGenFin = serverScopeWriteGen.finance;
+    const startGenSec = serverScopeWriteGen.security;
     const [
       settingsRes,
       empRes,
@@ -5351,20 +5609,20 @@ async function pullAllSupabaseToLocal(): Promise<{
       wlRes,
     ] = await Promise.all([
       sb.from('app_settings').select('*').eq('id', 'default').limit(1),
-      sb.from('employees').select('*'),
-      sb.from('attendance_records').select('*'),
-      sb.from('late_settlements').select('*'),
+      fetchAllRowsSupabase(sb, 'employees'),
+      fetchAllRowsSupabase(sb, 'attendance_records'),
+      fetchAllRowsSupabase(sb, 'late_settlements'),
       sb.from('payroll_settings').select('*').eq('id', 'default').limit(1),
-      sb.from('payroll_profiles').select('*'),
-      sb.from('payroll_adjustments').select('*'),
-      sb.from('payroll_raises').select('*'),
-      sb.from('payroll_statuses').select('*'),
-      sb.from('finance_accounts').select('*'),
-      sb.from('finance_categories').select('*'),
-      sb.from('finance_transactions').select('*'),
-      sb.from('finance_transfers').select('*'),
+      fetchAllRowsSupabase(sb, 'payroll_profiles'),
+      fetchAllRowsSupabase(sb, 'payroll_adjustments'),
+      fetchAllRowsSupabase(sb, 'payroll_raises'),
+      fetchAllRowsSupabase(sb, 'payroll_statuses'),
+      fetchAllRowsSupabase(sb, 'finance_accounts'),
+      fetchAllRowsSupabase(sb, 'finance_categories'),
+      fetchAllRowsSupabase(sb, 'finance_transactions'),
+      fetchAllRowsSupabase(sb, 'finance_transfers'),
       sb.from('security_config').select('*').eq('id', 'default').limit(1),
-      sb.from('warning_letters').select('*'),
+      fetchAllRowsSupabase(sb, 'warning_letters'),
     ]);
 
     const totalRemoteRows =
@@ -5543,8 +5801,10 @@ async function pullAllSupabaseToLocal(): Promise<{
       }
     }
 
-    if (attChanged) {
-      writeDb(curAtt);
+    if (attChanged && canApplyRemotePullForScope('attendance', startGenAtt)) {
+      applySilentRemoteWrite(() => {
+        writeDb(curAtt);
+      });
     }
 
     // 2. Payroll module
@@ -5678,8 +5938,10 @@ async function pullAllSupabaseToLocal(): Promise<{
       }
     }
 
-    if (payChanged) {
-      writePayrollDb(curPay);
+    if (payChanged && canApplyRemotePullForScope('payroll', startGenPay)) {
+      applySilentRemoteWrite(() => {
+        writePayrollDb(curPay);
+      });
     }
 
     // 3. Finance module (Dual Isolated Workspaces: akun_1 & akun_2 partitioned via ak2_ id prefix)
@@ -5809,11 +6071,15 @@ async function pullAllSupabaseToLocal(): Promise<{
       }
     }
 
-    if (fin1Changed) {
-      writeFinanceDb(normalizeFinanceDb(curFin1, 'akun_1'), 'akun_1');
+    if (fin1Changed && canApplyRemotePullForScope('finance', startGenFin)) {
+      applySilentRemoteWrite(() => {
+        writeFinanceDb(normalizeFinanceDb(curFin1, 'akun_1'), 'akun_1');
+      });
     }
-    if (fin2Changed) {
-      writeFinanceDb(normalizeFinanceDb(curFin2, 'akun_2'), 'akun_2');
+    if (fin2Changed && canApplyRemotePullForScope('finance', startGenFin)) {
+      applySilentRemoteWrite(() => {
+        writeFinanceDb(normalizeFinanceDb(curFin2, 'akun_2'), 'akun_2');
+      });
     }
 
     // 4. Security config
@@ -5838,20 +6104,24 @@ async function pullAllSupabaseToLocal(): Promise<{
               ? sr.admin_pin_2_sha256.toLowerCase()
               : curSec.adminPin2Sha256;
           const nextPin2 = resolveDistinctPin2Hash(remotePin2, admin1, remoteAttPin);
-          writeSecurityConfig({
-            adminPinSha256: admin1,
-            adminPin2Sha256: nextPin2,
-            attendancePinSha256: remoteAttPin,
-            databasePinSha256:
-              typeof sr.database_pin_sha256 === 'string' &&
-              /^[a-f0-9]{64}$/i.test(sr.database_pin_sha256)
-                ? sr.database_pin_sha256.toLowerCase()
-                : undefined,
-            updatedAt:
-              remotePin2 === LEGACY_INVALID_FINANCE_2_PIN_SHA256
-                ? new Date().toISOString()
-                : String(sr.updated_at || new Date().toISOString()),
-          });
+          if (canApplyRemotePullForScope('security', startGenSec)) {
+            applySilentRemoteWrite(() => {
+              writeSecurityConfig({
+                adminPinSha256: admin1,
+                adminPin2Sha256: nextPin2,
+                attendancePinSha256: remoteAttPin,
+                databasePinSha256:
+                  typeof sr.database_pin_sha256 === 'string' &&
+                  /^[a-f0-9]{64}$/i.test(sr.database_pin_sha256)
+                    ? sr.database_pin_sha256.toLowerCase()
+                    : undefined,
+                updatedAt:
+                  remotePin2 === LEGACY_INVALID_FINANCE_2_PIN_SHA256
+                    ? new Date().toISOString()
+                    : String(sr.updated_at || new Date().toISOString()),
+              });
+            });
+          }
           if (remotePin2 === LEGACY_INVALID_FINANCE_2_PIN_SHA256) {
             setTimeout(() => {
               void syncSecurityModuleToSupabase();
@@ -5873,9 +6143,6 @@ async function pullAllSupabaseToLocal(): Promise<{
       await pullActivityLogsFromSupabase(cfg);
     } catch {
       // Keep local activity log cache intact if pull fails
-    }
-    } finally {
-      isBootHydratingSupabase = false;
     }
 
     return { syncedTables, failedTables };
@@ -6929,6 +7196,7 @@ function writeFinanceDb(
   const normalized = normalizeFinanceDb(data, workspace);
   fs.writeFileSync(getFinanceDbFilePath(workspace), JSON.stringify(normalized, null, 2), 'utf-8');
   if (!isBootHydratingSupabase) {
+    bumpServerScopeWriteGen('finance');
     markSupabaseWriteActivity('finance');
     queueSupabaseSync('finance');
     broadcastRealtimeEvent('finance', 'write');
@@ -10289,17 +10557,15 @@ async function startServer() {
         'Seluruh data aplikasi (karyawan, absensi, surat peringatan, jadwal, gaji, keuangan Akun 1 & 2, dan pengaturan) berhasil direset ke kondisi awal kosong.';
     }
 
-    isBootHydratingSupabase = true;
-    try {
+    clearServerRowSyncHashes();
+    applySilentRemoteWrite(() => {
       writeDb(nextDb);
       if (mode !== 'attendance') {
         writePayrollDb(nextPay);
         writeFinanceDb(nextFin1, 'akun_1');
         writeFinanceDb(nextFin2, 'akun_2');
       }
-    } finally {
-      isBootHydratingSupabase = false;
-    }
+    });
 
     if (cfg.engine === 'supabase') {
       if (mode === 'attendance') {
