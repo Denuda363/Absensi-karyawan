@@ -62,6 +62,25 @@ function formatShortDdMm(dateStr: string): string {
   return `${Number(parts[2])}/${Number(parts[1])}`;
 }
 
+function enumerateDateRangeUtc(startDate: string, endDate: string, maxDays = 731): string[] {
+  const result: string[] = [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return result;
+  }
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  while (cur.getTime() <= end.getTime() && result.length < maxDays) {
+    const y = cur.getUTCFullYear();
+    const m = String(cur.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(cur.getUTCDate()).padStart(2, '0');
+    result.push(`${y}-${m}-${d}`);
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return result;
+}
+
 function applyRangeStyle(
   ws: ExcelJS.Worksheet,
   r1: number,
@@ -136,7 +155,9 @@ export interface ExportFinanceExcelParams {
   obosEntries?: FinanceObosEntry[];
   employees?: Employee[];
   selectedMonth?: string;
-  periodMode?: 'month' | 'all';
+  periodMode?: 'month' | 'range' | 'all';
+  startDate?: string;
+  endDate?: string;
   periodLabel: string;
   fileSlug: string;
   companyName?: string;
@@ -150,18 +171,36 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
   const {
     transactions,
     allTransactions = transactions,
+    categories = [],
     accounts = [],
     transfers = [],
     obosEntries = [],
     employees = [],
     selectedMonth,
     periodMode = 'month',
+    startDate,
+    endDate,
+    periodLabel,
     fileSlug,
     companyName = 'KARYAPRESENSI',
   } = params;
 
-  // Determine target month (YYYY-MM) for the 5-sheet monthly workbook
+  const isRangeMode = periodMode === 'range';
+  const normalizedRange = (() => {
+    if (!isRangeMode) return null;
+    const rawS = (startDate || '').trim();
+    const rawE = (endDate || '').trim();
+    if (rawS && rawE && rawS > rawE) {
+      return { start: rawE, end: rawS };
+    }
+    return { start: rawS, end: rawE };
+  })();
+
+  // Determine target month (YYYY-MM) for fallback/reference labels
   const resolveTargetMonth = (): string => {
+    if (isRangeMode && normalizedRange?.end && /^\d{4}-\d{2}/.test(normalizedRange.end)) {
+      return normalizedRange.end.slice(0, 7);
+    }
     if (periodMode === 'month' && selectedMonth && /^\d{4}-\d{2}$/.test(selectedMonth)) {
       return selectedMonth;
     }
@@ -178,11 +217,38 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
   };
 
   const targetMonth = resolveTargetMonth();
-  const monthDates = getDaysInMonth(targetMonth);
-  const firstDateOfMonth = `${targetMonth}-01`;
+  const matchesExportPeriod = (dateStr: string): boolean => {
+    if (periodMode === 'all') return true;
+    if (isRangeMode && normalizedRange) {
+      if (normalizedRange.start && dateStr < normalizedRange.start) return false;
+      if (normalizedRange.end && dateStr > normalizedRange.end) return false;
+      return true;
+    }
+    return dateStr.startsWith(targetMonth);
+  };
 
-  const monthTransactions = allTransactions.filter((tx) => tx.date.startsWith(targetMonth));
-  const monthTransfers = transfers.filter((tr) => tr.date.startsWith(targetMonth));
+  const resolveRangeDates = (): string[] => {
+    if (!isRangeMode || !normalizedRange) return getDaysInMonth(targetMonth);
+    const allDates = [
+      ...allTransactions.map((t) => t.date),
+      ...transfers.map((tr) => tr.date),
+    ]
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      .sort();
+    const s = normalizedRange.start || allDates[0] || `${targetMonth}-01`;
+    const e = normalizedRange.end || allDates[allDates.length - 1] || s;
+    const listed = enumerateDateRangeUtc(s, e);
+    return listed.length > 0 ? listed : getDaysInMonth(targetMonth);
+  };
+
+  const monthDates = isRangeMode ? resolveRangeDates() : getDaysInMonth(targetMonth);
+  const firstDateOfMonth =
+    isRangeMode && normalizedRange?.start
+      ? normalizedRange.start
+      : monthDates[0] || `${targetMonth}-01`;
+
+  const monthTransactions = allTransactions.filter((tx) => matchesExportPeriod(tx.date));
+  const monthTransfers = transfers.filter((tr) => matchesExportPeriod(tr.date));
 
   // Opening total balance entering targetMonth (all accounts openingBalance + prior transactions)
   let openingCompanyBalance = accounts.reduce((sum, a) => sum + (a.openingBalance || 0), 0);
@@ -601,7 +667,7 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
   wsOmset.getCell(1, 1).font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FF000000' } };
 
   wsOmset.getRow(2).height = 19;
-  wsOmset.getCell(2, 1).value = formatMonthApostrophe(targetMonth);
+  wsOmset.getCell(2, 1).value = isRangeMode ? periodLabel : formatMonthApostrophe(targetMonth);
   wsOmset.getCell(2, 1).font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF000000' } };
 
   wsOmset.getRow(3).height = 22;
@@ -1121,9 +1187,7 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
   const cicilanCombined: Array<{ date: string; title: string; amount: number; sortKey: string }> = [
     ...obosEntries
       .filter(
-        (o) =>
-          o.entryType === 'cicilan' &&
-          (periodMode === 'all' ? true : o.date.startsWith(targetMonth))
+        (o) => o.entryType === 'cicilan' && matchesExportPeriod(o.date)
       )
       .map((o) => ({
         date: o.date,
@@ -1286,6 +1350,314 @@ export function buildFinanceExcelWorkbook(params: ExportFinanceExcelParams): {
   gajiTotCell.numFmt = CURRENCY_RP_FMT;
   gajiTotCell.fill = YELLOW_FILL;
   gajiTotCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+  // =========================================================================
+  // 6. POPULATE SHEET 6 ("rekap kategori") — Category Summary + Descriptions
+  // =========================================================================
+  const wsKategori = workbook.addWorksheet('rekap kategori', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+    pageSetup: {
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      paperSize: 9,
+    },
+  });
+
+  wsKategori.getColumn(1).width = 6;
+  wsKategori.getColumn(2).width = 28;
+  wsKategori.getColumn(3).width = 46;
+  wsKategori.getColumn(4).width = 12;
+  wsKategori.getColumn(5).width = 18;
+  wsKategori.getColumn(6).width = 18;
+  wsKategori.getColumn(7).width = 20;
+  wsKategori.getColumn(8).width = 12;
+
+  wsKategori.mergeCells(1, 1, 1, 8);
+  const katTitle = wsKategori.getCell(1, 1);
+  katTitle.value = `REKAP KATEGORI PENDAPATAN & PENGELUARAN — ${companyName.toUpperCase()}`;
+  katTitle.font = { name: FONT_NAME, size: 12, bold: true, color: { argb: 'FFFFFFFF' } };
+  katTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+  katTitle.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  wsKategori.getRow(1).height = 26;
+
+  wsKategori.mergeCells(2, 1, 2, 8);
+  const katSub = wsKategori.getCell(2, 1);
+  katSub.value = `Periode: ${periodLabel} · Menampilkan seluruh kategori beserta keterangan dan rincian Cash / Transfer`;
+  katSub.font = { name: FONT_NAME, size: 9, italic: true, color: { argb: 'FF334155' } };
+  katSub.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+  katSub.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+  wsKategori.getRow(2).height = 19;
+
+  // Row 3 spacer
+  wsKategori.getRow(3).height = 8;
+
+  const buildSheetCategoryRows = (kind: 'pendapatan' | 'pengeluaran') => {
+    const map = new Map<
+      string,
+      { id: string; name: string; description: string; count: number; cash: number; transfer: number }
+    >();
+    for (const c of categories) {
+      if (c.type !== kind) continue;
+      map.set(c.id, {
+        id: c.id,
+        name: c.name,
+        description: c.description || '',
+        count: 0,
+        cash: 0,
+        transfer: 0,
+      });
+    }
+    for (const tx of transactions) {
+      if (tx.type !== kind) continue;
+      const existing = map.get(tx.categoryId) || {
+        id: tx.categoryId,
+        name: tx.categoryName,
+        description: '',
+        count: 0,
+        cash: 0,
+        transfer: 0,
+      };
+      existing.count += 1;
+      if (tx.method === 'cash') existing.cash += tx.amount;
+      else existing.transfer += tx.amount;
+      map.set(tx.categoryId, existing);
+    }
+    const items = Array.from(map.values())
+      .map((item) => ({ ...item, total: item.cash + item.transfer }))
+      .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
+    const grandTotal = items.reduce((s, item) => s + item.total, 0);
+    return { items, grandTotal };
+  };
+
+  let katCursor = 4;
+  const writeCategorySection = (
+    title: string,
+    kind: 'pendapatan' | 'pengeluaran',
+    sectionFillArgb: string,
+    headerFillArgb: string,
+    subtotalFillArgb: string,
+    totalFontArgb: string
+  ) => {
+    const { items, grandTotal } = buildSheetCategoryRows(kind);
+
+    wsKategori.mergeCells(katCursor, 1, katCursor, 8);
+    const secCell = wsKategori.getCell(katCursor, 1);
+    secCell.value = title;
+    secCell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: totalFontArgb } };
+    secCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: sectionFillArgb } };
+    secCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    applyRangeStyle(wsKategori, katCursor, 1, katCursor, 8, { border: BLACK_BORDER });
+    wsKategori.getRow(katCursor).height = 22;
+    katCursor += 1;
+
+    const headers = [
+      'No',
+      'Nama Kategori',
+      'Keterangan Kategori',
+      'Jumlah Entri',
+      'Total Cash',
+      'Total Transfer',
+      'Total Nominal',
+      'Persentase',
+    ];
+    wsKategori.getRow(katCursor).height = 21;
+    headers.forEach((h, idx) => {
+      const c = wsKategori.getCell(katCursor, idx + 1);
+      c.value = h;
+      c.font = { name: FONT_NAME, size: 9, bold: true, color: { argb: 'FFFFFFFF' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: headerFillArgb } };
+      c.border = BLACK_BORDER;
+      c.alignment = {
+        horizontal: idx === 0 || idx === 3 || idx === 7 ? 'center' : idx >= 4 ? 'right' : 'left',
+        vertical: 'middle',
+        wrapText: true,
+      };
+    });
+    katCursor += 1;
+
+    const firstDataRow = katCursor;
+    let sumCount = 0;
+    let sumCash = 0;
+    let sumTransfer = 0;
+
+    if (items.length === 0) {
+      wsKategori.mergeCells(katCursor, 1, katCursor, 8);
+      const emptyCell = wsKategori.getCell(katCursor, 1);
+      emptyCell.value = 'Belum ada kategori tercatat.';
+      emptyCell.font = { name: FONT_NAME, size: 9, italic: true, color: { argb: 'FF64748B' } };
+      emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      applyRangeStyle(wsKategori, katCursor, 1, katCursor, 8, { border: BLACK_BORDER });
+      wsKategori.getRow(katCursor).height = 20;
+      katCursor += 1;
+    } else {
+      items.forEach((item, idx) => {
+        sumCount += item.count;
+        sumCash += item.cash;
+        sumTransfer += item.transfer;
+        const pct = grandTotal > 0 ? item.total / grandTotal : 0;
+
+        wsKategori.getRow(katCursor).height = Math.max(
+          19,
+          Math.ceil(Math.max(item.description.length, 1) / 48) * 14 + 5
+        );
+        const zebraFill: ExcelJS.Fill | undefined =
+          idx % 2 === 1
+            ? { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } }
+            : undefined;
+        applyRangeStyle(wsKategori, katCursor, 1, katCursor, 8, {
+          border: BLACK_BORDER,
+          fill: zebraFill,
+          font: { size: 9, color: { argb: 'FF0F172A' } },
+        });
+
+        const noCell = wsKategori.getCell(katCursor, 1);
+        noCell.value = idx + 1;
+        noCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+        const nameCell = wsKategori.getCell(katCursor, 2);
+        nameCell.value = item.name;
+        nameCell.font = { name: FONT_NAME, size: 9, bold: true, color: { argb: 'FF0F172A' } };
+        nameCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+        const descCell = wsKategori.getCell(katCursor, 3);
+        descCell.value = item.description.trim() || '-';
+        descCell.font = {
+          name: FONT_NAME,
+          size: 9,
+          italic: !item.description.trim(),
+          color: { argb: item.description.trim() ? 'FF334155' : 'FF94A3B8' },
+        };
+        descCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+
+        const cntCell = wsKategori.getCell(katCursor, 4);
+        cntCell.value = item.count;
+        cntCell.numFmt = NUM_FMT_PLAIN;
+        cntCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+        const cashCell = wsKategori.getCell(katCursor, 5);
+        cashCell.value = item.cash;
+        cashCell.numFmt = CURRENCY_RP_FMT;
+        cashCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+        const trfCell = wsKategori.getCell(katCursor, 6);
+        trfCell.value = item.transfer;
+        trfCell.numFmt = CURRENCY_RP_FMT;
+        trfCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+        const totCell = wsKategori.getCell(katCursor, 7);
+        totCell.value = { formula: `E${katCursor}+F${katCursor}`, result: item.total };
+        totCell.numFmt = CURRENCY_RP_FMT;
+        totCell.font = { name: FONT_NAME, size: 9, bold: true, color: { argb: totalFontArgb } };
+        totCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+        const pctCell = wsKategori.getCell(katCursor, 8);
+        pctCell.value = pct;
+        pctCell.numFmt = '0.0%';
+        pctCell.alignment = { horizontal: 'right', vertical: 'middle' };
+
+        katCursor += 1;
+      });
+    }
+
+    const lastDataRow = katCursor - 1;
+    wsKategori.getRow(katCursor).height = 22;
+    applyRangeStyle(wsKategori, katCursor, 1, katCursor, 8, {
+      border: BLACK_BORDER,
+      fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: subtotalFillArgb } },
+      font: { size: 9.5, bold: true, color: { argb: 'FF0F172A' } },
+    });
+    wsKategori.mergeCells(katCursor, 1, katCursor, 3);
+    const subLabel = wsKategori.getCell(katCursor, 1);
+    subLabel.value = `SUBTOTAL ${kind === 'pendapatan' ? 'PENDAPATAN' : 'PENGELUARAN'}`;
+    subLabel.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const subCnt = wsKategori.getCell(katCursor, 4);
+    subCnt.value =
+      items.length > 0
+        ? { formula: `SUM(D${firstDataRow}:D${lastDataRow})`, result: sumCount }
+        : 0;
+    subCnt.numFmt = NUM_FMT_PLAIN;
+    subCnt.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    const subCash = wsKategori.getCell(katCursor, 5);
+    subCash.value =
+      items.length > 0
+        ? { formula: `SUM(E${firstDataRow}:E${lastDataRow})`, result: sumCash }
+        : 0;
+    subCash.numFmt = CURRENCY_RP_FMT;
+    subCash.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const subTrf = wsKategori.getCell(katCursor, 6);
+    subTrf.value =
+      items.length > 0
+        ? { formula: `SUM(F${firstDataRow}:F${lastDataRow})`, result: sumTransfer }
+        : 0;
+    subTrf.numFmt = CURRENCY_RP_FMT;
+    subTrf.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const subTot = wsKategori.getCell(katCursor, 7);
+    subTot.value =
+      items.length > 0
+        ? { formula: `SUM(G${firstDataRow}:G${lastDataRow})`, result: grandTotal }
+        : 0;
+    subTot.numFmt = CURRENCY_RP_FMT;
+    subTot.font = { name: FONT_NAME, size: 9.5, bold: true, color: { argb: totalFontArgb } };
+    subTot.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const subPct = wsKategori.getCell(katCursor, 8);
+    subPct.value = grandTotal > 0 ? 1 : 0;
+    subPct.numFmt = '0.0%';
+    subPct.alignment = { horizontal: 'right', vertical: 'middle' };
+
+    const subtotalRowIdx = katCursor;
+    katCursor += 2;
+    return { subtotalRowIdx, grandTotal };
+  };
+
+  const incSection = writeCategorySection(
+    'A. KATEGORI PENDAPATAN',
+    'pendapatan',
+    'FFD1FAE5',
+    'FF065F46',
+    'FFECFDF5',
+    'FF047857'
+  );
+  const expSection = writeCategorySection(
+    'B. KATEGORI PENGELUARAN',
+    'pengeluaran',
+    'FFFEE2E2',
+    'FF991B1B',
+    'FFFEF2F2',
+    'FFB91C1C'
+  );
+
+  // Net cashflow summary row
+  wsKategori.getRow(katCursor).height = 24;
+  applyRangeStyle(wsKategori, katCursor, 1, katCursor, 8, {
+    border: BLACK_BORDER,
+    fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } },
+    font: { size: 10, bold: true, color: { argb: 'FF0F172A' } },
+  });
+  wsKategori.mergeCells(katCursor, 1, katCursor, 6);
+  const netLabel = wsKategori.getCell(katCursor, 1);
+  netLabel.value = 'ARUS KAS BERSIH (PENDAPATAN - PENGELUARAN)';
+  netLabel.alignment = { horizontal: 'right', vertical: 'middle' };
+  const netVal = wsKategori.getCell(katCursor, 7);
+  netVal.value = {
+    formula: `G${incSection.subtotalRowIdx}-G${expSection.subtotalRowIdx}`,
+    result: incSection.grandTotal - expSection.grandTotal,
+  };
+  netVal.numFmt = CURRENCY_RP_FMT;
+  netVal.alignment = { horizontal: 'right', vertical: 'middle' };
+  netVal.font = {
+    name: FONT_NAME,
+    size: 10,
+    bold: true,
+    color: { argb: incSection.grandTotal >= expSection.grandTotal ? 'FF047857' : 'FFB91C1C' },
+  };
+  wsKategori.getCell(katCursor, 8).value = '';
 
   const filename = `Laporan-Keuangan-Perusahaan-${fileSlug || targetMonth}.xlsx`;
   return { workbook, filename };

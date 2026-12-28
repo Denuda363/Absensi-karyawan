@@ -26,6 +26,7 @@ export type ExportPrintActivityAction =
   | 'export_attendance_excel'
   | 'export_payroll_excel'
   | 'export_finance_excel'
+  | 'export_finance_pdf'
   | 'export_finance_csv'
   | 'print_finance_report'
   | 'export_report_csv'

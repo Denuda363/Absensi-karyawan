@@ -11,14 +11,11 @@ import {
   Infinity as InfinityIcon,
   KeyRound,
   Lock,
-  LogOut,
   Mail,
   Menu,
   MessageCircle,
   MessageSquareMore,
-  ShieldCheck,
   ShoppingBag,
-  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -1058,44 +1055,11 @@ function AppWorkspace() {
                 <h1 className="app-topbar-title font-display text-[13.5px] sm:text-lg font-bold text-slate-900 tracking-tight truncate">
                   {pageMeta.title}
                 </h1>
-                <span className="app-topbar-subtitle hidden xl:inline-block text-slate-300">|</span>
-                <span className="app-topbar-subtitle hidden xl:inline-block text-xs text-slate-500 truncate">
-                  {pageMeta.subtitle}
-                </span>
               </div>
             </div>
           </div>
 
           <div className="shrink-0 flex items-center gap-1.5 sm:gap-2.5">
-            <button
-              type="button"
-              onClick={() =>
-                setBuyModalState({
-                  open: true,
-                  preferredFeatureKey: effectiveFeatureKey,
-                })
-              }
-              title={`${appActiveStatus.detailLabel} — Klik untuk beli / perpanjang Kode Aktivasi`}
-              className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold tabular-nums whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90 ${
-                appActiveStatus.tone === 'locked'
-                  ? 'bg-rose-50 border-rose-200 text-rose-800'
-                  : appActiveStatus.tone === 'voucher'
-                    ? 'bg-amber-50 border-amber-200 text-amber-900'
-                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-              }`}
-            >
-              {appActiveStatus.tone === 'full' || appActiveStatus.tone === 'permanen' ? (
-                <InfinityIcon className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Clock className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>Masa Aktif: {appActiveStatus.shortLabel}</span>
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
-                <ShoppingBag className="w-2.5 h-2.5 shrink-0" />
-                <span>Perpanjang</span>
-              </span>
-            </button>
-
             <div className="hidden sm:block">
               <RealtimeClock variant="compact" />
             </div>
@@ -1123,56 +1087,6 @@ function AppWorkspace() {
               }
               onClick={() => setNotificationOpen((prev) => !prev)}
             />
-
-            <div className="flex items-center gap-1.5">
-              {isAttendanceAdmin ? (
-                <button
-                  type="button"
-                  onClick={() => void handleExitAdminRole('attendance')}
-                  title="Admin Absensi & Pengaturan aktif — klik untuk mengunci kembali"
-                  className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl sm:rounded-lg hover:bg-emerald-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">Admin</span>
-                  <span className="hidden sm:inline">Admin Absensi</span>
-                  <LogOut className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleOpenAdminModeModal('attendance')}
-                  title="Masuk Admin Absensi untuk input absensi, ubah data & Pengaturan"
-                  className="btn-3d-secondary touch-press min-h-[36px] sm:min-h-[38px] px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl sm:rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <span className="sm:hidden">Admin</span>
-                  <span className="hidden sm:inline">Admin Absensi</span>
-                </button>
-              )}
-
-              {isFinanceAdmin ? (
-                <button
-                  type="button"
-                  onClick={() => void handleExitAdminRole('finance')}
-                  title="Admin Keuangan & Gaji aktif — klik untuk mengunci kembali"
-                  className="btn-3d-secondary min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">Admin Keuangan</span>
-                  <LogOut className="w-3.5 h-3.5 text-indigo-700" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleOpenAdminModeModal('finance')}
-                  title="Masuk Admin Keuangan untuk akses Keuangan & Rekap Gaji"
-                  className="btn-3d-secondary hidden md:inline-flex min-h-[38px] px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap shrink-0 items-center gap-1.5 cursor-pointer"
-                >
-                  <Wallet className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Admin Keuangan</span>
-                </button>
-              )}
-            </div>
 
             {effectiveNav !== 'matriks' ? (
               <button

@@ -12,6 +12,7 @@ import {
   ClipboardList,
   Download,
   FileSpreadsheet,
+  FileText,
   FolderCog,
   GitCompareArrows,
   Landmark,
@@ -91,6 +92,7 @@ import {
   formatRupiah,
 } from '../utils/payrollCalculator';
 import { exportFinanceToExcel } from '../utils/excelFinanceExport';
+import { exportFinanceToPdf } from '../utils/pdfFinanceExport';
 
 interface FinanceViewProps {
   adminToken: string;
@@ -171,6 +173,54 @@ function formatShortDdMm(dateStr: string): string {
   const parts = dateStr.split('-');
   if (parts.length !== 3) return dateStr;
   return `${Number(parts[2])}/${Number(parts[1])}`;
+}
+
+function shiftDateDays(dateStr: string, deltaDays: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + deltaDays);
+  const ny = dt.getUTCFullYear();
+  const nm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
+}
+
+function enumerateDateRange(startDate: string, endDate: string, maxDays = 93): string[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+    return [];
+  }
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  const result: string[] = [];
+  while (cur.getTime() <= end.getTime() && result.length < maxDays) {
+    const y = cur.getUTCFullYear();
+    const m = String(cur.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(cur.getUTCDate()).padStart(2, '0');
+    result.push(`${y}-${m}-${d}`);
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return result;
+}
+
+function enumerateMonthRange(startYm: string, endYm: string, maxMonths = 36): string[] {
+  if (!/^\d{4}-\d{2}$/.test(startYm) || !/^\d{4}-\d{2}$/.test(endYm)) {
+    return [];
+  }
+  const [sy, sm] = startYm.split('-').map(Number);
+  const [ey, em] = endYm.split('-').map(Number);
+  let idx = sy * 12 + (sm - 1);
+  const endIdx = ey * 12 + (em - 1);
+  const result: string[] = [];
+  while (idx <= endIdx && result.length < maxMonths) {
+    const y = Math.floor(idx / 12);
+    const m = (idx % 12) + 1;
+    result.push(`${y}-${String(m).padStart(2, '0')}`);
+    idx += 1;
+  }
+  return result;
 }
 
 function isLoanOrKasbonTx(tx: FinanceTransaction): boolean {
@@ -280,8 +330,12 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const fetchSeqRef = useRef<number>(0);
 
   // Filter states
-  const [periodMode, setPeriodMode] = useState<'month' | 'all'>('month');
+  const [periodMode, setPeriodMode] = useState<'month' | 'range' | 'all'>('month');
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentYearMonth());
+  const [startDateFilter, setStartDateFilter] = useState<string>(
+    () => `${getCurrentYearMonth()}-01`
+  );
+  const [endDateFilter, setEndDateFilter] = useState<string>(() => getTodayDateStr());
   const [typeFilter, setTypeFilter] = useState<'all' | FinanceTransactionType>('all');
   const [methodFilter, setMethodFilter] = useState<'all' | FinancePaymentMethod>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -294,6 +348,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
   const [chartMonthRange, setChartMonthRange] = useState<6 | 12>(6);
   const [focusedMovementKey, setFocusedMovementKey] = useState<string | null>(null);
   const [exportingExcel, setExportingExcel] = useState<boolean>(false);
+  const [exportingPdf, setExportingPdf] = useState<boolean>(false);
 
   useEffect(() => {
     if (ledgerTab === 'selisih' && (!isSuperuser || effectiveWorkspace !== 'all')) {
@@ -685,16 +740,41 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     }
   }, [availableFilterCategories, categoryFilter]);
 
+  const activeDateRange = useMemo(() => {
+    if (periodMode !== 'range') return null;
+    const rawStart = startDateFilter.trim();
+    const rawEnd = endDateFilter.trim();
+    if (rawStart && rawEnd && rawStart > rawEnd) {
+      return { start: rawEnd, end: rawStart };
+    }
+    return { start: rawStart, end: rawEnd };
+  }, [periodMode, startDateFilter, endDateFilter]);
+
+  const isDateInActivePeriod = useCallback(
+    (dateStr: string): boolean => {
+      if (periodMode === 'all') return true;
+      if (periodMode === 'range') {
+        const s = activeDateRange?.start || '';
+        const e = activeDateRange?.end || '';
+        if (s && dateStr < s) return false;
+        if (e && dateStr > e) return false;
+        return true;
+      }
+      return dateStr.startsWith(selectedMonth);
+    },
+    [periodMode, selectedMonth, activeDateRange]
+  );
+
   // Period-scoped transactions & transfers
   const periodTransactions = useMemo(() => {
     if (periodMode === 'all') return allTransactions;
-    return allTransactions.filter((tx) => tx.date.startsWith(selectedMonth));
-  }, [allTransactions, periodMode, selectedMonth]);
+    return allTransactions.filter((tx) => isDateInActivePeriod(tx.date));
+  }, [allTransactions, periodMode, isDateInActivePeriod]);
 
   const periodTransfers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return [...allTransfers]
-      .filter((tr) => (periodMode === 'all' ? true : tr.date.startsWith(selectedMonth)))
+      .filter((tr) => isDateInActivePeriod(tr.date))
       .filter((tr) =>
         accountFilter === 'all'
           ? true
@@ -714,7 +794,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         if (d !== 0) return d;
         return (b.createdAt || '').localeCompare(a.createdAt || '');
       });
-  }, [allTransfers, periodMode, selectedMonth, accountFilter, searchQuery]);
+  }, [allTransfers, isDateInActivePeriod, accountFilter, searchQuery]);
 
   // Fully filtered transactions
   const filteredTransactions = useMemo(() => {
@@ -874,12 +954,18 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   // Grouped Transactions by Type -> Category (for clean "Dikelompokkan per Kategori" view)
   const groupedTransactions = useMemo(() => {
+    const descByCatId = new Map<string, string>();
+    for (const c of categories) {
+      descByCatId.set(c.id, c.description || '');
+    }
+
     const buildGroups = (kind: FinanceTransactionType) => {
       const map = new Map<
         string,
         {
           categoryId: string;
           categoryName: string;
+          description: string;
           cashTotal: number;
           transferTotal: number;
           total: number;
@@ -892,6 +978,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         const existing = map.get(tx.categoryId) || {
           categoryId: tx.categoryId,
           categoryName: tx.categoryName,
+          description: descByCatId.get(tx.categoryId) || '',
           cashTotal: 0,
           transferTotal: 0,
           total: 0,
@@ -913,7 +1000,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       pendapatan: buildGroups('pendapatan'),
       pengeluaran: buildGroups('pengeluaran'),
     };
-  }, [filteredTransactions]);
+  }, [categories, filteredTransactions]);
 
   // Usage counts for category delete protection
   const categoryUsageCountMap = useMemo(() => {
@@ -924,8 +1011,32 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     return counts;
   }, [allTransactions]);
 
-  const periodLabel =
-    periodMode === 'all' ? 'Semua Periode' : formatIndonesianMonth(selectedMonth);
+  const periodLabel = useMemo(() => {
+    if (periodMode === 'all') return 'Semua Periode';
+    if (periodMode === 'range') {
+      const s = activeDateRange?.start || '';
+      const e = activeDateRange?.end || '';
+      if (s && e) {
+        return s === e
+          ? formatIndonesianDate(s)
+          : `${formatIndonesianDate(s)} – ${formatIndonesianDate(e)}`;
+      }
+      if (s) return `Sejak ${formatIndonesianDate(s)}`;
+      if (e) return `Sampai ${formatIndonesianDate(e)}`;
+      return 'Rentang Tanggal';
+    }
+    return formatIndonesianMonth(selectedMonth);
+  }, [periodMode, selectedMonth, activeDateRange]);
+
+  const periodFileSlug = useMemo(() => {
+    if (periodMode === 'all') return 'Semua-Periode';
+    if (periodMode === 'range') {
+      const s = activeDateRange?.start || 'awal';
+      const e = activeDateRange?.end || 'akhir';
+      return `${s}_sd_${e}`;
+    }
+    return selectedMonth;
+  }, [periodMode, selectedMonth, activeDateRange]);
 
   // Dashboard Keuangan: Filtered non-period transactions & transfers for consistent chart analytics
   const chartScopedTransactions = useMemo(() => {
@@ -976,6 +1087,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
   const movementAnchorMonth = useMemo(() => {
     if (periodMode === 'month') return selectedMonth;
+    if (periodMode === 'range' && activeDateRange?.end && /^\d{4}-\d{2}/.test(activeDateRange.end)) {
+      return activeDateRange.end.slice(0, 7);
+    }
     const latestTx = allTransactions.reduce(
       (max, tx) => (tx.date.slice(0, 7) > max ? tx.date.slice(0, 7) : max),
       ''
@@ -987,13 +1101,54 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     const currentYm = getCurrentYearMonth();
     const candidates = [latestTx, latestTr, currentYm].filter(Boolean).sort();
     return candidates[candidates.length - 1] || currentYm;
-  }, [periodMode, selectedMonth, allTransactions, allTransfers]);
+  }, [periodMode, selectedMonth, activeDateRange, allTransactions, allTransfers]);
 
   const movementSeries = useMemo(() => {
-    const keys =
-      chartGranularity === 'harian'
-        ? getDaysInMonth(selectedMonth)
-        : buildTrailingYearMonths(movementAnchorMonth, chartMonthRange);
+    let bucketMode: 'harian' | 'bulanan' = chartGranularity;
+    let keys: string[] = [];
+
+    if (periodMode === 'range') {
+      const allDates = [
+        ...chartScopedTransactions.map((t) => t.date),
+        ...chartScopedTransfers.map((tr) => tr.date),
+      ]
+        .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        .sort();
+      const s = activeDateRange?.start || allDates[0] || `${movementAnchorMonth}-01`;
+      const e = activeDateRange?.end || allDates[allDates.length - 1] || s;
+
+      if (chartGranularity === 'harian') {
+        const rangeDays = enumerateDateRange(s, e, 94);
+        if (rangeDays.length > 0 && rangeDays.length <= 93) {
+          keys = rangeDays;
+          bucketMode = 'harian';
+        } else {
+          keys = enumerateMonthRange(s.slice(0, 7), e.slice(0, 7));
+          bucketMode = 'bulanan';
+        }
+      } else {
+        keys = enumerateMonthRange(s.slice(0, 7), e.slice(0, 7));
+        bucketMode = 'bulanan';
+      }
+      if (keys.length === 0) {
+        keys = getDaysInMonth(movementAnchorMonth);
+        bucketMode = 'harian';
+      }
+    } else {
+      keys =
+        chartGranularity === 'harian'
+          ? getDaysInMonth(selectedMonth)
+          : buildTrailingYearMonths(movementAnchorMonth, chartMonthRange);
+    }
+
+    const seriesTransactions =
+      periodMode === 'range'
+        ? chartScopedTransactions.filter((tx) => isDateInActivePeriod(tx.date))
+        : chartScopedTransactions;
+    const seriesTransfers =
+      periodMode === 'range'
+        ? chartScopedTransfers.filter((tr) => isDateInActivePeriod(tr.date))
+        : chartScopedTransfers;
 
     let runningNet = 0;
     const points = keys.map((key) => {
@@ -1003,9 +1158,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       let expenseTransfer = 0;
       let txCount = 0;
 
-      for (const tx of chartScopedTransactions) {
-        const match =
-          chartGranularity === 'harian' ? tx.date === key : tx.date.startsWith(key);
+      for (const tx of seriesTransactions) {
+        const match = bucketMode === 'harian' ? tx.date === key : tx.date.startsWith(key);
         if (!match) continue;
         txCount += 1;
         if (tx.type === 'pendapatan') {
@@ -1019,9 +1173,8 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
       let transferVolume = 0;
       let transferCount = 0;
-      for (const tr of chartScopedTransfers) {
-        const match =
-          chartGranularity === 'harian' ? tr.date === key : tr.date.startsWith(key);
+      for (const tr of seriesTransfers) {
+        const match = bucketMode === 'harian' ? tr.date === key : tr.date.startsWith(key);
         if (!match) continue;
         transferVolume += tr.amount;
         transferCount += 1;
@@ -1035,9 +1188,13 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       return {
         key,
         shortLabel:
-          chartGranularity === 'harian' ? key.slice(8, 10) : formatShortMonthLabel(key),
+          bucketMode === 'harian'
+            ? periodMode === 'range'
+              ? formatShortDdMm(key)
+              : key.slice(8, 10)
+            : formatShortMonthLabel(key),
         fullLabel:
-          chartGranularity === 'harian'
+          bucketMode === 'harian'
             ? `${formatShortDateLabel(key)} · ${formatIndonesianDate(key)}`
             : formatIndonesianMonth(key),
         incomeCash,
@@ -1085,6 +1242,9 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     };
   }, [
     chartGranularity,
+    periodMode,
+    activeDateRange,
+    isDateInActivePeriod,
     selectedMonth,
     movementAnchorMonth,
     chartMonthRange,
@@ -1131,7 +1291,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       }
 
       for (const tr of allTransfers) {
-        if (periodMode === 'month' && !tr.date.startsWith(selectedMonth)) continue;
+        if (!isDateInActivePeriod(tr.date)) continue;
         if (tr.toAccountId === account.id) periodTransferIn += tr.amount;
         if (tr.fromAccountId === account.id) periodTransferOut += tr.amount;
       }
@@ -1145,7 +1305,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         liveBalance: balance,
       };
     });
-  }, [accountBalances, periodTransactions, allTransfers, periodMode, selectedMonth]);
+  }, [accountBalances, periodTransactions, allTransfers, isDateInActivePeriod]);
 
   // Transfer Direction Breakdown (Cash -> Bank, Bank -> Cash, Bank -> Bank)
   const transferDirectionSummary = useMemo(() => {
@@ -1312,9 +1472,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       const obosCicilanTotal =
         wsObos
           .filter(
-            (o) =>
-              o.entryType === 'cicilan' &&
-              (periodMode === 'all' ? true : o.date.startsWith(selectedMonth))
+            (o) => o.entryType === 'cicilan' && isDateInActivePeriod(o.date)
           )
           .reduce((sum, o) => sum + o.amount, 0) +
         wsPeriodTxs
@@ -2047,6 +2205,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     periodTransfers,
     periodMode,
     selectedMonth,
+    isDateInActivePeriod,
     periodLabel,
     searchQuery,
     typeFilter,
@@ -2458,9 +2617,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
 
     const cicilanPeriodItems = [
       ...directItems.filter(
-        (i) =>
-          i.entryType === 'cicilan' &&
-          (periodMode === 'all' ? true : i.date.startsWith(selectedMonth))
+        (i) => i.entryType === 'cicilan' && isDateInActivePeriod(i.date)
       ),
       ...legacyCicilanPeriodItems,
     ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
@@ -2546,8 +2703,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     allObosEntries,
     allTransactions,
     periodTransactions,
-    periodMode,
-    selectedMonth,
+    isDateInActivePeriod,
     searchQuery,
     obosFilterType,
   ]);
@@ -3497,10 +3653,10 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
         employees,
         selectedMonth,
         periodMode,
+        startDate: activeDateRange?.start,
+        endDate: activeDateRange?.end,
         periodLabel,
-        fileSlug: `${effectiveWorkspace === 'all' ? 'Gabungan' : effectiveWorkspace}-${
-          periodMode === 'all' ? 'Semua-Periode' : selectedMonth
-        }`,
+        fileSlug: `${effectiveWorkspace === 'all' ? 'Gabungan' : effectiveWorkspace}-${periodFileSlug}`,
         companyName: settings.companyName,
         companyProfile: settings.companyProfile,
       });
@@ -3526,6 +3682,84 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
       );
     } finally {
       setExportingExcel(false);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    if (isFinExportLocked) {
+      onRequestFeatureUnlock?.('keuangan-ekspor');
+      return;
+    }
+    setExportingPdf(true);
+    setErrorMessage(null);
+    try {
+      const wsLabel =
+        effectiveWorkspace === 'all'
+          ? 'Gabungan Akun 1 + Akun 2'
+          : getWorkspaceLabel(effectiveWorkspace);
+      const activeFilters: string[] = [];
+      if (typeFilter !== 'all') {
+        activeFilters.push(`Jenis: ${typeFilter === 'pendapatan' ? 'Pendapatan' : 'Pengeluaran'}`);
+      }
+      if (methodFilter !== 'all') {
+        activeFilters.push(`Metode: ${methodFilter === 'cash' ? 'Cash' : 'Transfer'}`);
+      }
+      if (categoryFilter !== 'all') {
+        const catObj = categories.find((c) => c.id === categoryFilter);
+        if (catObj) activeFilters.push(`Kategori: ${catObj.name}`);
+      }
+      if (accountFilter !== 'all') {
+        const accObj = accounts.find((a) => a.id === accountFilter);
+        if (accObj) activeFilters.push(`Akun: ${accObj.name}`);
+      }
+      if (searchQuery.trim()) {
+        activeFilters.push(`Pencarian: "${searchQuery.trim()}"`);
+      }
+
+      await exportFinanceToPdf({
+        companyName: settings.companyName,
+        companyProfile: settings.companyProfile,
+        workspaceLabel: wsLabel,
+        includeWorkspaceColumn: effectiveWorkspace === 'all',
+        getWorkspaceLabel,
+        periodLabel,
+        fileSlug: `${effectiveWorkspace === 'all' ? 'Gabungan' : effectiveWorkspace}-${periodFileSlug}`,
+        filterSummary: activeFilters.length > 0 ? activeFilters.join(' · ') : undefined,
+        metrics: {
+          incomeCash: periodMetrics.incomeCash,
+          incomeTransfer: periodMetrics.incomeTransfer,
+          totalIncome: periodMetrics.totalIncome,
+          expenseCash: periodMetrics.expenseCash,
+          expenseTransfer: periodMetrics.expenseTransfer,
+          totalExpense: periodMetrics.totalExpense,
+          netBalance: periodMetrics.netBalance,
+          totalCashBalance,
+          totalBankBalance,
+        },
+        categories,
+        incomeCategories: incomeCategoryBreakdown,
+        expenseCategories: expenseCategoryBreakdown,
+        transactions: filteredTransactions,
+      });
+
+      recordExportPrintActivity({
+        action: 'export_finance_pdf',
+        summary: `Mengekspor laporan keuangan PDF (.pdf) ${wsLabel} periode ${periodLabel}.`,
+        entityType: 'finance_export',
+        entityLabel: periodLabel,
+        ...(effectiveWorkspace !== 'all' ? { financeWorkspaceId: effectiveWorkspace } : {}),
+        metadata: {
+          workspace: effectiveWorkspace,
+          periodLabel,
+          transactionCount: filteredTransactions.length,
+        },
+      });
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Gagal mengekspor laporan keuangan ke PDF.'
+      );
+    } finally {
+      setExportingPdf(false);
     }
   };
 
@@ -3582,9 +3816,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Keuangan-${effectiveWorkspace}-${
-      periodMode === 'all' ? 'Semua-Periode' : selectedMonth
-    }.csv`;
+    link.download = `Keuangan-${effectiveWorkspace}-${periodFileSlug}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -3676,9 +3908,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Selisih-Keuangan-Akun1-vs-Akun2-${
-      periodMode === 'all' ? 'Semua-Periode' : selectedMonth
-    }.csv`;
+    link.download = `Selisih-Keuangan-Akun1-vs-Akun2-${periodFileSlug}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -4332,6 +4562,30 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    if (periodMode !== 'range') {
+                      const days = getDaysInMonth(selectedMonth);
+                      const today = getTodayDateStr();
+                      if (days.length > 0) {
+                        setStartDateFilter(days[0]);
+                        setEndDateFilter(
+                          selectedMonth === getCurrentYearMonth() ? today : days[days.length - 1]
+                        );
+                      }
+                    }
+                    setPeriodMode('range');
+                    setFocusedMovementKey(null);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    periodMode === 'range'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Rentang Tanggal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setPeriodMode('all');
                     setChartGranularity('bulanan');
                     setFocusedMovementKey(null);
@@ -4354,6 +4608,76 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   onChange={(e) => setSelectedMonth(e.target.value)}
                   className="px-3 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                 />
+              )}
+
+              {periodMode === 'range' && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-slate-500">Dari</span>
+                    <input
+                      type="date"
+                      aria-label="Tanggal mulai filter keuangan"
+                      value={startDateFilter}
+                      onChange={(e) => {
+                        setStartDateFilter(e.target.value);
+                        setFocusedMovementKey(null);
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                  </div>
+                  <span className="text-xs text-slate-400">s/d</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-slate-500">Sampai</span>
+                    <input
+                      type="date"
+                      aria-label="Tanggal akhir filter keuangan"
+                      value={endDateFilter}
+                      onChange={(e) => {
+                        setEndDateFilter(e.target.value);
+                        setFocusedMovementKey(null);
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    />
+                  </div>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const today = getTodayDateStr();
+                        setStartDateFilter(shiftDateDays(today, -6));
+                        setEndDateFilter(today);
+                        setFocusedMovementKey(null);
+                      }}
+                      className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      7 Hari
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const today = getTodayDateStr();
+                        setStartDateFilter(shiftDateDays(today, -29));
+                        setEndDateFilter(today);
+                        setFocusedMovementKey(null);
+                      }}
+                      className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      30 Hari
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const today = getTodayDateStr();
+                        setStartDateFilter(`${getCurrentYearMonth()}-01`);
+                        setEndDateFilter(today);
+                        setFocusedMovementKey(null);
+                      }}
+                      className="px-2 py-1 text-[11px] font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-md cursor-pointer whitespace-nowrap"
+                    >
+                      Bulan Ini
+                    </button>
+                  </div>
+                </div>
               )}
 
               {(accountFilter !== 'all' ||
@@ -4391,6 +4715,20 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                   <FileSpreadsheet className="w-3.5 h-3.5" />
                 )}
                 <span>{exportingExcel ? 'Menyiapkan...' : 'Excel (.xlsx)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportPdf}
+                disabled={exportingPdf}
+                className="px-3 py-2 sm:py-1.5 text-xs font-semibold text-red-800 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+              >
+                {isFinExportLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5" />
+                )}
+                <span>{exportingPdf ? 'Menyiapkan...' : 'PDF (.pdf)'}</span>
               </button>
 
               <button
@@ -4579,9 +4917,11 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         <Activity className="w-4 h-4 text-blue-700" />
                         <h3 className="font-display text-sm font-bold text-slate-900">
                           Grafik Arus Kas{' '}
-                          {chartGranularity === 'harian'
-                            ? `(${formatIndonesianMonth(selectedMonth)})`
-                            : `(${chartMonthRange} Bln)`}
+                          {periodMode === 'range'
+                            ? `(${periodLabel})`
+                            : chartGranularity === 'harian'
+                              ? `(${formatIndonesianMonth(selectedMonth)})`
+                              : `(${chartMonthRange} Bln)`}
                         </h3>
                       </div>
                       <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
@@ -5272,10 +5612,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                   setCategoryFilter(c.id);
                                   setLedgerTab('per-kategori');
                                 }}
-                                className="w-full flex items-center justify-between text-xs py-1 px-1.5 -mx-1.5 rounded hover:bg-emerald-50/70 transition-colors cursor-pointer text-left"
+                                className="w-full flex items-center justify-between gap-2 text-xs py-1 px-1.5 -mx-1.5 rounded hover:bg-emerald-50/70 transition-colors cursor-pointer text-left"
                               >
-                                <span className="text-slate-700 truncate pr-2">
-                                  [Masuk] {c.name}
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-slate-700 truncate">
+                                    [Masuk] {c.name}
+                                  </span>
+                                  {c.description && (
+                                    <span className="block text-[10px] text-slate-400 truncate">
+                                      {c.description}
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="font-mono font-semibold text-emerald-700 tabular-nums shrink-0">
                                   +{formatRupiah(c.total)} ({c.pct}%)
@@ -5294,10 +5641,17 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                   setCategoryFilter(c.id);
                                   setLedgerTab('per-kategori');
                                 }}
-                                className="w-full flex items-center justify-between text-xs py-1 px-1.5 -mx-1.5 rounded hover:bg-red-50/70 transition-colors cursor-pointer text-left"
+                                className="w-full flex items-center justify-between gap-2 text-xs py-1 px-1.5 -mx-1.5 rounded hover:bg-red-50/70 transition-colors cursor-pointer text-left"
                               >
-                                <span className="text-slate-700 truncate pr-2">
-                                  [Keluar] {c.name}
+                                <span className="min-w-0 flex-1">
+                                  <span className="block text-slate-700 truncate">
+                                    [Keluar] {c.name}
+                                  </span>
+                                  {c.description && (
+                                    <span className="block text-[10px] text-slate-400 truncate">
+                                      {c.description}
+                                    </span>
+                                  )}
                                 </span>
                                 <span className="font-mono font-semibold text-red-700 tabular-nums shrink-0">
                                   -{formatRupiah(c.total)} ({c.pct}%)
@@ -5531,6 +5885,7 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                         type="button"
                         role="tab"
                         aria-selected={isSelected}
+                        title={cat.description || cat.name}
                         onClick={() => setCategoryFilter(isSelected ? 'all' : cat.id)}
                         className={`px-3 py-1.5 text-xs font-medium rounded-lg border inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           isSelected
@@ -5897,6 +6252,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                       <div className="text-xs font-semibold text-slate-900 truncate">
                                         {cat.name}
                                       </div>
+                                      <div
+                                        className={`text-[11px] leading-snug mt-0.5 line-clamp-2 ${
+                                          cat.description
+                                            ? 'text-slate-600'
+                                            : 'text-slate-400 italic'
+                                        }`}
+                                      >
+                                        {cat.description || 'Tanpa keterangan'}
+                                      </div>
                                       <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
                                         <span>
                                           Cash:{' '}
@@ -6006,6 +6370,15 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                     <div className="min-w-0">
                                       <div className="text-xs font-semibold text-slate-900 truncate">
                                         {cat.name}
+                                      </div>
+                                      <div
+                                        className={`text-[11px] leading-snug mt-0.5 line-clamp-2 ${
+                                          cat.description
+                                            ? 'text-slate-600'
+                                            : 'text-slate-400 italic'
+                                        }`}
+                                      >
+                                        {cat.description || 'Tanpa keterangan'}
                                       </div>
                                       <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 mt-0.5">
                                         <span>
@@ -6130,17 +6503,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                   className="border border-slate-200 rounded-xl overflow-hidden"
                                 >
                                   <div className="px-4 py-2.5 bg-emerald-50/60 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2 text-xs">
-                                      <button
-                                        type="button"
-                                        onClick={() => setCategoryFilter(grp.categoryId)}
-                                        className="font-bold text-slate-900 hover:text-emerald-800 hover:underline cursor-pointer"
-                                      >
-                                        {grp.categoryName}
-                                      </button>
-                                      <span className="text-slate-500 font-mono tabular-nums">
-                                        · {grp.items.length} entri
-                                      </span>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2 text-xs">
+                                        <button
+                                          type="button"
+                                          onClick={() => setCategoryFilter(grp.categoryId)}
+                                          className="font-bold text-slate-900 hover:text-emerald-800 hover:underline cursor-pointer"
+                                        >
+                                          {grp.categoryName}
+                                        </button>
+                                        <span className="text-slate-500 font-mono tabular-nums">
+                                          · {grp.items.length} entri
+                                        </span>
+                                      </div>
+                                      {grp.description && (
+                                        <p className="text-[11px] text-slate-600 mt-0.5">
+                                          {grp.description}
+                                        </p>
+                                      )}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
                                       <span className="text-slate-600">
@@ -6271,17 +6651,24 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                                   className="border border-slate-200 rounded-xl overflow-hidden"
                                 >
                                   <div className="px-4 py-2.5 bg-red-50/50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2 text-xs">
-                                      <button
-                                        type="button"
-                                        onClick={() => setCategoryFilter(grp.categoryId)}
-                                        className="font-bold text-slate-900 hover:text-red-800 hover:underline cursor-pointer"
-                                      >
-                                        {grp.categoryName}
-                                      </button>
-                                      <span className="text-slate-500 font-mono tabular-nums">
-                                        · {grp.items.length} entri
-                                      </span>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2 text-xs">
+                                        <button
+                                          type="button"
+                                          onClick={() => setCategoryFilter(grp.categoryId)}
+                                          className="font-bold text-slate-900 hover:text-red-800 hover:underline cursor-pointer"
+                                        >
+                                          {grp.categoryName}
+                                        </button>
+                                        <span className="text-slate-500 font-mono tabular-nums">
+                                          · {grp.items.length} entri
+                                        </span>
+                                      </div>
+                                      {grp.description && (
+                                        <p className="text-[11px] text-slate-600 mt-0.5">
+                                          {grp.description}
+                                        </p>
+                                      )}
                                     </div>
                                     <div className="flex flex-wrap items-center gap-3 text-xs font-mono tabular-nums">
                                       <span className="text-slate-600">
@@ -7037,10 +7424,27 @@ export const FinanceView: React.FC<FinanceViewProps> = ({
                       type="button"
                       disabled={exportingExcel}
                       onClick={handleExportExcel}
-                      className="px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                     >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      {isFinExportLocked ? (
+                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      ) : (
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                      )}
                       <span>{exportingExcel ? 'Menyiapkan...' : 'Excel (.xlsx)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={exportingPdf}
+                      onClick={handleExportPdf}
+                      className="px-3 py-1.5 text-xs font-semibold text-red-800 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      {isFinExportLocked ? (
+                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5" />
+                      )}
+                      <span>{exportingPdf ? 'Menyiapkan...' : 'PDF (.pdf)'}</span>
                     </button>
                   </div>
                 </div>
