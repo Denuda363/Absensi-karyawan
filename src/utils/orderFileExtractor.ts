@@ -26,7 +26,8 @@ export const ORDER_UPLOAD_ACCEPT =
 
 export const MAX_ORDER_ATTACHMENTS = 5;
 const MAX_SINGLE_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_IMAGE_EDGE_PX = 2000;
+const MAX_IMAGE_EDGE_PX = 1400;
+const TARGET_MAX_IMAGE_BASE64_CHARS = 1_100_000; // ~825 KB decoded so proxy never rejects with 413
 
 function createAttachmentId(): string {
   return `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -164,7 +165,7 @@ async function compressImageForOcr(
     });
 
     const maxEdge = Math.max(img.naturalWidth, img.naturalHeight);
-    const shouldResize = maxEdge > MAX_IMAGE_EDGE_PX || file.size > 2.2 * 1024 * 1024;
+    const shouldResize = maxEdge > MAX_IMAGE_EDGE_PX || file.size > 450 * 1024;
 
     if (!shouldResize && (mimeLower === 'image/jpeg' || mimeLower === 'image/png' || mimeLower === 'image/webp')) {
       const buf = await file.arrayBuffer();
@@ -177,27 +178,42 @@ async function compressImageForOcr(
       };
     }
 
-    const scale = maxEdge > MAX_IMAGE_EDGE_PX ? MAX_IMAGE_EDGE_PX / maxEdge : 1;
-    const width = Math.max(1, Math.round(img.naturalWidth * scale));
-    const height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Gagal menyiapkan gambar untuk dibaca.');
+    const attempts: Array<{ edge: number; quality: number }> = [
+      { edge: MAX_IMAGE_EDGE_PX, quality: 0.74 },
+      { edge: 1200, quality: 0.65 },
+      { edge: 1024, quality: 0.56 },
+      { edge: 860, quality: 0.48 },
+    ];
 
-    // White background so transparent PNGs stay high-contrast for OCR
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    let chosenDataUrl = '';
+    let chosenBase64 = '';
+    for (const attempt of attempts) {
+      const scale = maxEdge > attempt.edge ? attempt.edge / maxEdge : 1;
+      const width = Math.max(1, Math.round(img.naturalWidth * scale));
+      const height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Gagal menyiapkan gambar untuk dibaca.');
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-    const base64 = dataUrl.split(',')[1] || '';
-    const estimatedBytes = Math.round((base64.length * 3) / 4);
+      // White background so transparent PNGs stay high-contrast for OCR
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      chosenDataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+      chosenBase64 = chosenDataUrl.split(',')[1] || '';
+      if (chosenBase64.length <= TARGET_MAX_IMAGE_BASE64_CHARS) {
+        break;
+      }
+    }
+
+    const estimatedBytes = Math.round((chosenBase64.length * 3) / 4);
     return {
-      dataBase64: base64,
+      dataBase64: chosenBase64,
       mimeType: 'image/jpeg',
-      previewUrl: dataUrl,
+      previewUrl: chosenDataUrl,
       sizeBytes: estimatedBytes,
     };
   } finally {
