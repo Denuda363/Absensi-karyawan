@@ -199,6 +199,38 @@ function hasValidMagicBytes(buffer: Buffer, mimeType: string): boolean {
   return false;
 }
 
+function estimateBase64DecodedBytes(cleanedBase64: string): number {
+  const len = cleanedBase64.length;
+  if (len === 0) return 0;
+  let padding = 0;
+  if (cleanedBase64.endsWith('==')) padding = 2;
+  else if (cleanedBase64.endsWith('=')) padding = 1;
+  return Math.max(0, Math.floor((len * 3) / 4) - padding);
+}
+
+function decodeBase64MagicPrefix(cleanedBase64: string, maxBytes = 64): Buffer {
+  const prefixChars = Math.min(cleanedBase64.length, Math.ceil(maxBytes / 3) * 4);
+  return Buffer.from(cleanedBase64.slice(0, prefixChars), 'base64');
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`TIMEOUT:${label}`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 async function transcribeVoiceNote(
   audioAi: GoogleGenAI,
   base64Data: string,
@@ -207,28 +239,32 @@ async function transcribeVoiceNote(
   let lastErr: unknown = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const interaction = await audioAi.interactions.create({
-        model: 'gemini-3.5-transcribe',
-        input: [
-          {
-            type: 'audio',
-            mime_type: mimeType,
-            data: base64Data,
-          },
-          {
-            type: 'text',
-            text: 'Transkripsikan rekaman suara orderan konsumen ini secara akurat dalam bahasa Indonesia. Pertahankan nama produk/obat, dosis (seperti 500mg, 30ml, 3cc, 70%), angka/jumlah (qty), satuan, tanggal, nama konsumen, dan nama petugas bila disebutkan.',
-          },
-        ],
-        store: false,
-      });
+      const interaction = await withTimeout(
+        audioAi.interactions.create({
+          model: 'gemini-3.5-transcribe',
+          input: [
+            {
+              type: 'audio',
+              mime_type: mimeType,
+              data: base64Data,
+            },
+            {
+              type: 'text',
+              text: 'Transkripsikan akurat bahasa Indonesia: pertahankan nama produk/obat, dosis (500mg, 30ml, 3cc, 70%), qty, satuan, tanggal, konsumen, dan nama petugas.',
+            },
+          ],
+          store: false,
+        }),
+        25000,
+        'transcribe'
+      );
       return interaction.output_text?.trim() || '';
     } catch (err) {
       lastErr = err;
       const msg = err instanceof Error ? err.message : String(err);
       const isTransient = /\b(429|500|502|503|504|overloaded|temporarily)\b/i.test(msg);
       if (attempt === 0 && isTransient) {
-        await new Promise((resolve) => setTimeout(resolve, 900));
+        await new Promise((resolve) => setTimeout(resolve, 350));
         continue;
       }
       break;
@@ -423,75 +459,38 @@ interface IncomingFilePayload {
 const ORDER_EXTRACTION_SCHEMA = {
   type: 'object',
   properties: {
-    date: {
-      type: 'string',
-      description: 'Tanggal orderan dalam format YYYY-MM-DD jika tertera, kosongkan "" jika tidak ada.',
-    },
-    consumer: {
-      type: 'string',
-      description: 'Nama konsumen / klinik / apotek / toko pemesan jika tertera, kosongkan "" jika tidak ada.',
-    },
-    leader: { type: 'string', description: 'Nama petugas LEADER jika ada, atau "".' },
-    dispen: { type: 'string', description: 'Nama petugas DISPEN/dispensing jika ada, atau "".' },
-    packaging: { type: 'string', description: 'Nama petugas PACKAGING/packing jika ada, atau "".' },
-    qc: { type: 'string', description: 'Nama petugas QC jika ada, atau "".' },
-    delivery: { type: 'string', description: 'Nama petugas DELIVERY/kurir/driver jika ada, atau "".' },
-    notes: {
-      type: 'string',
-      description: 'Catatan penting orderan (jam kirim, instruksi khusus, dll), atau "".',
-    },
+    date: { type: 'string', description: 'YYYY-MM-DD atau ""' },
+    consumer: { type: 'string', description: 'Nama konsumen/klinik/apotek atau ""' },
+    leader: { type: 'string' },
+    dispen: { type: 'string' },
+    packaging: { type: 'string' },
+    qc: { type: 'string' },
+    delivery: { type: 'string' },
+    notes: { type: 'string' },
     items: {
       type: 'array',
-      description: 'Daftar produk orderan yang sudah dirapihkan berurutan sesuai sumber.',
       items: {
         type: 'object',
         properties: {
-          name: {
-            type: 'string',
-            description:
-              'Nama produk yang bersih TANPA nomor urut dan TANPA jumlah order (qty). Pertahankan dosis/ukuran kemasan bawaan seperti 500mg, 30ml, 3cc, 70%, 3 ply.',
-          },
-          qty: {
-            type: 'string',
-            description:
-              'Jumlah orderan beserta satuan yang ringkas & seragam (contoh: "2 box", "3 strip", "5 botol", "10 pcs", "4x", atau "3"). Kosongkan "" jika memang tidak tercantum qty.',
-          },
+          name: { type: 'string', description: 'Produk bersih tanpa no urut/qty, jaga dosis' },
+          qty: { type: 'string', description: 'Angka+satuan ringkas (cth "2 box") atau ""' },
         },
         required: ['name', 'qty'],
       },
     },
-    warnings: {
-      type: 'array',
-      items: { type: 'string' },
-      description:
-        'Catatan singkat bahasa Indonesia jika ada tulisan buram/kurang jelas atau perlu dicek ulang.',
-    },
+    warnings: { type: 'array', items: { type: 'string' } },
   },
   required: ['date', 'consumer', 'leader', 'dispen', 'packaging', 'qc', 'delivery', 'notes', 'items', 'warnings'],
 };
 
-const SYSTEM_INSTRUCTION = `Anda adalah asisten ekstraksi & perapihan data orderan konsumen yang sangat teliti untuk klinik, apotek, dan toko di Indonesia.
-Tugas Anda: membaca teks orderan bebas (bisa berantakan, menyatu tanpa baris baru, hasil salin WhatsApp, tabel Excel/CSV/Word) DAN/ATAU foto tulisan tangan/cetak/tangkapan layar/PDF, lalu mengubahnya menjadi data terstruktur sesuai template pesanan.
-
-ATURAN WAJIB:
-1. Posisi QTY bisa di mana saja:
-   - Di AWAL: "2 box Paracetamol 500mg" -> name: "Paracetamol 500mg", qty: "2 box"
-   - Di AWAL dengan x: "3x Amoxicillin 500mg" -> name: "Amoxicillin 500mg", qty: "3x"
-   - Di AWAL dengan angka kata: "tiga strip Ibuprofen 400mg" -> name: "Ibuprofen 400mg", qty: "3 strip"
-   - Di AWAL dengan x + satuan: "x5 botol Vitamin C 1000mg" -> name: "Vitamin C 1000mg", qty: "5 botol"
-   - Di AKHIR: "Betadine 30ml 2 fls" -> name: "Betadine 30ml", qty: "2 fls"
-   - Di AKHIR tanda kurung/sama dengan/strip: "Kasa Steril (4 pack)" / "Masker - 5 box" -> name bersih, qty di kolom qty
-   - Di TENGAH / tercampur kalimat: "tolong kirim 2 box paracetamol dan juga 5 pcs spuit 3cc ya" -> pecah jadi item rapi terpisah.
-2. JANGAN pernah menghapus dosis, kekuatan obat, konsentrasi, volume, atau ukuran produk (contoh: "500mg", "1000mg", "30ml", "100ml", "3cc", "70%", "3 ply", "isi 100"). Semua itu bagian dari kolom "name", BUKAN "qty".
-3. JANGAN masukkan nomor urut ("1.", "2)", dll), salam ("Assalamualaikum", "Tolong siapkan", "Makasih"), timestamp WhatsApp, harga, subtotal, total belanja, atau judul kolom ke dalam array "items".
-4. Normalisasi format "qty" agar ringkas dan konsisten (gunakan angka arab + spasi + satuan huruf kecil, mis. "2 box", "10 strip", "1 botol", "5 pcs", atau "3x" bila tanpa satuan).
-5. Ekstrak informasi header jika jelas ada:
-   - "date" dalam format YYYY-MM-DD (tahun 2 digit seperti 31.12.26 berarti 2026-12-31). Kosongkan "" jika tidak ada tanggal.
-   - "consumer" nama konsumen/klinik/apotek/toko.
-   - "leader", "dispen", "packaging", "qc", "delivery" bila tertulis.
-   - "notes" untuk instruksi pengiriman/catatan tambahan.
-6. Untuk foto tulisan tangan atau cetakan yang sedikit buram: baca dengan cermat, tetap keluarkan hasil terbaik, dan tambahkan keterangan singkat pada "warnings" jika ada nama/angka yang meragukan.
-7. JANGAN mengarang produk yang tidak ada di input.`;
+const SYSTEM_INSTRUCTION = `Ekstrak & rapihkan orderan konsumen (teks bebas/WA/Excel/foto/PDF) ke JSON sesuai skema.
+Aturan:
+1. Pisahkan QTY di awal/tengah/akhir ke "qty": "2 box Paracetamol 500mg"->"Paracetamol 500mg"|"2 box"; "3x Amox"->"Amox"|"3x"; "tiga strip Ibuprofen 400mg"->"Ibuprofen 400mg"|"3 strip"; "x5 botol Vit C"->"Vit C"|"5 botol"; "Betadine 30ml 2 fls"->"Betadine 30ml"|"2 fls"; "Kasa (4 pack)"->"Kasa"|"4 pack".
+2. Pertahankan dosis/ukuran/volume/konsentrasi (500mg, 30ml, 3cc, 70%, 3 ply, isi 100) di "name".
+3. Buang no urut, salam, timestamp WA, harga, total, header tabel.
+4. Normalisasi qty ringkas (angka arab + satuan kecil, atau "3x").
+5. Header: date YYYY-MM-DD (31.12.26 -> 2026-12-31), consumer, leader, dispen, packaging, qc, delivery, notes. Kosongkan "" jika tak ada.
+6. Bila tulisan foto buram, catat singkat di "warnings". Jangan mengarang item.`;
 
 export async function smartParseOrderRequestHandler(
   req: Request,
@@ -560,6 +559,12 @@ export async function smartParseOrderRequestHandler(
   let totalDecodedBytes = 0;
   let processedFileCount = 0;
 
+  const pendingAudioJobs: Array<{
+    fileName: string;
+    cleanedB64: string;
+    audioMime: string;
+  }> = [];
+
   try {
     for (const file of incomingFiles) {
       const fileName =
@@ -570,7 +575,7 @@ export async function smartParseOrderRequestHandler(
 
       // Client-extracted text documents (.xlsx, .xls, .csv, .tsv, .txt)
       if (typeof file?.extractedText === 'string' && file.extractedText.trim().length > 0) {
-        docTexts.push(`--- ISI FILE: ${fileName} ---\n${file.extractedText.slice(0, 25000)}`);
+        docTexts.push(`--- ${fileName} ---\n${file.extractedText.slice(0, 25000)}`);
         processedFileCount += 1;
         continue;
       }
@@ -582,16 +587,16 @@ export async function smartParseOrderRequestHandler(
         return;
       }
 
-      const cleanedB64 = file.dataBase64.replace(/^data:[^;]+;base64,/, '').trim();
-      const buffer = Buffer.from(cleanedB64, 'base64');
-      if (buffer.length === 0 || buffer.length > MAX_SINGLE_FILE_BYTES) {
+      const cleanedB64 = file.dataBase64.replace(/^data:[^;]+;base64,/, '').replace(/\s+/g, '');
+      const decodedBytes = estimateBase64DecodedBytes(cleanedB64);
+      if (decodedBytes === 0 || decodedBytes > MAX_SINGLE_FILE_BYTES) {
         res.status(400).json({
           error: `Ukuran file "${fileName}" melebihi batas 8 MB.`,
         });
         return;
       }
 
-      totalDecodedBytes += buffer.length;
+      totalDecodedBytes += decodedBytes;
       if (totalDecodedBytes > MAX_TOTAL_FILES_BYTES) {
         res.status(400).json({
           error: 'Total ukuran seluruh file melebihi batas 12 MB.',
@@ -600,7 +605,8 @@ export async function smartParseOrderRequestHandler(
       }
 
       if (ALLOWED_IMAGE_MIMES.has(normalizedMime)) {
-        if (!hasValidMagicBytes(buffer, normalizedMime)) {
+        const magicPrefix = decodeBase64MagicPrefix(cleanedB64, 32);
+        if (!hasValidMagicBytes(magicPrefix, normalizedMime)) {
           res.status(400).json({
             error: `Format gambar "${fileName}" tidak dikenali atau rusak.`,
           });
@@ -609,11 +615,12 @@ export async function smartParseOrderRequestHandler(
         contentBlocks.push({
           type: 'image',
           mime_type: normalizedMime,
-          data: buffer.toString('base64'),
+          data: cleanedB64,
         });
         processedFileCount += 1;
       } else if (ALLOWED_PDF_MIMES.has(normalizedMime)) {
-        if (!hasValidMagicBytes(buffer, normalizedMime)) {
+        const magicPrefix = decodeBase64MagicPrefix(cleanedB64, 32);
+        if (!hasValidMagicBytes(magicPrefix, normalizedMime)) {
           res.status(400).json({
             error: `File PDF "${fileName}" tidak valid atau rusak.`,
           });
@@ -622,13 +629,14 @@ export async function smartParseOrderRequestHandler(
         contentBlocks.push({
           type: 'document',
           mime_type: 'application/pdf',
-          data: buffer.toString('base64'),
+          data: cleanedB64,
         });
         processedFileCount += 1;
       } else if (
         ALLOWED_DOCX_MIMES.has(normalizedMime) ||
         fileName.toLowerCase().endsWith('.docx')
       ) {
+        const buffer = Buffer.from(cleanedB64, 'base64');
         if (!hasValidMagicBytes(buffer, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')) {
           res.status(400).json({
             error: `File Word "${fileName}" tidak valid. Gunakan format .docx.`,
@@ -642,58 +650,68 @@ export async function smartParseOrderRequestHandler(
           });
           return;
         }
-        docTexts.push(`--- ISI DOKUMEN WORD: ${fileName} ---\n${extracted}`);
+        docTexts.push(`--- ${fileName} ---\n${extracted}`);
         processedFileCount += 1;
       } else if (
         ALLOWED_AUDIO_MIMES.has(normalizedMime) ||
         /\.(ogg|opus|m4a|mp3|wav|aac|webm|flac|3gp|3gpp|amr)$/i.test(fileName)
       ) {
         const audioMime = normalizeAudioMime(normalizedMime, fileName);
-        if (!hasValidMagicBytes(buffer, audioMime)) {
+        const magicPrefix = decodeBase64MagicPrefix(cleanedB64, 32);
+        if (!hasValidMagicBytes(magicPrefix, audioMime)) {
           res.status(400).json({
             error: `Format voice note "${fileName}" tidak dikenali atau rusak. Gunakan OGG, OPUS, M4A, MP3, WAV, AAC, atau WEBM.`,
           });
           return;
         }
-        const audioAi = getAudioGeminiClient();
-        if (!audioAi) {
-          res.status(503).json({
-            error: 'Layanan transkrip suara belum tersedia karena GEMINI_API_KEY belum terkonfigurasi.',
-          });
-          return;
-        }
-        let transcriptText = '';
-        try {
-          transcriptText = await transcribeVoiceNote(
-            audioAi,
-            buffer.toString('base64'),
-            audioMime
-          );
-        } catch (audioErr) {
-          const msg = audioErr instanceof Error ? audioErr.message : '';
-          const isKeyErr = /API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(msg);
-          const isQuotaErr = /RESOURCE_EXHAUSTED|429/i.test(msg);
-          res.status(isQuotaErr ? 429 : isKeyErr ? 403 : 502).json({
-            error: isKeyErr
-              ? 'API key Gemini tidak valid atau tidak memiliki izin transkrip suara.'
-              : isQuotaErr
-                ? 'Kuota transkrip suara sementara penuh. Silakan coba lagi sebentar.'
-                : 'Gagal mentranskripsikan voice note. Coba unggah rekaman yang lebih pendek/jelas.',
-          });
-          return;
-        }
-        if (!transcriptText) {
-          res.status(422).json({
-            error: `Suara pada "${fileName}" tidak dapat terbaca atau terlalu hening. Coba unggah rekaman yang lebih jelas.`,
-          });
-          return;
-        }
-        voiceTranscripts.push(transcriptText);
-        docTexts.push(`--- TRANSKRIP VOICE NOTE: ${fileName} ---\n${transcriptText}`);
-        processedFileCount += 1;
+        pendingAudioJobs.push({ fileName, cleanedB64, audioMime });
       } else {
         res.status(400).json({
           error: `Tipe file "${fileName}" belum didukung. Gunakan foto (JPG/PNG/WEBP), PDF, DOCX, XLSX, CSV, TXT, atau voice note (MP3/M4A/OGG/OPUS/WAV/WEBM).`,
+        });
+        return;
+      }
+    }
+
+    // Transcribe all voice notes in parallel to minimize latency
+    if (pendingAudioJobs.length > 0) {
+      const audioAi = getAudioGeminiClient();
+      if (!audioAi) {
+        res.status(503).json({
+          error: 'Layanan transkrip suara belum tersedia karena GEMINI_API_KEY belum terkonfigurasi.',
+        });
+        return;
+      }
+      try {
+        const transcripts = await Promise.all(
+          pendingAudioJobs.map((job) =>
+            transcribeVoiceNote(audioAi, job.cleanedB64, job.audioMime).then((text) => ({
+              fileName: job.fileName,
+              text,
+            }))
+          )
+        );
+        for (const t of transcripts) {
+          if (!t.text) {
+            res.status(422).json({
+              error: `Suara pada "${t.fileName}" tidak dapat terbaca atau terlalu hening. Coba unggah rekaman yang lebih jelas.`,
+            });
+            return;
+          }
+          voiceTranscripts.push(t.text);
+          docTexts.push(`--- VOICE: ${t.fileName} ---\n${t.text}`);
+          processedFileCount += 1;
+        }
+      } catch (audioErr) {
+        const msg = audioErr instanceof Error ? audioErr.message : '';
+        const isKeyErr = /API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(msg);
+        const isQuotaErr = /RESOURCE_EXHAUSTED|429/i.test(msg);
+        res.status(isQuotaErr ? 429 : isKeyErr ? 403 : 502).json({
+          error: isKeyErr
+            ? 'API key Gemini tidak valid atau tidak memiliki izin transkrip suara.'
+            : isQuotaErr
+              ? 'Kuota transkrip suara sementara penuh. Silakan coba lagi sebentar.'
+              : 'Gagal mentranskripsikan voice note. Coba unggah rekaman yang lebih pendek/jelas.',
         });
         return;
       }
@@ -707,30 +725,23 @@ export async function smartParseOrderRequestHandler(
     return;
   }
 
-  const promptParts: string[] = [
-    'Ekstrak dan rapihkan seluruh data orderan konsumen dari sumber berikut menjadi JSON terstruktur sesuai skema.',
-    'Pastikan semua jumlah order (qty) — baik yang ditulis di awal, tengah, maupun akhir nama produk — selalu dipisahkan ke kolom "qty" dengan format rapi.',
-  ];
-  if (rawText) {
-    promptParts.push(`\n--- TEKS ORDERAN ---\n${rawText}`);
-  }
-  if (docTexts.length > 0) {
-    promptParts.push(`\n${docTexts.join('\n\n')}`);
-  }
-  if (contentBlocks.length > 0 && !rawText && docTexts.length === 0) {
-    promptParts.push('\nBaca seluruh item dan header yang terlihat di dalam lampiran gambar/PDF.');
+  const promptParts: string[] = [];
+  if (rawText) promptParts.push(rawText);
+  if (docTexts.length > 0) promptParts.push(docTexts.join('\n\n'));
+  if (contentBlocks.length > 0 && promptParts.length === 0) {
+    promptParts.push('Ekstrak header & seluruh item dari lampiran.');
   }
 
   contentBlocks.push({
     type: 'text',
-    text: promptParts.join('\n'),
+    text: promptParts.join('\n\n'),
   });
 
-  // Prefer fast gemini-3.5-flash-lite (minimal thinking) to avoid proxy timeouts on uploads;
-  // fall back once to gemini-helium (low) if the first attempt fails transiently.
-  const modelAttempts: Array<{ model: string; thinking: 'minimal' | 'low' }> = [
-    { model: 'gemini-3.5-flash-lite', thinking: 'minimal' },
-    { model: 'gemini-helium', thinking: 'low' },
+  const hasBinaryMedia = contentBlocks.some((b) => b.type !== 'text');
+  // Fast primary: gemini-3.5-flash-lite (minimal thinking); quick failover to gemini-helium (low)
+  const modelAttempts: Array<{ model: string; thinking: 'minimal' | 'low'; timeoutMs: number }> = [
+    { model: 'gemini-3.5-flash-lite', thinking: 'minimal', timeoutMs: hasBinaryMedia ? 22000 : 12000 },
+    { model: 'gemini-helium', thinking: 'low', timeoutMs: 26000 },
   ];
   let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
   let lastError: unknown = null;
@@ -738,29 +749,33 @@ export async function smartParseOrderRequestHandler(
   for (let i = 0; i < modelAttempts.length; i++) {
     const attempt = modelAttempts[i];
     try {
-      interaction = await ai.interactions.create({
-        model: attempt.model,
-        system_instruction: SYSTEM_INSTRUCTION,
-        input: contentBlocks as unknown as Parameters<typeof ai.interactions.create>[0]['input'],
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: ORDER_EXTRACTION_SCHEMA,
-        },
-        generation_config: {
-          thinking_level: attempt.thinking,
-        },
-        store: false,
-      });
+      interaction = await withTimeout(
+        ai.interactions.create({
+          model: attempt.model,
+          system_instruction: SYSTEM_INSTRUCTION,
+          input: contentBlocks as unknown as Parameters<typeof ai.interactions.create>[0]['input'],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: ORDER_EXTRACTION_SCHEMA,
+          },
+          generation_config: {
+            thinking_level: attempt.thinking,
+          },
+          store: false,
+        }),
+        attempt.timeoutMs,
+        attempt.model
+      );
       break;
     } catch (err) {
       lastError = err;
       const errMsg = err instanceof Error ? err.message : String(err);
       const isAuthErr = /API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(errMsg);
       if (isAuthErr) break;
-      if (i === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 400));
-        continue;
+      const isTransient = /\b(429|503|504|overloaded)\b/i.test(errMsg);
+      if (i === 0 && isTransient) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
       }
     }
   }

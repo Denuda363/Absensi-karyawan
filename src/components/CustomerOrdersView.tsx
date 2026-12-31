@@ -52,6 +52,7 @@ import {
   requestSmartOrderParse,
 } from '../utils/orderFileExtractor';
 import {
+  buildSavedOrdersDupIndex,
   checkDraftDuplicateAgainstSaved,
   detectDuplicateItemsInList,
   detectDuplicateSavedOrders,
@@ -108,6 +109,9 @@ export const CustomerOrdersView: React.FC = () => {
   const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const smartParseAbortRef = useRef<AbortController | null>(null);
+  const attachmentsRef = useRef<PreparedOrderAttachment[]>([]);
+  attachmentsRef.current = attachments;
 
   // Status feedback
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -136,23 +140,32 @@ export const CustomerOrdersView: React.FC = () => {
   };
 
   // Auto-parse when rawInput changes and autoParse is enabled
+  // Instant (0ms) for short inputs/pastes, light 75ms debounce for large text so typing stays 60fps
   useEffect(() => {
     if (!autoParse) return;
     if (!rawInput.trim()) {
       setItems([]);
       return;
     }
-    const result = parseMessyOrderInput(rawInput, { caseMode, mergeDuplicates });
-    setItems((prev) =>
-      result.items.map((parsed, idx) => ({
-        id: prev[idx]?.id ?? createOrderItemId(),
-        name: parsed.name,
-        qty: parsed.qty,
-      }))
-    );
+    const runParse = () => {
+      const result = parseMessyOrderInput(rawInput, { caseMode, mergeDuplicates });
+      setItems((prev) =>
+        result.items.map((parsed, idx) => ({
+          id: prev[idx]?.id ?? createOrderItemId(),
+          name: parsed.name,
+          qty: parsed.qty,
+        }))
+      );
+    };
+    if (rawInput.length <= 320) {
+      runParse();
+      return;
+    }
+    const timer = window.setTimeout(runParse, 75);
+    return () => window.clearTimeout(timer);
   }, [rawInput, autoParse, caseMode, mergeDuplicates]);
 
-  // Cleanup print listener
+  // Cleanup print listener, blob URLs, and in-flight requests on unmount
   useEffect(() => {
     const handleAfterPrint = () => {
       setPrintQueueOrders(null);
@@ -162,6 +175,11 @@ export const CustomerOrdersView: React.FC = () => {
       window.removeEventListener('afterprint', handleAfterPrint);
       if (printResetTimerRef.current !== null) {
         window.clearTimeout(printResetTimerRef.current);
+      }
+      smartParseAbortRef.current?.abort();
+      for (const att of attachmentsRef.current) {
+        if (att.audioUrl?.startsWith('blob:')) URL.revokeObjectURL(att.audioUrl);
+        if (att.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(att.previewUrl);
       }
     };
   }, []);
@@ -229,6 +247,11 @@ export const CustomerOrdersView: React.FC = () => {
       return;
     }
 
+    // Cancel any previous in-flight request before starting a new one
+    smartParseAbortRef.current?.abort();
+    const requestController = new AbortController();
+    smartParseAbortRef.current = requestController;
+
     setErrorNotice(null);
     setParseWarnings([]);
     setIsSmartParsing(true);
@@ -238,7 +261,10 @@ export const CustomerOrdersView: React.FC = () => {
         attachments: activeAttachments,
         caseMode,
         mergeDuplicates,
+        signal: requestController.signal,
       });
+
+      if (requestController.signal.aborted) return;
 
       setAutoParse(false);
       applyDetectedMeta(result.detectedMeta);
@@ -254,13 +280,17 @@ export const CustomerOrdersView: React.FC = () => {
       setVoiceTranscript(result.transcript || null);
       showTempNotice(result.cleanedSummary);
     } catch (err) {
+      if (requestController.signal.aborted) return;
       setErrorNotice(
         err instanceof Error
           ? err.message
           : 'Gagal menganalisa orderan secara pintar.'
       );
     } finally {
-      setIsSmartParsing(false);
+      if (smartParseAbortRef.current === requestController) {
+        smartParseAbortRef.current = null;
+        setIsSmartParsing(false);
+      }
     }
   };
 
@@ -279,15 +309,22 @@ export const CustomerOrdersView: React.FC = () => {
     const prepared: PreparedOrderAttachment[] = [];
     const errors: string[] = [];
 
-    for (const file of slice) {
-      try {
-        prepared.push(await prepareOrderAttachment(file));
-      } catch (err) {
+    // Process/compress all selected files in parallel for maximum speed
+    const settled = await Promise.allSettled(
+      slice.map((file) => prepareOrderAttachment(file))
+    );
+    settled.forEach((outcome, idx) => {
+      if (outcome.status === 'fulfilled') {
+        prepared.push(outcome.value);
+      } else {
+        const err = outcome.reason;
         errors.push(
-          err instanceof Error ? err.message : `Gagal memproses file "${file.name}".`
+          err instanceof Error
+            ? err.message
+            : `Gagal memproses file "${slice[idx].name}".`
         );
       }
-    }
+    });
 
     if (errors.length > 0) {
       setErrorNotice(errors.join(' '));
@@ -308,13 +345,17 @@ export const CustomerOrdersView: React.FC = () => {
 
   const revokeAttachmentUrls = (list: PreparedOrderAttachment[]) => {
     for (const att of list) {
-      if (att.audioUrl) {
+      if (att.audioUrl?.startsWith('blob:')) {
         URL.revokeObjectURL(att.audioUrl);
+      }
+      if (att.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(att.previewUrl);
       }
     }
   };
 
   const removeAttachment = (id: string) => {
+    smartParseAbortRef.current?.abort();
     setAttachments((prev) => {
       const removed = prev.filter((a) => a.id === id);
       revokeAttachmentUrls(removed);
@@ -359,6 +400,9 @@ export const CustomerOrdersView: React.FC = () => {
   };
 
   const handleClearForm = () => {
+    smartParseAbortRef.current?.abort();
+    smartParseAbortRef.current = null;
+    setIsSmartParsing(false);
     setEditingOrderId(null);
     setOrderDate(getTodayDateStr());
     setConsumer('');
@@ -468,14 +512,17 @@ export const CustomerOrdersView: React.FC = () => {
     }
 
     persistOrders(nextOrders);
-    const updatedHistory = recordPicHistoryFromOrder({
-      consumer: consumer.trim(),
-      leader: leader.trim(),
-      dispen: dispen.trim(),
-      packaging: packaging.trim(),
-      qc: qc.trim(),
-      delivery: delivery.trim(),
-    });
+    const updatedHistory = recordPicHistoryFromOrder(
+      {
+        consumer: consumer.trim(),
+        leader: leader.trim(),
+        dispen: dispen.trim(),
+        packaging: packaging.trim(),
+        qc: qc.trim(),
+        delivery: delivery.trim(),
+      },
+      picHistory
+    );
     setPicHistory(updatedHistory);
     showTempNotice(
       isUpdate
@@ -540,14 +587,16 @@ export const CustomerOrdersView: React.FC = () => {
     if (printResetTimerRef.current !== null) {
       window.clearTimeout(printResetTimerRef.current);
     }
-    // Wait for React to render the print container before opening print dialog
-    window.setTimeout(() => {
-      window.print();
-      // Fallback cleanup in case browser does not fire afterprint
-      printResetTimerRef.current = window.setTimeout(() => {
-        setPrintQueueOrders(null);
-      }, 3000);
-    }, 120);
+    // Open print dialog on the exact frame after React commits the print surface
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.print();
+        // Fallback cleanup in case browser does not fire afterprint
+        printResetTimerRef.current = window.setTimeout(() => {
+          setPrintQueueOrders(null);
+        }, 3000);
+      });
+    });
   };
 
   const handleCopyCleanText = async () => {
@@ -650,6 +699,34 @@ export const CustomerOrdersView: React.FC = () => {
     [savedOrders]
   );
 
+  const savedOrdersDupIndex = useMemo(
+    () => buildSavedOrdersDupIndex(savedOrders),
+    [savedOrders]
+  );
+
+  const savedOrdersSearchIndex = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ord of savedOrders) {
+      map.set(
+        ord.id,
+        [
+          ord.consumer,
+          ord.leader,
+          ord.dispen,
+          ord.packaging,
+          ord.qc,
+          ord.delivery,
+          ord.notes || '',
+          formatOrderDateShort(ord.date),
+          ...ord.items.map((i) => `${i.name} ${i.qty}`),
+        ]
+          .join(' ')
+          .toLowerCase()
+      );
+    }
+    return map;
+  }, [savedOrders]);
+
   useEffect(() => {
     if (showOnlyDuplicates && savedOrdersDuplicates.flaggedOrderCount === 0) {
       setShowOnlyDuplicates(false);
@@ -660,9 +737,10 @@ export const CustomerOrdersView: React.FC = () => {
     () =>
       checkDraftDuplicateAgainstSaved(
         { id: editingOrderId, date: orderDate, consumer, items },
-        savedOrders
+        savedOrders,
+        savedOrdersDupIndex
       ),
-    [editingOrderId, orderDate, consumer, items, savedOrders]
+    [editingOrderId, orderDate, consumer, items, savedOrders, savedOrdersDupIndex]
   );
 
   const handleMergeDuplicateRows = () => {
@@ -682,22 +760,16 @@ export const CustomerOrdersView: React.FC = () => {
       if (filterDate && ord.date !== filterDate) return false;
       if (showOnlyDuplicates && !savedOrdersDuplicates.flags.has(ord.id)) return false;
       if (!q) return true;
-      const haystack = [
-        ord.consumer,
-        ord.leader,
-        ord.dispen,
-        ord.packaging,
-        ord.qc,
-        ord.delivery,
-        ord.notes || '',
-        formatOrderDateShort(ord.date),
-        ...ord.items.map((i) => `${i.name} ${i.qty}`),
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
+      return (savedOrdersSearchIndex.get(ord.id) ?? '').includes(q);
     });
-  }, [savedOrders, searchQuery, filterDate, showOnlyDuplicates, savedOrdersDuplicates]);
+  }, [
+    savedOrders,
+    searchQuery,
+    filterDate,
+    showOnlyDuplicates,
+    savedOrdersDuplicates,
+    savedOrdersSearchIndex,
+  ]);
 
   const totalSavedItems = useMemo(
     () => savedOrders.reduce((sum, ord) => sum + ord.items.length, 0),
@@ -807,19 +879,30 @@ export const CustomerOrdersView: React.FC = () => {
         )}
 
         {errorNotice && (
-          <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2">
+          <div className="px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 min-w-0">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              {errorNotice}
+              <span>{errorNotice}</span>
             </span>
-            <button
-              type="button"
-              onClick={() => setErrorNotice(null)}
-              className="text-rose-700 hover:text-rose-900 cursor-pointer"
-              aria-label="Tutup pesan error"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {(rawInput.trim() || attachments.some((a) => a.extractedText)) && (
+                <button
+                  type="button"
+                  onClick={() => handleTidyAndApply()}
+                  className="px-2 py-0.5 text-[10.5px] font-semibold bg-white hover:bg-rose-100 text-rose-800 border border-rose-300 rounded cursor-pointer transition-colors"
+                >
+                  Pakai Cepat (Lokal)
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setErrorNotice(null)}
+                className="text-rose-700 hover:text-rose-900 cursor-pointer"
+                aria-label="Tutup pesan error"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 

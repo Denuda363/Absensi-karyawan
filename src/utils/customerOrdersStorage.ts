@@ -122,15 +122,18 @@ export function loadPicHistory(): CustomerOrderPicHistory {
   }
 }
 
-export function recordPicHistoryFromOrder(order: {
-  consumer: string;
-  leader: string;
-  dispen: string;
-  packaging: string;
-  qc: string;
-  delivery: string;
-}): CustomerOrderPicHistory {
-  const prev = loadPicHistory();
+export function recordPicHistoryFromOrder(
+  order: {
+    consumer: string;
+    leader: string;
+    dispen: string;
+    packaging: string;
+    qc: string;
+    delivery: string;
+  },
+  existingHistory?: CustomerOrderPicHistory
+): CustomerOrderPicHistory {
+  const prev = existingHistory ?? loadPicHistory();
   const next: CustomerOrderPicHistory = {
     consumers: safeUniquePrepend(prev.consumers, order.consumer, 40),
     leader: safeUniquePrepend(prev.leader, order.leader, 20),

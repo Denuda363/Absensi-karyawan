@@ -143,6 +143,7 @@ const UNIT_WORDS = [
 
 const UNIT_PATTERN = UNIT_WORDS.join('|');
 const UNIT_ONLY_RE = new RegExp(`^(?:${UNIT_PATTERN})$`, 'i');
+const UNIT_WORD_START_RE = new RegExp(`^(?:${UNIT_PATTERN})\\b`, 'i');
 
 // Strength/dosage units that are almost always PART of the product name (not order quantity)
 const STRENGTH_UNITS_RE = /^(mg|mcg|ug|iu|ui|%|ml|cc|gr|grm|gram|g|mm|cm|m|inch|inci|ply)$/i;
@@ -179,6 +180,13 @@ const INDONESIAN_NUMBER_WORDS: Record<string, string> = {
 const ID_NUM_WORD_PATTERN = Object.keys(INDONESIAN_NUMBER_WORDS)
   .filter((w) => w !== 'se')
   .join('|');
+
+const ID_NUM_WORD_BEFORE_UNIT_RE = new RegExp(
+  `\\b(${ID_NUM_WORD_PATTERN})\\b(?=\\s+(?:${UNIT_PATTERN})\\b)`,
+  'gi'
+);
+const ID_COMPOUND_NUM_RE =
+  /\b(selusin|sekodi|sebox|sebuah|sebungkus|sebotol|sepack|sepaket|sestrip|sedus|seliter|sekilo)\b/gi;
 
 const MONTH_NAME_MAP: Record<string, number> = {
   jan: 1,
@@ -234,6 +242,61 @@ const QTY_UNIT_CORE_RE = new RegExp(
   'i'
 );
 
+const X_UNIT_QTY_RE = new RegExp(
+  `^(?:(?:x|×)\\s*(\\d+(?:[.,]\\d+)?)|(\\d+(?:[.,]\\d+)?)\\s*(?:x|×))\\s*(${UNIT_PATTERN})$`,
+  'i'
+);
+
+const COMMA_QTY_GUARD_RE = new RegExp(
+  `,\\s*(?=(?:\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN}|x|×)|(?:x|×)\\s*\\d+(?:[.,]\\d+)?|\\b(?:qty|jml|jumlah)\\s*[:=]?\\s*\\d+)\\s*(?:$|[,;|•]))`,
+  'gi'
+);
+const UNIT_BOUNDARY_RE = new RegExp(
+  `(\\b\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})\\b)\\s+(?=[A-Za-z]{2,})`,
+  'gi'
+);
+const LEADING_GLUED_RE = new RegExp(
+  `([A-Za-z0-9%)]+)\\s+(?=\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})\\b\\s+[A-Za-z]{2,})`,
+  'gi'
+);
+const X_BOUNDARY_RE = /(\b(?:x|×)\s*\d+(?:[.,]\d+)?\b)\s+(?=[A-Za-z]{2,})/gi;
+const REVERSE_X_BOUNDARY_RE = /(\b\d+(?:[.,]\d+)?\s*(?:x|×)\b)\s+(?=[A-Za-z]{2,})/gi;
+const PAREN_BOUNDARY_RE =
+  /(\(\s*\d+(?:[.,]\d+)?(?:\s*[A-Za-z]+)?\s*\)|\[\s*\d+(?:[.,]\d+)?(?:\s*[A-Za-z]+)?\s*\])\s+(?=[A-Za-z]{2,})/g;
+const STARTS_WITH_QTY_UNIT_RE = new RegExp(
+  `^(?:(?:x|×)\\s*\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})?\\b|\\d+(?:[.,]\\d+)?\\s*(?:x|×)\\s*(?:${UNIT_PATTERN})?\\b|\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})\\b|\\(\\s*\\d+(?:[.,]\\d+)?(?:\\s*[A-Za-z]+)?\\s*\\)|\\[\\s*\\d+(?:[.,]\\d+)?(?:\\s*[A-Za-z]+)?\\s*\\]|(?:qty|jml|jumlah)\\s*[:=]?\\s*\\d+)`,
+  'i'
+);
+
+const LEADING_QTY_WORD_RE = new RegExp(
+  `^(?:qty|jml|jumlah)\\s*[:=]?\\s*(\\d+(?:[.,]\\d+)?(?:\\s*(?:${UNIT_PATTERN}))?)\\s*[-–—:=]?\\s+(.+)$`,
+  'i'
+);
+const LEADING_X_UNIT_RE = new RegExp(
+  `^(?:(?:x|×)\\s*(\\d+(?:[.,]\\d+)?)|(\\d+(?:[.,]\\d+)?)\\s*(?:x|×))\\s+(${UNIT_PATTERN})\\s+(.+)$`,
+  'i'
+);
+const LEADING_UNIT_RE = new RegExp(
+  `^(\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN}))\\s*(?:[-–—:=]\\s*)?(.+)$`,
+  'i'
+);
+const TRAILING_X_UNIT_RE = new RegExp(
+  `^(.*?)\\s+(?:(?:x|×)\\s*(\\d+(?:[.,]\\d+)?)|(\\d+(?:[.,]\\d+)?)\\s*(?:x|×))\\s*(${UNIT_PATTERN})$`,
+  'i'
+);
+const TRAILING_UNIT_RE = new RegExp(
+  `^(.*?)\\s*[-–—]?\\s*(\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN}))$`,
+  'i'
+);
+
+const META_KEY_PATTERN =
+  '(tanggal|tgl|date|konsumen|customer|pemesan|klinik|apotek|toko|nama\\s+konsumen|nama\\s+pemesan|leader|dispen|dispensing|packaging|packing|qc|delivery|kurir|driver|catatan|note|notes|ket|keterangan)';
+const META_KEY_START_RE = new RegExp(`^\\s*${META_KEY_PATTERN}\\s*[:=]`, 'i');
+const META_PAIR_RE = new RegExp(
+  `\\b${META_KEY_PATTERN}\\s*(?:[:=]\\s*|(?<=tanggal|tgl|date)\\s+)(.+?)(?=\\s+(?:[|;]\\s*)?${META_KEY_PATTERN}\\s*(?:[:=]|\\s+\\d{1,2}[\\/.-]\\d{1,2}[\\/.-]\\d{2,4})|$)`,
+  'gi'
+);
+
 function normalizeSpaces(s: string): string {
   return s.replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
 }
@@ -254,11 +317,11 @@ function stripWaPrefixAndEmojis(line: string): string {
 function normalizeIndonesianNumberWords(line: string): string {
   // Replace compound words like "sebox" -> "1 box", "selusin" -> "1 lusin"
   let out = line.replace(
-    new RegExp(`\\b(${ID_NUM_WORD_PATTERN})\\b(?=\\s+(?:${UNIT_PATTERN})\\b)`, 'gi'),
+    ID_NUM_WORD_BEFORE_UNIT_RE,
     (m) => INDONESIAN_NUMBER_WORDS[m.toLowerCase()] ?? m
   );
   out = out.replace(
-    /\b(selusin|sekodi|sebox|sebuah|sebungkus|sebotol|sepack|sepaket|sestrip|sedus|seliter|sekilo)\b/gi,
+    ID_COMPOUND_NUM_RE,
     (m) => INDONESIAN_NUMBER_WORDS[m.toLowerCase()] ?? m
   );
   return out;
@@ -333,9 +396,7 @@ function normalizeQtyFormat(rawQty: string): string {
   if (!q) return '';
 
   // "x5 botol" or "5x botol" -> "5 botol"
-  const xUnit = q.match(
-    new RegExp(`^(?:(?:x|×)\\s*(\\d+(?:[.,]\\d+)?)|(\\d+(?:[.,]\\d+)?)\\s*(?:x|×))\\s*(${UNIT_PATTERN})$`, 'i')
-  );
+  const xUnit = q.match(X_UNIT_QTY_RE);
   if (xUnit) {
     const num = (xUnit[1] || xUnit[2]).replace(',', '.');
     return `${num} ${xUnit[3].toLowerCase()}`;
@@ -457,11 +518,7 @@ function splitMergedChunk(chunk: string): string[] {
   );
 
   // Protect "product, 2 box" (ONLY when followed by end-of-line or another separator, NOT "3x NextProduct" / "2 fls NextProduct")
-  const commaQtyGuardRe = new RegExp(
-    `,\\s*(?=(?:\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN}|x|×)|(?:x|×)\\s*\\d+(?:[.,]\\d+)?|\\b(?:qty|jml|jumlah)\\s*[:=]?\\s*\\d+)\\s*(?:$|[,;|•]))`,
-    'gi'
-  );
-  text = text.replace(commaQtyGuardRe, ' ');
+  text = text.replace(COMMA_QTY_GUARD_RE, ' ');
 
   // 1. Insert line breaks before embedded numbering like " 2. ", " 3) "
   text = text.replace(/\s+(?=\d{1,3}[.)]\s+[A-Za-z0-9])/g, '\n');
@@ -502,25 +559,6 @@ function splitMergedChunk(chunk: string): string[] {
     return '\n';
   });
 
-  // 5. Handle glued sequences where EVERY item has a TRAILING qty:
-  //    "Paracetamol 500mg 2 box Amoxicillin 500mg 3 strip"
-  const unitBoundaryRe = new RegExp(
-    `(\\b\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})\\b)\\s+(?=[A-Za-z]{2,})`,
-    'gi'
-  );
-  // 6. Handle glued sequences where EVERY item has a LEADING qty:
-  //    "2 box Paracetamol 500mg 3 strip Amoxicillin 500mg 1 botol Betadine 30ml"
-  const leadingGluedRe = new RegExp(
-    `([A-Za-z0-9%)]+)\\s+(?=\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})\\b\\s+[A-Za-z]{2,})`,
-    'gi'
-  );
-  // 7. Handle "x2" / "x 2" / "2x" glued boundaries (keep unit words attached!)
-  const unitWordRe = new RegExp(`^(?:${UNIT_PATTERN})\\b`, 'i');
-  const xBoundaryRe = /(\b(?:x|×)\s*\d+(?:[.,]\d+)?\b)\s+(?=[A-Za-z]{2,})/gi;
-  const reverseXBoundaryRe = /(\b\d+(?:[.,]\d+)?\s*(?:x|×)\b)\s+(?=[A-Za-z]{2,})/gi;
-  // 8. Handle "(2 box)" / "[3 pcs]" glued boundaries
-  const parenBoundaryRe = /(\(\s*\d+(?:[.,]\d+)?(?:\s*[A-Za-z]+)?\s*\)|\[\s*\d+(?:[.,]\d+)?(?:\s*[A-Za-z]+)?\s*\])\s+(?=[A-Za-z]{2,})/g;
-
   const firstPass = text
     .split(/\n+/)
     .map((s) =>
@@ -534,15 +572,12 @@ function splitMergedChunk(chunk: string): string[] {
   for (const part of firstPass) {
     // Decide whether this glued chunk uses LEADING qty ("2 box A 3 strip B")
     // or TRAILING qty ("A 2 box B 3 strip")
-    const startsWithQtyUnit = new RegExp(
-      `^(?:(?:x|×)\\s*\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})?\\b|\\d+(?:[.,]\\d+)?\\s*(?:x|×)\\s*(?:${UNIT_PATTERN})?\\b|\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN})\\b|\\(\\s*\\d+(?:[.,]\\d+)?(?:\\s*[A-Za-z]+)?\\s*\\)|\\[\\s*\\d+(?:[.,]\\d+)?(?:\\s*[A-Za-z]+)?\\s*\\]|(?:qty|jml|jumlah)\\s*[:=]?\\s*\\d+)`,
-      'i'
-    ).test(part);
+    const startsWithQtyUnit = STARTS_WITH_QTY_UNIT_RE.test(part);
 
     let afterUnitSplit = part;
     if (startsWithQtyUnit) {
       // Split right BEFORE each subsequent "<qty> <unit> <Product>"
-      afterUnitSplit = part.replace(leadingGluedRe, (m, prevToken, offset, str) => {
+      afterUnitSplit = part.replace(LEADING_GLUED_RE, (m, prevToken, offset, str) => {
         // Don't split if previous token is a stray separator or qty prefix
         if (/^(?:qty|jml|jumlah|isi|per|@|x|×)$/i.test(prevToken)) return m;
         const rest = str.slice(offset + m.length);
@@ -550,7 +585,7 @@ function splitMergedChunk(chunk: string): string[] {
         return `${prevToken}\n`;
       });
     } else {
-      afterUnitSplit = part.replace(unitBoundaryRe, (m, g1, offset, str) => {
+      afterUnitSplit = part.replace(UNIT_BOUNDARY_RE, (m, g1, offset, str) => {
         const rest = str.slice(offset + m.length);
         if (/^(?:isi|per|@|dari|untuk|yg|yang|no|exp|ed|batch|warna|ukuran|size|rasa|varian|dan)\b/i.test(rest)) {
           return m;
@@ -560,20 +595,20 @@ function splitMergedChunk(chunk: string): string[] {
     }
 
     afterUnitSplit = afterUnitSplit
-      .replace(xBoundaryRe, (m, g1, offset, str) => {
+      .replace(X_BOUNDARY_RE, (m, g1, offset, str) => {
         const rest = str.slice(offset + m.length);
-        if (unitWordRe.test(rest)) return m;
+        if (UNIT_WORD_START_RE.test(rest)) return m;
         // If string STARTS with "x2 Paracetamol", keep x2 attached to Paracetamol
         if (offset === 0) return m;
         return `${g1}\n`;
       })
-      .replace(reverseXBoundaryRe, (m, g1, offset, str) => {
+      .replace(REVERSE_X_BOUNDARY_RE, (m, g1, offset, str) => {
         const rest = str.slice(offset + m.length);
-        if (unitWordRe.test(rest)) return m;
+        if (UNIT_WORD_START_RE.test(rest)) return m;
         if (offset === 0) return m;
         return `${g1}\n`;
       })
-      .replace(parenBoundaryRe, (m, g1, offset) => {
+      .replace(PAREN_BOUNDARY_RE, (m, g1, offset) => {
         if (offset === 0) return m;
         return `${g1}\n`;
       });
@@ -622,12 +657,7 @@ function extractInlineQty(rawLine: string): QtyExtractionResult {
   }
 
   // L2: "qty 2 box Paracetamol" / "jumlah: 5 pcs Masker" / "jml 3 Betadine"
-  m = text.match(
-    new RegExp(
-      `^(?:qty|jml|jumlah)\\s*[:=]?\\s*(\\d+(?:[.,]\\d+)?(?:\\s*(?:${UNIT_PATTERN}))?)\\s*[-–—:=]?\\s+(.+)$`,
-      'i'
-    )
-  );
+  m = text.match(LEADING_QTY_WORD_RE);
   if (m && m[2].trim().length >= 2) {
     return {
       item: { name: m[2].trim(), qty: normalizeQtyFormat(m[1]) },
@@ -636,11 +666,7 @@ function extractInlineQty(rawLine: string): QtyExtractionResult {
   }
 
   // L3: "x5 botol Vitamin C" / "5x box Paracetamol"
-  const leadingXUnitRe = new RegExp(
-    `^(?:(?:x|×)\\s*(\\d+(?:[.,]\\d+)?)|(\\d+(?:[.,]\\d+)?)\\s*(?:x|×))\\s+(${UNIT_PATTERN})\\s+(.+)$`,
-    'i'
-  );
-  m = text.match(leadingXUnitRe);
+  m = text.match(LEADING_X_UNIT_RE);
   if (m && m[4].trim().length >= 2) {
     const qtyNum = m[1] || m[2];
     return {
@@ -650,11 +676,7 @@ function extractInlineQty(rawLine: string): QtyExtractionResult {
   }
 
   // L4: "2 box Paracetamol 500mg" / "3 strip - Amoxicillin 500mg"
-  const leadingUnitRe = new RegExp(
-    `^(\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN}))\\s*(?:[-–—:=]\\s*)?(.+)$`,
-    'i'
-  );
-  m = text.match(leadingUnitRe);
+  m = text.match(LEADING_UNIT_RE);
   if (m && m[2].trim().length >= 2) {
     return {
       item: { name: m[2].trim(), qty: normalizeQtyFormat(m[1]) },
@@ -720,11 +742,7 @@ function extractInlineQty(rawLine: string): QtyExtractionResult {
   }
 
   // T3: trailing "x5 botol" / "5x box"
-  const trailingXUnitRe = new RegExp(
-    `^(.*?)\\s+(?:(?:x|×)\\s*(\\d+(?:[.,]\\d+)?)|(\\d+(?:[.,]\\d+)?)\\s*(?:x|×))\\s*(${UNIT_PATTERN})$`,
-    'i'
-  );
-  m = text.match(trailingXUnitRe);
+  m = text.match(TRAILING_X_UNIT_RE);
   if (m && m[1].trim().length >= 2) {
     const qtyNum = m[2] || m[3];
     return {
@@ -737,11 +755,7 @@ function extractInlineQty(rawLine: string): QtyExtractionResult {
   }
 
   // T4: trailing "2 box" / "10 strip" / "1 botol"
-  const trailingUnitRe = new RegExp(
-    `^(.*?)\\s*[-–—]?\\s*(\\d+(?:[.,]\\d+)?\\s*(?:${UNIT_PATTERN}))$`,
-    'i'
-  );
-  m = text.match(trailingUnitRe);
+  m = text.match(TRAILING_UNIT_RE);
   if (m && m[1].trim().length >= 2) {
     return {
       item: {
@@ -803,13 +817,6 @@ export function parseMessyOrderInput(
   const normalizedRaw = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const rawLines = normalizedRaw.split('\n');
 
-  const metaKeyPattern =
-    '(tanggal|tgl|date|konsumen|customer|pemesan|klinik|apotek|toko|nama\\s+konsumen|nama\\s+pemesan|leader|dispen|dispensing|packaging|packing|qc|delivery|kurir|driver|catatan|note|notes|ket|keterangan)';
-  const metaPairRe = new RegExp(
-    `\\b${metaKeyPattern}\\s*(?:[:=]\\s*|(?<=tanggal|tgl|date)\\s+)(.+?)(?=\\s+(?:[|;]\\s*)?${metaKeyPattern}\\s*(?:[:=]|\\s+\\d{1,2}[\\/.-]\\d{1,2}[\\/.-]\\d{2,4})|$)`,
-    'gi'
-  );
-
   for (const originalLine of rawLines) {
     const stripped = stripWaPrefixAndEmojis(originalLine);
     if (!stripped) continue;
@@ -817,11 +824,12 @@ export function parseMessyOrderInput(
     // Detect one or multiple inline metadata headers on the same line
     let matchedAnyMeta = false;
     if (
-      new RegExp(`^\\s*${metaKeyPattern}\\s*[:=]`, 'i').test(stripped) ||
+      META_KEY_START_RE.test(stripped) ||
       /^(tanggal|tgl|date)\s+\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b/i.test(stripped) ||
       /^(tanggal|tgl|date)\s+\d{4}[\/.-]\d{1,2}[\/.-]\d{1,2}\b/i.test(stripped)
     ) {
-      const pairs = Array.from(stripped.matchAll(metaPairRe));
+      META_PAIR_RE.lastIndex = 0;
+      const pairs = Array.from(stripped.matchAll(META_PAIR_RE));
       for (const pair of pairs) {
         const key = pair[1].toLowerCase().replace(/\s+/g, ' ');
         const val = normalizeSpaces(pair[2]).replace(/[|;,]+$/, '').trim();

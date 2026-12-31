@@ -1,5 +1,10 @@
-import ExcelJS from 'exceljs';
-import type { OrderTextCaseMode, ParsedOrderResult } from './orderTextParser';
+import type { CellValue } from 'exceljs';
+import {
+  applyTextCase,
+  OrderTextCaseMode,
+  ParsedOrderItem,
+  ParsedOrderResult,
+} from './orderTextParser';
 
 export type OrderAttachmentKind = 'image' | 'pdf' | 'docx' | 'spreadsheet' | 'text' | 'audio';
 
@@ -26,8 +31,9 @@ export const ORDER_UPLOAD_ACCEPT =
 
 export const MAX_ORDER_ATTACHMENTS = 5;
 const MAX_SINGLE_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_IMAGE_EDGE_PX = 1400;
-const TARGET_MAX_IMAGE_BASE64_CHARS = 1_100_000; // ~825 KB decoded so proxy never rejects with 413
+const MAX_IMAGE_EDGE_PX = 1280;
+const FAST_PASSTHROUGH_IMAGE_BYTES = 350 * 1024;
+const TARGET_MAX_IMAGE_BASE64_CHARS = 900_000; // ~675 KB decoded for fast upload & OCR
 
 function createAttachmentId(): string {
   return `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -86,7 +92,7 @@ function detectAttachmentKind(file: File): OrderAttachmentKind | null {
   return null;
 }
 
-function formatExcelCellValue(value: ExcelJS.CellValue): string {
+function formatExcelCellValue(value: CellValue): string {
   if (value === null || value === undefined) return '';
   if (value instanceof Date) {
     const d = String(value.getDate()).padStart(2, '0');
@@ -108,7 +114,11 @@ function formatExcelCellValue(value: ExcelJS.CellValue): string {
 }
 
 async function extractSpreadsheetText(file: File): Promise<string> {
-  const buffer = await file.arrayBuffer();
+  const [buffer, excelModule] = await Promise.all([
+    file.arrayBuffer(),
+    import('exceljs'),
+  ]);
+  const ExcelJS = excelModule.default;
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
 
@@ -120,7 +130,7 @@ async function extractSpreadsheetText(file: File): Promise<string> {
       if (!Array.isArray(values)) return;
       const cells = values
         .slice(1)
-        .map((cell) => formatExcelCellValue(cell as ExcelJS.CellValue))
+        .map((cell) => formatExcelCellValue(cell as CellValue))
         .filter((cell) => cell.length > 0);
       if (cells.length > 0) {
         sheetRows.push(cells.join(' | '));
@@ -140,84 +150,113 @@ async function extractSpreadsheetText(file: File): Promise<string> {
 async function compressImageForOcr(
   file: File
 ): Promise<{ dataBase64: string; mimeType: string; previewUrl: string; sizeBytes: number }> {
-  const rawUrl = URL.createObjectURL(file);
+  const mimeLower = (file.type || '').toLowerCase();
+  const isHeic =
+    mimeLower.includes('heic') ||
+    mimeLower.includes('heif') ||
+    /\.(heic|heif)$/i.test(file.name);
+  if (isHeic) {
+    const buf = await file.arrayBuffer();
+    return {
+      dataBase64: arrayBufferToBase64(buf),
+      mimeType: mimeLower || 'image/heic',
+      previewUrl: '',
+      sizeBytes: buf.byteLength,
+    };
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  let fallbackImg: HTMLImageElement | null = null;
+  let rawObjectUrl: string | null = null;
+
   try {
-    // HEIC/HEIF often can't be decoded into HTMLImageElement on Chromium; send raw if needed
-    const mimeLower = (file.type || '').toLowerCase();
-    const isHeic = mimeLower.includes('heic') || mimeLower.includes('heif') || /\.(heic|heif)$/i.test(file.name);
-    if (isHeic) {
-      const buf = await file.arrayBuffer();
-      const b64 = arrayBufferToBase64(buf);
-      const safeMime = mimeLower || 'image/heic';
-      return {
-        dataBase64: b64,
-        mimeType: safeMime,
-        previewUrl: '',
-        sizeBytes: buf.byteLength,
-      };
+    let natWidth = 0;
+    let natHeight = 0;
+
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(file);
+        natWidth = bitmap.width;
+        natHeight = bitmap.height;
+      } catch {
+        bitmap = null;
+      }
     }
 
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Gambar tidak dapat dibaca.'));
-      el.src = rawUrl;
-    });
+    if (!bitmap) {
+      rawObjectUrl = URL.createObjectURL(file);
+      fallbackImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Gambar tidak dapat dibaca.'));
+        el.src = rawObjectUrl!;
+      });
+      natWidth = fallbackImg.naturalWidth;
+      natHeight = fallbackImg.naturalHeight;
+    }
 
-    const maxEdge = Math.max(img.naturalWidth, img.naturalHeight);
-    const shouldResize = maxEdge > MAX_IMAGE_EDGE_PX || file.size > 450 * 1024;
+    const maxEdge = Math.max(natWidth, natHeight);
+    const isDirectMime =
+      mimeLower === 'image/jpeg' || mimeLower === 'image/png' || mimeLower === 'image/webp';
 
-    if (!shouldResize && (mimeLower === 'image/jpeg' || mimeLower === 'image/png' || mimeLower === 'image/webp')) {
+    // Instant zero-reencode pass-through for small, crisp images
+    if (isDirectMime && maxEdge <= MAX_IMAGE_EDGE_PX && file.size <= FAST_PASSTHROUGH_IMAGE_BYTES) {
       const buf = await file.arrayBuffer();
-      const b64 = arrayBufferToBase64(buf);
+      const previewUrl = rawObjectUrl ?? URL.createObjectURL(file);
+      rawObjectUrl = null; // transferred ownership to previewUrl
       return {
-        dataBase64: b64,
+        dataBase64: arrayBufferToBase64(buf),
         mimeType: mimeLower,
-        previewUrl: `data:${mimeLower};base64,${b64}`,
+        previewUrl,
         sizeBytes: buf.byteLength,
       };
     }
 
     const attempts: Array<{ edge: number; quality: number }> = [
-      { edge: MAX_IMAGE_EDGE_PX, quality: 0.74 },
-      { edge: 1200, quality: 0.65 },
-      { edge: 1024, quality: 0.56 },
-      { edge: 860, quality: 0.48 },
+      { edge: MAX_IMAGE_EDGE_PX, quality: 0.72 },
+      { edge: 1080, quality: 0.62 },
+      { edge: 900, quality: 0.5 },
     ];
 
-    let chosenDataUrl = '';
+    const source: CanvasImageSource = bitmap ?? fallbackImg!;
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) throw new Error('Gagal menyiapkan gambar untuk dibaca.');
+
     let chosenBase64 = '';
     for (const attempt of attempts) {
       const scale = maxEdge > attempt.edge ? attempt.edge / maxEdge : 1;
-      const width = Math.max(1, Math.round(img.naturalWidth * scale));
-      const height = Math.max(1, Math.round(img.naturalHeight * scale));
-      const canvas = document.createElement('canvas');
+      const width = Math.max(1, Math.round(natWidth * scale));
+      const height = Math.max(1, Math.round(natHeight * scale));
       canvas.width = width;
       canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Gagal menyiapkan gambar untuk dibaca.');
 
-      // White background so transparent PNGs stay high-contrast for OCR
+      // White background keeps transparent PNGs high-contrast for OCR
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
+      ctx.drawImage(source, 0, 0, width, height);
 
-      chosenDataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
-      chosenBase64 = chosenDataUrl.split(',')[1] || '';
+      const dataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+      chosenBase64 = dataUrl.split(',')[1] || '';
       if (chosenBase64.length <= TARGET_MAX_IMAGE_BASE64_CHARS) {
         break;
       }
     }
 
+    // Use a lightweight blob URL for thumbnail preview instead of storing duplicate base64
+    const previewUrl = rawObjectUrl ?? URL.createObjectURL(file);
+    rawObjectUrl = null; // transferred ownership to previewUrl
     const estimatedBytes = Math.round((chosenBase64.length * 3) / 4);
+
     return {
       dataBase64: chosenBase64,
       mimeType: 'image/jpeg',
-      previewUrl: chosenDataUrl,
+      previewUrl,
       sizeBytes: estimatedBytes,
     };
   } finally {
-    URL.revokeObjectURL(rawUrl);
+    bitmap?.close();
+    if (rawObjectUrl) URL.revokeObjectURL(rawObjectUrl);
   }
 }
 
@@ -354,14 +393,115 @@ export async function prepareOrderAttachment(file: File): Promise<PreparedOrderA
   };
 }
 
+const MAX_CLIENT_CACHE_ENTRIES = 15;
+const smartParseCache = new Map<string, SmartOrderParseResponse>();
+
+function buildSmartParseCacheKey(
+  rawText: string,
+  attachments: PreparedOrderAttachment[]
+): string {
+  const parts: string[] = [String(rawText.length), rawText.trim()];
+  for (const att of attachments) {
+    const b64 = att.dataBase64 || '';
+    const txt = att.extractedText || '';
+    // Fingerprint using length + head/mid/tail slices so hashing stays O(1) even on large files
+    const b64Fp = b64
+      ? `${b64.length}:${b64.slice(0, 96)}:${b64.slice(Math.floor(b64.length / 2), Math.floor(b64.length / 2) + 48)}:${b64.slice(-96)}`
+      : '';
+    const txtFp = txt ? `${txt.length}:${txt.slice(0, 128)}:${txt.slice(-128)}` : '';
+    parts.push(`${att.name}|${att.mimeType}|${att.sizeBytes}|${b64Fp}|${txtFp}`);
+  }
+  return parts.join('||');
+}
+
+function mergeParsedDuplicateItems(
+  items: ParsedOrderItem[]
+): { items: ParsedOrderItem[]; mergedCount: number } {
+  const map = new Map<string, ParsedOrderItem>();
+  let mergedCount = 0;
+
+  for (const item of items) {
+    const key = item.name.toLowerCase().replace(/\s+/g, ' ');
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, { ...item });
+      continue;
+    }
+    mergedCount += 1;
+    if (!existing.qty) {
+      existing.qty = item.qty;
+    } else if (item.qty) {
+      const m1 = existing.qty.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+      const m2 = item.qty.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+      if (m1 && m2 && m1[2].trim().toLowerCase() === m2[2].trim().toLowerCase()) {
+        const sum =
+          parseFloat(m1[1].replace(',', '.')) + parseFloat(m2[1].replace(',', '.'));
+        const sumStr = Number.isInteger(sum)
+          ? String(sum)
+          : sum.toFixed(1).replace(/\.0$/, '');
+        const unitSuffix = m1[2].trim();
+        existing.qty = unitSuffix
+          ? unitSuffix.toLowerCase() === 'x'
+            ? `${sumStr}x`
+            : `${sumStr} ${unitSuffix}`
+          : sumStr;
+      } else {
+        existing.qty = `${existing.qty} + ${item.qty}`;
+      }
+    }
+  }
+  return { items: Array.from(map.values()), mergedCount };
+}
+
+function formatCachedSmartResponse(
+  base: SmartOrderParseResponse,
+  caseMode: OrderTextCaseMode,
+  mergeDuplicates: boolean
+): SmartOrderParseResponse {
+  let items = base.items.map((it) => ({
+    name: applyTextCase(it.name, caseMode),
+    qty: it.qty,
+  }));
+  let mergedCount = 0;
+  if (mergeDuplicates && items.length > 1) {
+    const merged = mergeParsedDuplicateItems(items);
+    items = merged.items;
+    mergedCount = merged.mergedCount;
+  }
+  const summaryParts = [`${items.length} produk (instan)`];
+  if (mergedCount > 0) summaryParts.push(`${mergedCount} duplikat digabung`);
+  return {
+    ...base,
+    items,
+    cleanedSummary: summaryParts.join(' · '),
+  };
+}
+
 export async function requestSmartOrderParse(payload: {
   rawText: string;
   attachments: PreparedOrderAttachment[];
   caseMode: OrderTextCaseMode;
   mergeDuplicates: boolean;
+  signal?: AbortSignal;
 }): Promise<SmartOrderParseResponse> {
+  const cacheKey = buildSmartParseCacheKey(payload.rawText, payload.attachments);
+  const cached = smartParseCache.get(cacheKey);
+  if (cached) {
+    // Refresh LRU order
+    smartParseCache.delete(cacheKey);
+    smartParseCache.set(cacheKey, cached);
+    return formatCachedSmartResponse(cached, payload.caseMode, payload.mergeDuplicates);
+  }
+
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 60000);
+  const onExternalAbort = () => controller.abort();
+  if (payload.signal) {
+    if (payload.signal.aborted) {
+      throw new DOMException('Request dibatalkan.', 'AbortError');
+    }
+    payload.signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
   let response: Response;
   try {
@@ -373,8 +513,8 @@ export async function requestSmartOrderParse(payload: {
       },
       body: JSON.stringify({
         rawText: payload.rawText,
-        caseMode: payload.caseMode,
-        mergeDuplicates: payload.mergeDuplicates,
+        caseMode: 'original',
+        mergeDuplicates: false,
         files: payload.attachments.map((att) => ({
           name: att.name,
           mimeType: att.mimeType,
@@ -385,6 +525,9 @@ export async function requestSmartOrderParse(payload: {
       signal: controller.signal,
     });
   } catch (err) {
+    if (payload.signal?.aborted) {
+      throw err;
+    }
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error(
         'Waktu analisa habis (terlalu lama). Coba perkecil ukuran file atau gunakan tombol Cepat (Lokal).'
@@ -395,6 +538,7 @@ export async function requestSmartOrderParse(payload: {
     );
   } finally {
     window.clearTimeout(timeoutId);
+    payload.signal?.removeEventListener('abort', onExternalAbort);
   }
 
   const rawBody = await response.text();
@@ -456,7 +600,7 @@ export async function requestSmartOrderParse(payload: {
     ? data.warnings.filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
     : [];
 
-  return {
+  const rawResult: SmartOrderParseResponse = {
     items,
     detectedMeta: {
       date: typeof metaObj.date === 'string' ? metaObj.date : undefined,
@@ -477,5 +621,25 @@ export async function requestSmartOrderParse(payload: {
       ? { transcript: data.transcript.trim() }
       : {}),
     engine: 'ai',
+  };
+
+  // Store strictly in browser memory (never server/DB) so repeated clicks/format switches are instant
+  if (smartParseCache.size >= MAX_CLIENT_CACHE_ENTRIES) {
+    const oldestKey = smartParseCache.keys().next().value;
+    if (oldestKey !== undefined) smartParseCache.delete(oldestKey);
+  }
+  smartParseCache.set(cacheKey, rawResult);
+
+  if (payload.caseMode === 'original' && !payload.mergeDuplicates) {
+    return rawResult;
+  }
+  const formatted = formatCachedSmartResponse(
+    rawResult,
+    payload.caseMode,
+    payload.mergeDuplicates
+  );
+  return {
+    ...formatted,
+    cleanedSummary: rawResult.cleanedSummary,
   };
 }

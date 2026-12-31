@@ -24,7 +24,7 @@ export interface CustomerOrderSheetProps {
  * - LEADER | DISPEN | PACKAGING | QC | DELIVERY steel-blue band
  * - no | PRODUK | QTY / check-box table
  */
-export const CustomerOrderSheet: React.FC<CustomerOrderSheetProps> = ({
+export const CustomerOrderSheet: React.FC<CustomerOrderSheetProps> = React.memo(({
   date,
   consumer,
   leader,
@@ -206,4 +206,5 @@ export const CustomerOrderSheet: React.FC<CustomerOrderSheetProps> = ({
       )}
     </div>
   );
-};
+});
+CustomerOrderSheet.displayName = 'CustomerOrderSheet';

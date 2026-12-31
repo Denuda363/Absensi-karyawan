@@ -213,6 +213,26 @@ export function detectDuplicateSavedOrders(
   };
 }
 
+export interface SavedOrderDupSignature {
+  order: CustomerOrderRecord;
+  dateKey: string;
+  consumerKey: string;
+  itemsSig: string;
+  namesSig: string;
+}
+
+export function buildSavedOrdersDupIndex(
+  orders: CustomerOrderRecord[]
+): SavedOrderDupSignature[] {
+  return orders.map((order) => ({
+    order,
+    dateKey: (order.date || '').trim(),
+    consumerKey: normalizeCompareKey(order.consumer),
+    itemsSig: buildItemsSignature(order.items),
+    namesSig: buildItemsNamesOnlySignature(order.items),
+  }));
+}
+
 export function checkDraftDuplicateAgainstSaved(
   draft: {
     id: string | null;
@@ -220,7 +240,8 @@ export function checkDraftDuplicateAgainstSaved(
     consumer: string;
     items: CustomerOrderItem[];
   },
-  savedOrders: CustomerOrderRecord[]
+  savedOrders: CustomerOrderRecord[],
+  precomputedIndex?: SavedOrderDupSignature[]
 ): DraftDuplicateMatch | null {
   const draftDate = (draft.date || '').trim();
   const draftConsumer = normalizeCompareKey(draft.consumer);
@@ -231,20 +252,20 @@ export function checkDraftDuplicateAgainstSaved(
   const draftNamesSig = buildItemsNamesOnlySignature(draftItems);
 
   let fallbackSameConsumerDate: CustomerOrderRecord | null = null;
+  const entries = precomputedIndex ?? buildSavedOrdersDupIndex(savedOrders);
 
-  for (const ord of savedOrders) {
+  for (const entry of entries) {
+    const ord = entry.order;
     if (draft.id && ord.id === draft.id) continue;
-    if ((ord.date || '').trim() !== draftDate) continue;
+    if (entry.dateKey !== draftDate) continue;
 
-    const ordConsumer = normalizeCompareKey(ord.consumer);
-    const ordItemsSig = buildItemsSignature(ord.items);
-    const ordNamesSig = buildItemsNamesOnlySignature(ord.items);
-
-    const sameConsumer = draftConsumer.length > 0 && draftConsumer === ordConsumer;
+    const sameConsumer = draftConsumer.length > 0 && draftConsumer === entry.consumerKey;
     const sameItemsExact =
-      draftItemsSig.length > 0 && draftItemsSig === ordItemsSig && draftConsumer === ordConsumer;
+      draftItemsSig.length > 0 &&
+      draftItemsSig === entry.itemsSig &&
+      draftConsumer === entry.consumerKey;
     const sameNamesExact =
-      draftNamesSig.length > 0 && draftNamesSig === ordNamesSig && sameConsumer;
+      draftNamesSig.length > 0 && draftNamesSig === entry.namesSig && sameConsumer;
 
     if (sameItemsExact || sameNamesExact) {
       return { level: 'exact', matchedOrder: ord };
