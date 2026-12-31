@@ -125,6 +125,41 @@ function checkRateLimit(clientKey: string): boolean {
   return true;
 }
 
+function detectImageMimeFromMagic(buffer: Buffer): string | null {
+  if (buffer.length < 4) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+  if (buffer.subarray(0, 4).toString('ascii') === 'GIF8') {
+    return 'image/gif';
+  }
+  if (
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  if (buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+    if (brand === 'heic' || brand === 'heix' || brand === 'hevc' || brand === 'hevx') {
+      return 'image/heic';
+    }
+    if (brand === 'heif' || brand === 'mif1' || brand === 'msf1') {
+      return 'image/heif';
+    }
+  }
+  return null;
+}
+
 function hasValidMagicBytes(buffer: Buffer, mimeType: string): boolean {
   if (buffer.length < 4) return false;
   if (mimeType === 'image/jpeg' || mimeType === 'image/jpg') {
@@ -409,10 +444,10 @@ function applyTextCase(text: string, mode: OrderTextCaseMode): string {
   return clean;
 }
 
-function mergeDuplicateItems(
-  items: Array<{ name: string; qty: string }>
-): { items: Array<{ name: string; qty: string }>; mergedCount: number } {
-  const map = new Map<string, { name: string; qty: string }>();
+function mergeDuplicateItems<
+  T extends { name: string; qty: string; needsCheck?: boolean; checkReason?: string }
+>(items: T[]): { items: T[]; mergedCount: number } {
+  const map = new Map<string, T>();
   let mergedCount = 0;
 
   for (const item of items) {
@@ -423,6 +458,18 @@ function mergeDuplicateItems(
       continue;
     }
     mergedCount += 1;
+    if (item.needsCheck) {
+      existing.needsCheck = true;
+      if (item.checkReason && !existing.checkReason) {
+        existing.checkReason = item.checkReason;
+      } else if (
+        item.checkReason &&
+        existing.checkReason &&
+        !existing.checkReason.includes(item.checkReason)
+      ) {
+        existing.checkReason = `${existing.checkReason}; ${item.checkReason}`;
+      }
+    }
     if (!existing.qty) {
       existing.qty = item.qty;
     } else if (item.qty) {
@@ -675,15 +722,22 @@ export async function smartParseOrderRequestHandler(
 
       if (ALLOWED_IMAGE_MIMES.has(normalizedMime)) {
         const magicPrefix = decodeBase64MagicPrefix(cleanedB64, 32);
-        if (!hasValidMagicBytes(magicPrefix, normalizedMime)) {
+        const detectedMime = detectImageMimeFromMagic(magicPrefix);
+        if (!detectedMime && !hasValidMagicBytes(magicPrefix, normalizedMime)) {
           res.status(400).json({
             error: `Format gambar "${fileName}" tidak dikenali atau rusak.`,
           });
           return;
         }
+        const resolvedMime =
+          detectedMime && ALLOWED_IMAGE_MIMES.has(detectedMime)
+            ? detectedMime
+            : normalizedMime === 'image/jpg'
+              ? 'image/jpeg'
+              : normalizedMime;
         contentBlocks.push({
           type: 'image',
-          mime_type: normalizedMime,
+          mime_type: resolvedMime,
           data: cleanedB64,
         });
         processedFileCount += 1;

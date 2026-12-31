@@ -65,6 +65,7 @@ import {
   detectDuplicateItemsInList,
   detectDuplicateSavedOrders,
   mergeDuplicateOrderItems,
+  normalizeCompareKey,
 } from '../utils/orderDuplicateDetector';
 import { CustomerOrderSheet } from './CustomerOrderSheet';
 
@@ -143,6 +144,8 @@ export const CustomerOrdersView: React.FC = () => {
   const smartParseAbortRef = useRef<AbortController | null>(null);
   const attachmentsRef = useRef<PreparedOrderAttachment[]>([]);
   attachmentsRef.current = attachments;
+  const itemsRef = useRef<CustomerOrderItem[]>([]);
+  itemsRef.current = items;
 
   // Status feedback
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -157,10 +160,29 @@ export const CustomerOrdersView: React.FC = () => {
   const [printQueueOrders, setPrintQueueOrders] = useState<CustomerOrderRecord[] | null>(null);
   const printResetTimerRef = useRef<number | null>(null);
 
-  // Persist helper
-  const persistOrders = (nextOrders: CustomerOrderRecord[]) => {
+  // Close image zoom modal on Escape
+  useEffect(() => {
+    if (!previewImageAtt) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewImageAtt(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewImageAtt]);
+
+  // Persist helper (returns false when localStorage fails e.g. quota exceeded)
+  const persistOrders = (nextOrders: CustomerOrderRecord[]): boolean => {
+    const ok = saveLocalCustomerOrders(nextOrders);
+    if (!ok) {
+      setErrorNotice(
+        'Gagal menyimpan ke penyimpanan lokal browser (ruang penyimpanan penuh atau diblokir).'
+      );
+      return false;
+    }
     setSavedOrders(nextOrders);
-    saveLocalCustomerOrders(nextOrders);
+    return true;
   };
 
   const showTempNotice = (msg: string) => {
@@ -238,13 +260,14 @@ export const CustomerOrdersView: React.FC = () => {
   };
 
   const handleTidyAndApply = (sourceText?: string) => {
-    const spreadsheetTexts = attachments
+    const currentAttachments = attachmentsRef.current;
+    const spreadsheetTexts = currentAttachments
       .filter((a) => a.extractedText)
       .map((a) => a.extractedText || '')
       .join('\n');
     const text = (sourceText ?? [rawInput, spreadsheetTexts].filter(Boolean).join('\n')).trim();
     if (!text) {
-      if (attachments.length > 0) {
+      if (currentAttachments.length > 0) {
         void handleSmartAiParse();
         return;
       }
@@ -264,7 +287,7 @@ export const CustomerOrdersView: React.FC = () => {
       qty: parsed.qty,
     }));
 
-    if (appendMode && items.length > 0 && !sourceText) {
+    if (appendMode && itemsRef.current.length > 0 && !sourceText) {
       setAutoParse(false);
       setItems((prev) => [...prev, ...newRows]);
     } else {
@@ -277,7 +300,7 @@ export const CustomerOrdersView: React.FC = () => {
     overrideAttachments?: PreparedOrderAttachment[],
     overrideOptions?: { visionMode?: OrderVisionMode; extractScope?: OrderExtractScope }
   ) => {
-    const activeAttachments = overrideAttachments ?? attachments;
+    const activeAttachments = overrideAttachments ?? attachmentsRef.current;
     const activeVisionMode = overrideOptions?.visionMode ?? visionMode;
     const activeExtractScope = overrideOptions?.extractScope ?? extractScope;
     if (!rawInput.trim() && activeAttachments.length === 0) {
@@ -326,7 +349,7 @@ export const CustomerOrdersView: React.FC = () => {
         };
       });
 
-      if (appendMode && items.length > 0) {
+      if (appendMode && itemsRef.current.length > 0) {
         setItems((prev) => [...prev, ...newRows]);
         setFlaggedItemReasons((prev) => {
           const merged = new Map(prev);
@@ -360,7 +383,7 @@ export const CustomerOrdersView: React.FC = () => {
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    const remainingSlots = MAX_ORDER_ATTACHMENTS - attachments.length;
+    const remainingSlots = MAX_ORDER_ATTACHMENTS - attachmentsRef.current.length;
     if (remainingSlots <= 0) {
       setErrorNotice(`Maksimal ${MAX_ORDER_ATTACHMENTS} file per analisa.`);
       return;
@@ -388,34 +411,57 @@ export const CustomerOrdersView: React.FC = () => {
       }
     });
 
-    if (errors.length > 0) {
-      setErrorNotice(errors.join(' '));
-    }
-    if (files.length > remainingSlots) {
-      setErrorNotice(
-        `Hanya ${remainingSlots} file pertama yang ditambahkan (maks. ${MAX_ORDER_ATTACHMENTS} file).`
-      );
+    const limitNotice =
+      files.length > remainingSlots
+        ? `Hanya ${remainingSlots} file pertama yang ditambahkan (maks. ${MAX_ORDER_ATTACHMENTS} file).`
+        : null;
+    const noticeParts = [...errors, ...(limitNotice ? [limitNotice] : [])];
+    if (noticeParts.length > 0) {
+      setErrorNotice(noticeParts.join(' '));
     }
 
     if (prepared.length > 0) {
-      const nextAttachments = [...attachments, ...prepared];
-      setAttachments(nextAttachments);
-      // Automatically run intelligent AI extraction on newly uploaded files
-      void handleSmartAiParse(nextAttachments);
+      const latestAttachments = attachmentsRef.current;
+      const availableAfterAwait = Math.max(0, MAX_ORDER_ATTACHMENTS - latestAttachments.length);
+      const accepted = prepared.slice(0, availableAfterAwait);
+      const dropped = prepared.slice(availableAfterAwait);
+      if (dropped.length > 0) {
+        revokeAttachmentUrls(dropped);
+      }
+      if (accepted.length > 0) {
+        const nextAttachments = [...latestAttachments, ...accepted];
+        setAttachments(nextAttachments);
+        // Automatically run intelligent AI extraction on newly uploaded files
+        void handleSmartAiParse(nextAttachments);
+      }
     }
   };
 
   const handleRotateAttachment = async (id: string) => {
-    const target = attachments.find((a) => a.id === id);
+    const target = attachmentsRef.current.find((a) => a.id === id);
     if (!target || target.kind !== 'image') return;
     setRotatingAttId(id);
     setErrorNotice(null);
     try {
       const rotated = await rotateOrderImageAttachment(target, 90);
+      const latestAttachments = attachmentsRef.current;
+      if (!latestAttachments.some((a) => a.id === id)) {
+        revokeAttachmentUrls([rotated]);
+        return;
+      }
+      if (target.previewUrl) {
+        setPreviewImageAtt((prev) =>
+          prev && prev.url === target.previewUrl
+            ? rotated.previewUrl
+              ? { name: rotated.name, url: rotated.previewUrl }
+              : null
+            : prev
+        );
+      }
       if (target.previewUrl?.startsWith('blob:')) {
         URL.revokeObjectURL(target.previewUrl);
       }
-      const nextAttachments = attachments.map((a) => (a.id === id ? rotated : a));
+      const nextAttachments = latestAttachments.map((a) => (a.id === id ? rotated : a));
       setAttachments(nextAttachments);
       showTempNotice('Gambar diputar 90°. Membaca ulang dengan AI...');
       void handleSmartAiParse(nextAttachments);
@@ -441,6 +487,14 @@ export const CustomerOrdersView: React.FC = () => {
 
   const removeAttachment = (id: string) => {
     smartParseAbortRef.current?.abort();
+    smartParseAbortRef.current = null;
+    setIsSmartParsing(false);
+    const removedUrls = attachmentsRef.current
+      .filter((a) => a.id === id && a.previewUrl)
+      .map((a) => a.previewUrl);
+    if (removedUrls.length > 0) {
+      setPreviewImageAtt((prev) => (prev && removedUrls.includes(prev.url) ? null : prev));
+    }
     setAttachments((prev) => {
       const removed = prev.filter((a) => a.id === id);
       revokeAttachmentUrls(removed);
@@ -475,9 +529,15 @@ export const CustomerOrdersView: React.FC = () => {
   };
 
   const handleLoadSample = () => {
+    smartParseAbortRef.current?.abort();
+    smartParseAbortRef.current = null;
+    setIsSmartParsing(false);
     setAutoParse(false);
-    revokeAttachmentUrls(attachments);
+    revokeAttachmentUrls(attachmentsRef.current);
     setAttachments([]);
+    setDetectedDocType(null);
+    setFlaggedItemReasons(new Map());
+    setPreviewImageAtt(null);
     setParseWarnings([]);
     setVoiceTranscript(null);
     setErrorNotice(null);
@@ -613,7 +673,9 @@ export const CustomerOrdersView: React.FC = () => {
       nextOrders = [buildCurrentDraftRecord(), ...savedOrders];
     }
 
-    persistOrders(nextOrders);
+    if (!persistOrders(nextOrders)) {
+      return;
+    }
     const updatedHistory = recordPicHistoryFromOrder(
       {
         consumer: consumer.trim(),
@@ -637,7 +699,18 @@ export const CustomerOrdersView: React.FC = () => {
   };
 
   const handleEditSavedOrder = (order: CustomerOrderRecord) => {
+    smartParseAbortRef.current?.abort();
+    smartParseAbortRef.current = null;
+    setIsSmartParsing(false);
     setAutoParse(false);
+    revokeAttachmentUrls(attachmentsRef.current);
+    setAttachments([]);
+    setDetectedDocType(null);
+    setFlaggedItemReasons(new Map());
+    setPreviewImageAtt(null);
+    setParseWarnings([]);
+    setVoiceTranscript(null);
+    setErrorNotice(null);
     setEditingOrderId(order.id);
     setOrderDate(order.date || getTodayDateStr());
     setConsumer(order.consumer);
@@ -661,13 +734,18 @@ export const CustomerOrdersView: React.FC = () => {
       createdAt: now,
       updatedAt: now,
     };
-    persistOrders([copy, ...savedOrders]);
+    if (!persistOrders([copy, ...savedOrders])) {
+      return;
+    }
     showTempNotice(`Orderan "${order.consumer || 'Tanpa Nama'}" berhasil diduplikat.`);
   };
 
   const handleDeleteSavedOrder = (id: string) => {
     const nextOrders = savedOrders.filter((o) => o.id !== id);
-    persistOrders(nextOrders);
+    if (!persistOrders(nextOrders)) {
+      setConfirmDeleteId(null);
+      return;
+    }
     setSelectedPrintIds((prev) => {
       const next = new Set(prev);
       next.delete(id);
@@ -847,8 +925,34 @@ export const CustomerOrdersView: React.FC = () => {
 
   const handleMergeDuplicateRows = () => {
     setAutoParse(false);
-    const merged = mergeDuplicateOrderItems(items);
+    const prevItems = itemsRef.current;
+    const merged = mergeDuplicateOrderItems(prevItems);
     setItems(merged.items);
+    setFlaggedItemReasons((prevFlags) => {
+      if (prevFlags.size === 0) return prevFlags;
+      const reasonByKey = new Map<string, string[]>();
+      for (const item of prevItems) {
+        const reason = prevFlags.get(item.id);
+        if (!reason) continue;
+        const key = normalizeCompareKey(item.name);
+        if (!key) continue;
+        const list = reasonByKey.get(key) ?? [];
+        if (!list.includes(reason)) list.push(reason);
+        reasonByKey.set(key, list);
+      }
+      const nextFlags = new Map<string, string>();
+      for (const item of merged.items) {
+        const direct = prevFlags.get(item.id);
+        const key = normalizeCompareKey(item.name);
+        const aggregated = key ? reasonByKey.get(key) : undefined;
+        if (aggregated && aggregated.length > 0) {
+          nextFlags.set(item.id, aggregated.join('; '));
+        } else if (direct) {
+          nextFlags.set(item.id, direct);
+        }
+      }
+      return nextFlags;
+    });
     showTempNotice(
       merged.mergedCount > 0
         ? `${merged.mergedCount} produk yang sama berhasil digabung.`

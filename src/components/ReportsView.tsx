@@ -1959,6 +1959,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     companySubtitle: settings?.companySubtitle,
                     companyProfile: settings?.companyProfile,
                     mealAllowancePerDay: settings?.mealAllowancePerDay ?? 10000,
+                    matrixColors: settings?.matrixColors,
                   });
                   recordExportPrintActivity({
                     action: 'export_attendance_excel',

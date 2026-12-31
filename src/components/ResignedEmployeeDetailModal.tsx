@@ -337,10 +337,20 @@ export const ResignedEmployeeDetailModal: React.FC<ResignedEmployeeDetailModalPr
                 <div className="mt-0.5 font-mono text-sm font-bold text-emerald-800 tabular-nums">
                   Rp {summary.estimatedMealAllowance.toLocaleString('id-ID')}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                <div
+                  className={`text-[11px] mt-0.5 font-mono tabular-nums ${
+                    !employee.isTraining && summary.hasSpMealReduction
+                      ? 'text-rose-700 font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
                   {employee.isTraining
                     ? 'Masa Training (Rp 0/hr)'
-                    : `${summary.totalAttendedDays} hr × Rp ${summary.mealAllowanceRate.toLocaleString('id-ID')}`}
+                    : `${summary.totalAttendedDays} hr × Rp ${summary.mealAllowanceRate.toLocaleString('id-ID')}${
+                        summary.hasSpMealReduction
+                          ? ` · ${summary.spLevelApplied || 'SP'} (-50%)`
+                          : ''
+                      }`}
                 </div>
               </div>
               <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
