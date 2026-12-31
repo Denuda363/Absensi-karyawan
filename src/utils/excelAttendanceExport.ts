@@ -9,6 +9,8 @@ import {
   formatOffDaysSummary,
   getDayNameIndonesian,
   getDaysInMonth,
+  getEmployeeMealAllowanceRate,
+  getEmployeeSpForPeriod,
   getEmployeeWeeklyShiftSummary,
   getMonthEffectiveWorkDays,
   getMonthMetadata,
@@ -21,6 +23,7 @@ import {
   resolveEmployeeDefaultShiftForDate,
   ShiftConfig,
   statusToMatrixCode,
+  WarningLetter,
 } from '../types';
 import { sanitizeProofPhotoDataUrl } from './imageCompression';
 
@@ -106,6 +109,7 @@ export async function exportAttendanceMatrixToExcel(params: {
   employees: Employee[];
   attendanceRecords: AttendanceRecord[];
   lateSettlements?: LateSettlement[];
+  warningLetters?: WarningLetter[];
   shifts?: ShiftConfig[];
   yearMonth: string;
   departmentFilter?: string;
@@ -119,6 +123,7 @@ export async function exportAttendanceMatrixToExcel(params: {
     employees,
     attendanceRecords,
     lateSettlements = [],
+    warningLetters = [],
     shifts = [],
     yearMonth,
     departmentFilter,
@@ -161,6 +166,17 @@ export async function exportAttendanceMatrixToExcel(params: {
   for (const r of attendanceRecords) {
     if (r.date.startsWith(yearMonth)) {
       recMap.set(`${r.employeeId}__${r.date}`, r);
+    }
+  }
+
+  const empSpMap = new Map<
+    string,
+    Pick<WarningLetter, 'employeeId' | 'level' | 'letterDate' | 'createdAt'>
+  >();
+  for (const emp of sortedEmployees) {
+    const sp = getEmployeeSpForPeriod(emp.id, warningLetters, yearMonth);
+    if (sp) {
+      empSpMap.set(emp.id, sp);
     }
   }
 
@@ -807,7 +823,11 @@ export async function exportAttendanceMatrixToExcel(params: {
         return rec && statusToMatrixCode(rec.status) === 'H' ? acc + 1 : acc;
       }, 0);
       const isTrainingEmp = Boolean(emp.isTraining);
-      const empMealRate = isTrainingEmp ? 0 : mealAllowancePerDay;
+      const activeSp = empSpMap.get(emp.id);
+      const hasSpReduction = !isTrainingEmp && Boolean(activeSp);
+      const empMealRate = getEmployeeMealAllowanceRate(emp, mealAllowancePerDay, {
+        hasSp: hasSpReduction,
+      });
       const empMealTotal = empHCount * empMealRate;
       sheet1GrandMealTotal += empMealTotal;
 
@@ -822,7 +842,11 @@ export async function exportAttendanceMatrixToExcel(params: {
       cId.border = LIGHT_BORDER;
 
       const cName = ws.getCell(mr, 7);
-      cName.value = isTrainingEmp ? `${emp.name} (Training)` : emp.name;
+      cName.value = isTrainingEmp
+        ? `${emp.name} (Training)`
+        : hasSpReduction && activeSp
+          ? `${emp.name} (${activeSp.level} -50%)`
+          : emp.name;
       cName.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
       cName.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cName.alignment = { horizontal: 'left', vertical: 'middle' };
@@ -830,8 +854,20 @@ export async function exportAttendanceMatrixToExcel(params: {
 
       ws.mergeCells(`H${mr}:${colLetter(DAY_START_COL + 3)}${mr}`);
       const cDiv = ws.getCell(mr, 8);
-      cDiv.value = `${emp.department} · ${emp.position}${isTrainingEmp ? ' (Masa Training - Belum Dapat Uang Makan)' : ''}`;
-      cDiv.font = { name: 'Calibri', size: 10, color: { argb: isTrainingEmp ? 'FFB45309' : 'FF334155' } };
+      cDiv.value = `${emp.department} · ${emp.position}${
+        isTrainingEmp
+          ? ' (Masa Training - Belum Dapat Uang Makan)'
+          : hasSpReduction && activeSp
+            ? ` (Potongan ${activeSp.level} -50% Uang Makan)`
+            : ''
+      }`;
+      cDiv.font = {
+        name: 'Calibri',
+        size: 10,
+        color: {
+          argb: isTrainingEmp ? 'FFB45309' : hasSpReduction ? 'FFBE123C' : 'FF334155',
+        },
+      };
       cDiv.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cDiv.alignment = { horizontal: 'left', vertical: 'middle' };
       applyBorderToRange(ws, mr, 8, mr, DAY_START_COL + 3, LIGHT_BORDER);
@@ -849,7 +885,13 @@ export async function exportAttendanceMatrixToExcel(params: {
       const cRate = ws.getCell(mr, mealRateCol);
       cRate.value = empMealRate;
       cRate.numFmt = '"Rp "#,##0';
-      cRate.font = { name: 'Calibri', size: 10, color: { argb: isTrainingEmp ? 'FFB45309' : 'FF334155' } };
+      cRate.font = {
+        name: 'Calibri',
+        size: 10,
+        color: {
+          argb: isTrainingEmp ? 'FFB45309' : hasSpReduction ? 'FFBE123C' : 'FF334155',
+        },
+      };
       cRate.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cRate.alignment = { horizontal: 'right', vertical: 'middle' };
       applyBorderToRange(ws, mr, mealRateCol, mr, mealTotalStartCol - 1, LIGHT_BORDER);
@@ -861,7 +903,14 @@ export async function exportAttendanceMatrixToExcel(params: {
         result: empMealTotal,
       };
       cTotal.numFmt = '"Rp "#,##0';
-      cTotal.font = { name: 'Calibri', size: 10, bold: true, color: { argb: isTrainingEmp ? 'FF64748B' : 'FF065F46' } };
+      cTotal.font = {
+        name: 'Calibri',
+        size: 10,
+        bold: true,
+        color: {
+          argb: isTrainingEmp ? 'FF64748B' : hasSpReduction ? 'FFBE123C' : 'FF065F46',
+        },
+      };
       cTotal.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rowBg } };
       cTotal.alignment = { horizontal: 'right', vertical: 'middle' };
       applyBorderToRange(ws, mr, mealTotalStartCol, mr, mealEndCol, LIGHT_BORDER);
@@ -1163,7 +1212,11 @@ export async function exportAttendanceMatrixToExcel(params: {
       );
 
       const isTrainingEmp = Boolean(item.emp.isTraining);
-      const empMealRate = isTrainingEmp ? 0 : mealAllowancePerDay;
+      const activeSp = empSpMap.get(item.emp.id);
+      const hasSpReduction = !isTrainingEmp && Boolean(activeSp);
+      const empMealRate = getEmployeeMealAllowanceRate(item.emp, mealAllowancePerDay, {
+        hasSp: hasSpReduction,
+      });
       const empMealTotal = item.attendedTotal * empMealRate;
 
       sumTotalWorkDays += item.effectiveWorkDays;
@@ -1185,7 +1238,11 @@ export async function exportAttendanceMatrixToExcel(params: {
       const values: (string | number | { formula: string; result: number })[] = [
         idx + 1,
         item.emp.employeeCode,
-        isTrainingEmp ? `${item.emp.name} (Training)` : item.emp.name,
+        isTrainingEmp
+          ? `${item.emp.name} (Training)`
+          : hasSpReduction && activeSp
+            ? `${item.emp.name} (${activeSp.level} -50%)`
+            : item.emp.name,
         item.emp.department,
         item.shiftLabel,
         item.offLabel,
@@ -1228,10 +1285,14 @@ export async function exportAttendanceMatrixToExcel(params: {
               cIdx === 19
                 ? isTrainingEmp
                   ? 'FF64748B'
-                  : 'FF065F46'
+                  : hasSpReduction
+                    ? 'FFBE123C'
+                    : 'FF065F46'
                 : cIdx === 18 && isTrainingEmp
                   ? 'FFB45309'
-                  : 'FF0F172A',
+                  : cIdx === 18 && hasSpReduction
+                    ? 'FFBE123C'
+                    : 'FF0F172A',
           },
         };
         cell.alignment = {

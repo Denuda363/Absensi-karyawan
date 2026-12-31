@@ -6,11 +6,13 @@ import {
   calculateLatenessMinutes,
   Employee,
   getEmployeeMealAllowanceRate,
+  getEmployeeSpForPeriod,
   isEmployeeShiftAssigned,
   LateSettlement,
   resolveAttendanceShift,
   resolveEmployeeDefaultShiftForDate,
   WarningLetter,
+  WarningLetterLevel,
 } from '../types';
 import { sanitizeProofPhotoDataUrl } from './imageCompression';
 
@@ -53,6 +55,8 @@ export interface ResignedEmployeeAttendanceSummary {
   settledDeductionAmount: number;
   remainingLateMinutes: number;
   mealAllowanceRate: number;
+  hasSpMealReduction: boolean;
+  spLevelApplied?: WarningLetterLevel;
   estimatedMealAllowance: number;
   warningLetters: WarningLetter[];
   dailyDetails: ResignedDailyRecordDetail[];
@@ -224,16 +228,6 @@ export function buildResignedEmployeeSummary(params: {
     totalShortageMinutes - (settledWorkMinutes + settledSalaryMinutes)
   );
 
-  const defaultMealRate = Math.max(
-    0,
-    Math.round(Number(settings?.mealAllowancePerDay ?? 10000))
-  );
-  const mealAllowanceRate = getEmployeeMealAllowanceRate(
-    employee,
-    defaultMealRate
-  );
-  const estimatedMealAllowance = totalAttendedDays * mealAllowanceRate;
-
   const empWarnings = warningLetters
     .filter((w) => w.employeeId === employee.id)
     .sort((a, b) =>
@@ -241,6 +235,52 @@ export function buildResignedEmployeeSummary(params: {
         a.letterDate || a.createdAt || ''
       )
     );
+
+  const defaultMealRate = Math.max(
+    0,
+    Math.round(Number(settings?.mealAllowancePerDay ?? 10000))
+  );
+  const periodSp =
+    periodFilter === 'all'
+      ? null
+      : getEmployeeSpForPeriod(employee.id, empWarnings, periodFilter);
+  const anySpInScopedMonths =
+    periodFilter === 'all'
+      ? empWarnings.find((w) => {
+          const ym = (w.letterDate || w.createdAt || '').slice(0, 7);
+          return (
+            Boolean(getEmployeeSpForPeriod(employee.id, [w], ym || undefined)) &&
+            scopedRecords.some((r) => r.date.startsWith(ym))
+          );
+        }) ?? null
+      : periodSp;
+
+  let estimatedMealAllowance = 0;
+  if (!employee.isTraining) {
+    for (const rec of scopedRecords) {
+      if (
+        rec.status !== 'hadir' &&
+        rec.status !== 'izin_terlambat' &&
+        rec.status !== 'terlambat' &&
+        rec.status !== 'pulang_cepat'
+      ) {
+        continue;
+      }
+      const recYm = rec.date.slice(0, 7);
+      const hasSpThisMonth = Boolean(
+        getEmployeeSpForPeriod(employee.id, empWarnings, recYm)
+      );
+      estimatedMealAllowance += getEmployeeMealAllowanceRate(employee, defaultMealRate, {
+        hasSp: hasSpThisMonth,
+      });
+    }
+  }
+
+  const mealAllowanceRate = getEmployeeMealAllowanceRate(employee, defaultMealRate, {
+    hasSp: Boolean(periodSp),
+  });
+  const hasSpMealReduction = !employee.isTraining && Boolean(anySpInScopedMonths);
+  const spLevelApplied = hasSpMealReduction ? anySpInScopedMonths?.level : undefined;
 
   return {
     employee,
@@ -275,6 +315,8 @@ export function buildResignedEmployeeSummary(params: {
     settledDeductionAmount,
     remainingLateMinutes,
     mealAllowanceRate,
+    hasSpMealReduction,
+    ...(spLevelApplied ? { spLevelApplied } : {}),
     estimatedMealAllowance,
     warningLetters: empWarnings,
     dailyDetails,

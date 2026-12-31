@@ -3,10 +3,12 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  Camera,
   Check,
   ClipboardCopy,
   Copy,
   Download,
+  Eye,
   FileSpreadsheet,
   FileText,
   HardDrive,
@@ -17,7 +19,9 @@ import {
   Plus,
   Printer,
   RotateCcw,
+  RotateCw,
   Save,
+  ScanText,
   Search,
   Sparkles,
   Trash2,
@@ -47,9 +51,13 @@ import {
   formatFileSize,
   MAX_ORDER_ATTACHMENTS,
   ORDER_UPLOAD_ACCEPT,
+  OrderDocumentType,
+  OrderExtractScope,
+  OrderVisionMode,
   prepareOrderAttachment,
   PreparedOrderAttachment,
   requestSmartOrderParse,
+  rotateOrderImageAttachment,
 } from '../utils/orderFileExtractor';
 import {
   buildSavedOrdersDupIndex,
@@ -59,6 +67,17 @@ import {
   mergeDuplicateOrderItems,
 } from '../utils/orderDuplicateDetector';
 import { CustomerOrderSheet } from './CustomerOrderSheet';
+
+const DOCUMENT_TYPE_LABELS: Record<OrderDocumentType, string> = {
+  'foto-tabel': 'Foto Tabel / Excel',
+  'tulisan-tangan': 'Tulisan Tangan',
+  'chat-wa': 'Screenshot Chat WA',
+  'nota-faktur': 'Nota / Faktur',
+  pdf: 'Dokumen PDF',
+  suara: 'Voice Note',
+  teks: 'Teks Orderan',
+  campuran: 'Multi Lampiran',
+};
 
 type PrintPaperMode = 'a4' | 'a4-2up' | 'a5';
 
@@ -104,11 +123,23 @@ export const CustomerOrdersView: React.FC = () => {
   const [attachments, setAttachments] = useState<PreparedOrderAttachment[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
   const [isSmartParsing, setIsSmartParsing] = useState<boolean>(false);
+  const [visionMode, setVisionMode] = useState<OrderVisionMode>('fast');
+  const [extractScope, setExtractScope] = useState<OrderExtractScope>('full');
+  const [detectedDocType, setDetectedDocType] = useState<OrderDocumentType | null>(null);
+  const [flaggedItemReasons, setFlaggedItemReasons] = useState<Map<string, string>>(
+    () => new Map()
+  );
+  const [previewImageAtt, setPreviewImageAtt] = useState<{
+    name: string;
+    url: string;
+  } | null>(null);
+  const [rotatingAttId, setRotatingAttId] = useState<string | null>(null);
   const [appendMode, setAppendMode] = useState<boolean>(false);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const smartParseAbortRef = useRef<AbortController | null>(null);
   const attachmentsRef = useRef<PreparedOrderAttachment[]>([]);
   attachmentsRef.current = attachments;
@@ -222,6 +253,8 @@ export const CustomerOrdersView: React.FC = () => {
     }
     setErrorNotice(null);
     setParseWarnings([]);
+    setDetectedDocType(null);
+    setFlaggedItemReasons(new Map());
     const result = parseMessyOrderInput(text, { caseMode, mergeDuplicates });
     applyDetectedMeta(result.detectedMeta);
 
@@ -240,8 +273,13 @@ export const CustomerOrdersView: React.FC = () => {
     showTempNotice(result.cleanedSummary);
   };
 
-  const handleSmartAiParse = async (overrideAttachments?: PreparedOrderAttachment[]) => {
+  const handleSmartAiParse = async (
+    overrideAttachments?: PreparedOrderAttachment[],
+    overrideOptions?: { visionMode?: OrderVisionMode; extractScope?: OrderExtractScope }
+  ) => {
     const activeAttachments = overrideAttachments ?? attachments;
+    const activeVisionMode = overrideOptions?.visionMode ?? visionMode;
+    const activeExtractScope = overrideOptions?.extractScope ?? extractScope;
     if (!rawInput.trim() && activeAttachments.length === 0) {
       setErrorNotice('Tempel teks orderan atau unggah foto/PDF/dokumen/voice note terlebih dahulu.');
       return;
@@ -261,21 +299,45 @@ export const CustomerOrdersView: React.FC = () => {
         attachments: activeAttachments,
         caseMode,
         mergeDuplicates,
+        visionMode: activeVisionMode,
+        extractScope: activeExtractScope,
         signal: requestController.signal,
       });
 
       if (requestController.signal.aborted) return;
 
       setAutoParse(false);
-      applyDetectedMeta(result.detectedMeta);
+      if (activeExtractScope === 'full') {
+        applyDetectedMeta(result.detectedMeta);
+      } else if (result.detectedMeta.notes) {
+        setNotes((prev) => (prev.trim() ? prev : result.detectedMeta.notes || ''));
+      }
 
-      const newRows = result.items.map((parsed) => ({
-        id: createOrderItemId(),
-        name: parsed.name,
-        qty: parsed.qty,
-      }));
+      const nextFlagMap = new Map<string, string>();
+      const newRows = result.items.map((parsed) => {
+        const id = createOrderItemId();
+        if (parsed.needsCheck) {
+          nextFlagMap.set(id, parsed.checkReason || 'Perlu dicek ulang');
+        }
+        return {
+          id,
+          name: parsed.name,
+          qty: parsed.qty,
+        };
+      });
 
-      setItems((prev) => (appendMode && prev.length > 0 ? [...prev, ...newRows] : newRows));
+      if (appendMode && items.length > 0) {
+        setItems((prev) => [...prev, ...newRows]);
+        setFlaggedItemReasons((prev) => {
+          const merged = new Map(prev);
+          for (const [k, v] of nextFlagMap.entries()) merged.set(k, v);
+          return merged;
+        });
+      } else {
+        setItems(newRows);
+        setFlaggedItemReasons(nextFlagMap);
+      }
+      setDetectedDocType(result.documentType || null);
       setParseWarnings(result.warnings);
       setVoiceTranscript(result.transcript || null);
       showTempNotice(result.cleanedSummary);
@@ -311,7 +373,7 @@ export const CustomerOrdersView: React.FC = () => {
 
     // Process/compress all selected files in parallel for maximum speed
     const settled = await Promise.allSettled(
-      slice.map((file) => prepareOrderAttachment(file))
+      slice.map((file) => prepareOrderAttachment(file, visionMode))
     );
     settled.forEach((outcome, idx) => {
       if (outcome.status === 'fulfilled') {
@@ -343,6 +405,29 @@ export const CustomerOrdersView: React.FC = () => {
     }
   };
 
+  const handleRotateAttachment = async (id: string) => {
+    const target = attachments.find((a) => a.id === id);
+    if (!target || target.kind !== 'image') return;
+    setRotatingAttId(id);
+    setErrorNotice(null);
+    try {
+      const rotated = await rotateOrderImageAttachment(target, 90);
+      if (target.previewUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      const nextAttachments = attachments.map((a) => (a.id === id ? rotated : a));
+      setAttachments(nextAttachments);
+      showTempNotice('Gambar diputar 90°. Membaca ulang dengan AI...');
+      void handleSmartAiParse(nextAttachments);
+    } catch (err) {
+      setErrorNotice(
+        err instanceof Error ? err.message : 'Gagal memutar gambar.'
+      );
+    } finally {
+      setRotatingAttId(null);
+    }
+  };
+
   const revokeAttachmentUrls = (list: PreparedOrderAttachment[]) => {
     for (const att of list) {
       if (att.audioUrl?.startsWith('blob:')) {
@@ -359,7 +444,9 @@ export const CustomerOrdersView: React.FC = () => {
     setAttachments((prev) => {
       const removed = prev.filter((a) => a.id === id);
       revokeAttachmentUrls(removed);
-      return prev.filter((a) => a.id !== id);
+      const next = prev.filter((a) => a.id !== id);
+      if (next.length === 0) setDetectedDocType(null);
+      return next;
     });
   };
 
@@ -416,6 +503,9 @@ export const CustomerOrdersView: React.FC = () => {
     setItems([]);
     revokeAttachmentUrls(attachments);
     setAttachments([]);
+    setDetectedDocType(null);
+    setFlaggedItemReasons(new Map());
+    setPreviewImageAtt(null);
     setParseWarnings([]);
     setVoiceTranscript(null);
     setErrorNotice(null);
@@ -426,6 +516,12 @@ export const CustomerOrdersView: React.FC = () => {
   const updateItemField = (id: string, field: 'name' | 'qty', value: string) => {
     setAutoParse(false);
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, [field]: value } : it)));
+    setFlaggedItemReasons((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
   };
 
   const addBlankRow = () => {
@@ -436,6 +532,12 @@ export const CustomerOrdersView: React.FC = () => {
   const removeItemRow = (id: string) => {
     setAutoParse(false);
     setItems((prev) => prev.filter((it) => it.id !== id));
+    setFlaggedItemReasons((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
   };
 
   const moveItemRow = (index: number, direction: -1 | 1) => {
@@ -839,7 +941,7 @@ export const CustomerOrdersView: React.FC = () => {
                 Input &amp; Rapihkan Orderan Konsumen
               </h2>
               <p className="text-[11.5px] text-slate-500">
-                Terbuka untuk semua pengguna · Data tersimpan lokal di browser perangkat ini.
+                Terbuka untuk semua pengguna · AI membaca gambar secara stateless · Data tersimpan lokal di browser ini.
               </p>
             </div>
           </div>
@@ -1022,17 +1124,57 @@ export const CustomerOrdersView: React.FC = () => {
               </div>
             </div>
 
-            {/* Upload Foto / PDF / Dokumen / Voice Note Orderan */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-slate-700">
-                  Unggah Foto, PDF, Dokumen, atau Voice Note
+            {/* Upload Foto / Kamera / PDF / Dokumen / Voice Note Orderan (AI Vision) */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-800">
+                  <ScanText className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  Scan Gambar &amp; Dokumen (AI)
                 </span>
                 {attachments.length > 0 && (
                   <span className="text-[10.5px] font-mono text-slate-500 tabular-nums">
                     {attachments.length}/{MAX_ORDER_ATTACHMENTS} file
                   </span>
                 )}
+              </div>
+
+              {/* Compact AI Reading Mode & Scope Controls */}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10.5px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setVisionMode('fast')}
+                    className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                      visionMode === 'fast'
+                        ? 'bg-white text-blue-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Cepat
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisionMode('accurate')}
+                    title="Lebih teliti untuk tulisan tangan, foto buram/miring, dan revisi coretan"
+                    className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                      visionMode === 'accurate'
+                        ? 'bg-white text-blue-700 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Akurasi Tinggi
+                  </button>
+                </div>
+
+                <select
+                  aria-label="Target ekstraksi AI"
+                  value={extractScope}
+                  onChange={(e) => setExtractScope(e.target.value as OrderExtractScope)}
+                  className="px-2 py-1 text-[10.5px] font-medium border border-slate-200 rounded-lg bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+                >
+                  <option value="full">Baca: Header + Produk</option>
+                  <option value="items_only">Baca: Produk Saja</option>
+                </select>
               </div>
 
               <div
@@ -1076,29 +1218,91 @@ export const CustomerOrdersView: React.FC = () => {
                     e.target.value = '';
                   }}
                 />
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-xs">
-                  <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-blue-600 flex items-center justify-center shrink-0">
-                    {isSmartParsing ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Upload className="w-3.5 h-3.5" />
-                    )}
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleIncomingFiles(e.target.files);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-xs">
+                    <div className="w-7 h-7 rounded-lg bg-white border border-slate-200 text-blue-600 flex items-center justify-center shrink-0">
+                      {isSmartParsing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5" />
+                      )}
+                    </div>
+                    <div className="text-center sm:text-left">
+                      <span className="font-semibold text-slate-800 block leading-tight">
+                        {isSmartParsing
+                          ? visionMode === 'accurate'
+                            ? 'AI membaca gambar (Akurasi Tinggi)...'
+                            : 'AI sedang membaca & merapihkan orderan...'
+                          : 'Seret foto, dokumen, atau voice note ke sini'}
+                      </span>
+                      <span className="text-[10.5px] text-slate-500">
+                        Tulisan tangan, foto tabel Excel, chat WA, nota, PDF, DOCX, XLSX, CSV, TXT, atau voice note
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-center sm:text-left">
-                    <span className="font-semibold text-slate-800 block leading-tight">
-                      {isSmartParsing
-                        ? 'Sedang membaca/mendengarkan & merapihkan orderan...'
-                        : 'Pilih atau seret file orderan ke sini'}
-                    </span>
-                    <span className="text-[10.5px] text-slate-500">
-                      Foto (JPG/PNG/WEBP/HEIC), PDF, Word (.docx), Excel (.xlsx), CSV, TXT, Voice Note (MP3/M4A/OGG/OPUS/WAV/WEBM) · maks. 5 file
-                    </span>
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isSmartParsing}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        fileInputRef.current?.click();
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>Pilih File</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSmartParsing}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cameraInputRef.current?.click();
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-lg inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Camera className="w-3 h-3" />
+                      <span>Ambil Foto</span>
+                    </button>
                   </div>
                 </div>
               </div>
 
               {attachments.length > 0 && (
                 <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                    <span className="text-slate-500">
+                      {detectedDocType
+                        ? `Terdeteksi: ${DOCUMENT_TYPE_LABELS[detectedDocType]}`
+                        : `${attachments.length} lampiran siap dibaca AI`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSmartParsing}
+                      onClick={() => void handleSmartAiParse()}
+                      className="px-2 py-0.5 font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" />
+                      <span>
+                        {visionMode === 'accurate' ? 'Baca Ulang (Akurasi)' : 'Baca Ulang AI'}
+                      </span>
+                    </button>
+                  </div>
+
                   <div className="flex flex-wrap gap-1.5">
                     {attachments.map((att) => (
                       <div
@@ -1106,11 +1310,23 @@ export const CustomerOrdersView: React.FC = () => {
                         className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg bg-white border border-slate-200 text-[11px] max-w-full"
                       >
                         {att.kind === 'image' && att.previewUrl ? (
-                          <img
-                            src={att.previewUrl}
-                            alt={att.name}
-                            className="w-6 h-6 rounded object-cover border border-slate-200 shrink-0"
-                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewImageAtt({ name: att.name, url: att.previewUrl! })
+                            }
+                            title="Klik untuk perbesar foto"
+                            className="relative group shrink-0 cursor-zoom-in"
+                          >
+                            <img
+                              src={att.previewUrl}
+                              alt={att.name}
+                              className="w-7 h-7 rounded object-cover border border-slate-200"
+                            />
+                            <span className="absolute inset-0 bg-slate-900/40 rounded opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <Eye className="w-3 h-3 text-white" />
+                            </span>
+                          </button>
                         ) : att.kind === 'image' ? (
                           <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                         ) : att.kind === 'audio' ? (
@@ -1120,12 +1336,29 @@ export const CustomerOrdersView: React.FC = () => {
                         ) : (
                           <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
                         )}
-                        <span className="truncate max-w-[140px] font-medium text-slate-700">
+                        <span className="truncate max-w-[120px] font-medium text-slate-700">
                           {att.name}
                         </span>
                         <span className="text-[10px] text-slate-400 font-mono shrink-0">
                           {formatFileSize(att.sizeBytes)}
                         </span>
+                        {att.kind === 'image' && att.previewUrl && (
+                          <button
+                            type="button"
+                            disabled={rotatingAttId === att.id || isSmartParsing}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleRotateAttachment(att.id);
+                            }}
+                            title="Putar foto 90° lalu baca ulang"
+                            aria-label={`Putar foto ${att.name}`}
+                            className="p-0.5 text-slate-400 hover:text-blue-600 disabled:opacity-40 cursor-pointer shrink-0"
+                          >
+                            <RotateCw
+                              className={`w-3 h-3 ${rotatingAttId === att.id ? 'animate-spin' : ''}`}
+                            />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1347,6 +1580,24 @@ export const CustomerOrdersView: React.FC = () => {
                 </div>
               )}
 
+              {flaggedItemReasons.size > 0 && (
+                <div className="px-3 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-[11px] text-sky-900 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <AlertCircle className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                    <span>
+                      <strong>{flaggedItemReasons.size} baris</strong> ditandai AI untuk dicek ulang (edit baris untuk menghapus tanda).
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFlaggedItemReasons(new Map())}
+                    className="text-[10.5px] font-semibold text-sky-700 hover:text-sky-900 cursor-pointer shrink-0"
+                  >
+                    Tandai OK
+                  </button>
+                </div>
+              )}
+
               {items.length === 0 ? (
                 <p className="text-[11px] text-slate-400 italic py-2 text-center border border-dashed border-slate-200 rounded-lg">
                   Belum ada produk. Tempel data di atas atau klik &ldquo;Tambah Baris&rdquo;.
@@ -1356,18 +1607,26 @@ export const CustomerOrdersView: React.FC = () => {
                   {items.map((item, idx) => {
                     const dupMeta = itemDuplicates.rowMeta.get(item.id);
                     const isDup = Boolean(dupMeta);
+                    const checkReason = flaggedItemReasons.get(item.id);
+                    const needsCheck = Boolean(checkReason);
                     return (
                       <div
                         key={item.id}
                         className={`flex items-center gap-1.5 text-xs border rounded-lg p-1.5 transition-colors ${
                           isDup
                             ? 'bg-amber-50/90 border-amber-300'
-                            : 'bg-slate-50/80 border-slate-200/80'
+                            : needsCheck
+                              ? 'bg-sky-50/80 border-sky-300'
+                              : 'bg-slate-50/80 border-slate-200/80'
                         }`}
                       >
                         <span
                           className={`w-6 text-center font-mono text-[11px] font-bold shrink-0 tabular-nums ${
-                            isDup ? 'text-amber-800' : 'text-slate-500'
+                            isDup
+                              ? 'text-amber-800'
+                              : needsCheck
+                                ? 'text-sky-800'
+                                : 'text-slate-500'
                           }`}
                         >
                           {idx + 1}
@@ -1378,7 +1637,11 @@ export const CustomerOrdersView: React.FC = () => {
                           onChange={(e) => updateItemField(item.id, 'name', e.target.value)}
                           placeholder="Nama produk"
                           className={`flex-1 min-w-0 px-2 py-1 text-xs border rounded bg-white text-slate-900 focus:outline-none focus:border-blue-500 ${
-                            isDup ? 'border-amber-300' : 'border-slate-200'
+                            isDup
+                              ? 'border-amber-300'
+                              : needsCheck
+                                ? 'border-sky-300'
+                                : 'border-slate-200'
                           }`}
                         />
                         {dupMeta && (
@@ -1389,13 +1652,25 @@ export const CustomerOrdersView: React.FC = () => {
                             Sama {dupMeta.otherRowNumbers.map((n) => `#${n}`).join(',')}
                           </span>
                         )}
+                        {needsCheck && !dupMeta && (
+                          <span
+                            title={checkReason}
+                            className="shrink-0 text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-sky-200/80 text-sky-900 whitespace-nowrap"
+                          >
+                            Cek
+                          </span>
+                        )}
                         <input
                           type="text"
                           value={item.qty}
                           onChange={(e) => updateItemField(item.id, 'qty', e.target.value)}
                           placeholder="Qty"
                           className={`w-20 shrink-0 px-2 py-1 text-xs border rounded bg-white text-slate-900 text-center focus:outline-none focus:border-blue-500 ${
-                            isDup ? 'border-amber-300' : 'border-slate-200'
+                            isDup
+                              ? 'border-amber-300'
+                              : needsCheck
+                                ? 'border-sky-300'
+                                : 'border-slate-200'
                           }`}
                         />
                         <div className="flex items-center gap-0.5 shrink-0">
@@ -1866,6 +2141,43 @@ export const CustomerOrdersView: React.FC = () => {
             <option key={v} value={v} />
           ))}
         </datalist>
+
+        {/* Image Zoom Preview Modal */}
+        {previewImageAtt && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pratinjau ${previewImageAtt.name}`}
+            onClick={() => setPreviewImageAtt(null)}
+            className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+            >
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-200">
+                <span className="text-xs font-semibold text-slate-800 truncate">
+                  {previewImageAtt.name}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImageAtt(null)}
+                  aria-label="Tutup pratinjau"
+                  className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-auto bg-slate-100 p-3 flex items-center justify-center">
+                <img
+                  src={previewImageAtt.url}
+                  alt={previewImageAtt.name}
+                  className="max-w-full max-h-[75vh] object-contain rounded-lg border border-slate-200 bg-white"
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* PRINT-ONLY SURFACE (clean exact Excel-like sheet output) */}

@@ -1951,12 +1951,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                     employees: scopedEmployees,
                     attendanceRecords,
                     lateSettlements,
+                    warningLetters,
                     shifts: settings?.shifts,
                     yearMonth: selectedMonth,
                     departmentFilter: deptFilter,
                     companyName: settings?.companyName,
                     companySubtitle: settings?.companySubtitle,
                     companyProfile: settings?.companyProfile,
+                    mealAllowancePerDay: settings?.mealAllowancePerDay ?? 10000,
                   });
                   recordExportPrintActivity({
                     action: 'export_attendance_excel',
@@ -4448,10 +4450,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                             <div className="font-semibold text-slate-900">
                               {formatRupiah(item.estimatedMealAllowance)}
                             </div>
-                            <div className="text-[10.5px] text-slate-500">
+                            <div
+                              className={`text-[10.5px] ${
+                                !item.employee.isTraining && item.hasSpMealReduction
+                                  ? 'text-rose-700 font-semibold'
+                                  : 'text-slate-500'
+                              }`}
+                            >
                               {item.employee.isTraining
                                 ? 'Rp 0 (Training)'
-                                : `${formatRupiah(item.mealAllowanceRate)}/hr`}
+                                : item.hasSpMealReduction
+                                  ? `${formatRupiah(item.mealAllowanceRate)}/hr · ${item.spLevelApplied || 'SP'} (-50%)`
+                                  : `${formatRupiah(item.mealAllowanceRate)}/hr`}
                             </div>
                           </td>
                           <td className="py-3.5 px-3 text-center font-mono tabular-nums">

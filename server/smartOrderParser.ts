@@ -456,41 +456,105 @@ interface IncomingFilePayload {
   extractedText?: unknown;
 }
 
+type VisionMode = 'fast' | 'accurate';
+type ExtractScope = 'full' | 'items_only';
+
+const DOCUMENT_TYPE_LABELS = new Set([
+  'foto-tabel',
+  'tulisan-tangan',
+  'chat-wa',
+  'nota-faktur',
+  'pdf',
+  'suara',
+  'teks',
+  'campuran',
+]);
+
 const ORDER_EXTRACTION_SCHEMA = {
   type: 'object',
   properties: {
+    documentType: {
+      type: 'string',
+      enum: [
+        'foto-tabel',
+        'tulisan-tangan',
+        'chat-wa',
+        'nota-faktur',
+        'pdf',
+        'suara',
+        'teks',
+        'campuran',
+      ],
+      description: 'Jenis sumber orderan yang paling sesuai',
+    },
     date: { type: 'string', description: 'YYYY-MM-DD atau ""' },
-    consumer: { type: 'string', description: 'Nama konsumen/klinik/apotek atau ""' },
+    consumer: { type: 'string', description: 'Nama konsumen/klinik/apotek/toko tujuan atau ""' },
     leader: { type: 'string' },
     dispen: { type: 'string' },
     packaging: { type: 'string' },
     qc: { type: 'string' },
     delivery: { type: 'string' },
-    notes: { type: 'string' },
+    notes: { type: 'string', description: 'Catatan pengiriman/pembayaran/revisi singkat atau ""' },
     items: {
       type: 'array',
       items: {
         type: 'object',
         properties: {
-          name: { type: 'string', description: 'Produk bersih tanpa no urut/qty, jaga dosis' },
-          qty: { type: 'string', description: 'Angka+satuan ringkas (cth "2 box") atau ""' },
+          name: { type: 'string', description: 'Nama produk bersih tanpa no urut/qty, pertahankan dosis/ukuran' },
+          qty: { type: 'string', description: 'Jumlah+satuan ringkas (cth "2 box", "3x") atau "" jika tidak tertulis' },
+          needsCheck: { type: 'boolean', description: 'true jika nama/dosis/qty buram, terpotong, atau meragukan' },
+          checkReason: { type: 'string', description: 'Alasan singkat (maks 6 kata) bila needsCheck=true, selain itu ""' },
         },
-        required: ['name', 'qty'],
+        required: ['name', 'qty', 'needsCheck', 'checkReason'],
       },
     },
     warnings: { type: 'array', items: { type: 'string' } },
   },
-  required: ['date', 'consumer', 'leader', 'dispen', 'packaging', 'qc', 'delivery', 'notes', 'items', 'warnings'],
+  required: [
+    'documentType',
+    'date',
+    'consumer',
+    'leader',
+    'dispen',
+    'packaging',
+    'qc',
+    'delivery',
+    'notes',
+    'items',
+    'warnings',
+  ],
 };
 
-const SYSTEM_INSTRUCTION = `Ekstrak & rapihkan orderan konsumen (teks bebas/WA/Excel/foto/PDF) ke JSON sesuai skema.
-Aturan:
-1. Pisahkan QTY di awal/tengah/akhir ke "qty": "2 box Paracetamol 500mg"->"Paracetamol 500mg"|"2 box"; "3x Amox"->"Amox"|"3x"; "tiga strip Ibuprofen 400mg"->"Ibuprofen 400mg"|"3 strip"; "x5 botol Vit C"->"Vit C"|"5 botol"; "Betadine 30ml 2 fls"->"Betadine 30ml"|"2 fls"; "Kasa (4 pack)"->"Kasa"|"4 pack".
-2. Pertahankan dosis/ukuran/volume/konsentrasi (500mg, 30ml, 3cc, 70%, 3 ply, isi 100) di "name".
-3. Buang no urut, salam, timestamp WA, harga, total, header tabel.
-4. Normalisasi qty ringkas (angka arab + satuan kecil, atau "3x").
-5. Header: date YYYY-MM-DD (31.12.26 -> 2026-12-31), consumer, leader, dispen, packaging, qc, delivery, notes. Kosongkan "" jika tak ada.
-6. Bila tulisan foto buram, catat singkat di "warnings". Jangan mengarang item.`;
+function buildSystemInstruction(extractScope: ExtractScope): string {
+  const scopeRule =
+    extractScope === 'items_only'
+      ? '5. FOKUS PRODUK SAJA: kosongkan ("") seluruh field header (date, consumer, leader, dispen, packaging, qc, delivery) meskipun terlihat di gambar. Isi "notes" hanya bila ada catatan khusus produk.'
+      : `5. Header Orderan (kosongkan "" jika tidak tertulis):
+   - date: format YYYY-MM-DD dengan prioritas tanggal Indonesia DD/MM/YY (31.12.26 -> 2026-12-31, 31 Des 2026 -> 2026-12-31).
+   - consumer: nama konsumen/klinik/apotek/RS/dokter/toko pemesan (label Kepada/Konsumen/Customer/Tujuan). Jangan ambil kop surat apotek pengirim bila ada nama pemesan terpisah.
+   - Petugas (kenali singkatan/sinonim): leader (LD/Koordinator), dispen (Dispensing/Apoteker/TTK), packaging (Pack/Packing), qc (Cek/Quality), delivery (Kurir/Antar/Driver).
+   - notes: catatan penting orderan (urgent, jam kirim, COD, sudah transfer, revisi, alamat singkat).`;
+
+  return `Anda adalah AI pembaca orderan konsumen (foto tulisan tangan, foto layar Excel/tabel miring, screenshot chat WA, nota/faktur, PDF, dan teks bebas Indonesia) untuk mengisi template Orderan Konsumen.
+Ekstrak akurat ke JSON sesuai skema.
+
+Aturan wajib:
+1. Pisahkan QTY di awal/tengah/akhir/kolom tabel terpisah ke "qty":
+   - "2 box Paracetamol 500mg" -> name: "Paracetamol 500mg", qty: "2 box"
+   - "3x Amox" -> name: "Amox", qty: "3x"
+   - "tiga strip Ibuprofen 400mg" -> name: "Ibuprofen 400mg", qty: "3 strip"
+   - "x5 botol Vit C" -> name: "Vit C", qty: "5 botol"
+   - "Betadine 30ml 2 fls" -> name: "Betadine 30ml", qty: "2 fls"
+   - "Kasa Steril (4 pack)" -> name: "Kasa Steril", qty: "4 pack"
+   - Jika qty tidak tertulis, isi "" (jangan mengarang "1").
+2. PERTAHANKAN dosis, kekuatan, volume, ukuran, konsentrasi, & isi (500mg, 1000mg, 30ml, 3cc, 70%, 3 ply, isi 100, uk L) di dalam "name".
+3. Abaikan nomor urut, salam, timestamp WA, harga satuan, subtotal, total, ongkir, no rekening, dan judul kolom tabel.
+4. Coretan/revisi: jika item dicoret/dibatalkan jangan dimasukkan; jika direvisi ("ganti 5 jadi 3"), pakai hasil akhir dan catat singkat di "warnings".
+${scopeRule}
+6. Foto miring/terbalik/berbayang/banyak halaman: baca seluruh lampiran secara berurutan tanpa melewati baris. Jangan mengarang produk.
+7. Kejujuran OCR: set "needsCheck": true dan isi "checkReason" singkat jika tulisan tangan, angka dosis, atau qty kurang jelas/terpotong/meragukan. Catat masalah gambar umum di "warnings".
+8. Isi "documentType" sesuai jenis lampiran utama.`;
+}
 
 export async function smartParseOrderRequestHandler(
   req: Request,
@@ -522,6 +586,8 @@ export async function smartParseOrderRequestHandler(
     rawText?: unknown;
     caseMode?: unknown;
     mergeDuplicates?: unknown;
+    visionMode?: unknown;
+    extractScope?: unknown;
     files?: unknown;
   };
 
@@ -530,6 +596,9 @@ export async function smartParseOrderRequestHandler(
   const caseMode: OrderTextCaseMode =
     body.caseMode === 'upper' || body.caseMode === 'title' ? body.caseMode : 'original';
   const mergeDuplicates = Boolean(body.mergeDuplicates);
+  const visionMode: VisionMode = body.visionMode === 'accurate' ? 'accurate' : 'fast';
+  const extractScope: ExtractScope =
+    body.extractScope === 'items_only' ? 'items_only' : 'full';
   const incomingFiles = Array.isArray(body.files)
     ? (body.files as IncomingFilePayload[])
     : [];
@@ -726,10 +795,14 @@ export async function smartParseOrderRequestHandler(
   }
 
   const promptParts: string[] = [];
-  if (rawText) promptParts.push(rawText);
+  if (rawText) promptParts.push(`Teks tambahan:\n${rawText}`);
   if (docTexts.length > 0) promptParts.push(docTexts.join('\n\n'));
   if (contentBlocks.length > 0 && promptParts.length === 0) {
-    promptParts.push('Ekstrak header & seluruh item dari lampiran.');
+    promptParts.push(
+      extractScope === 'items_only'
+        ? 'Baca semua gambar/lampiran dan ekstrak daftar produk beserta qty saja.'
+        : 'Baca semua gambar/lampiran dan ekstrak informasi header orderan beserta seluruh daftar produk dan qty.'
+    );
   }
 
   contentBlocks.push({
@@ -738,11 +811,29 @@ export async function smartParseOrderRequestHandler(
   });
 
   const hasBinaryMedia = contentBlocks.some((b) => b.type !== 'text');
-  // Fast primary: gemini-3.5-flash-lite (minimal thinking); quick failover to gemini-helium (low)
-  const modelAttempts: Array<{ model: string; thinking: 'minimal' | 'low'; timeoutMs: number }> = [
-    { model: 'gemini-3.5-flash-lite', thinking: 'minimal', timeoutMs: hasBinaryMedia ? 22000 : 12000 },
-    { model: 'gemini-helium', thinking: 'low', timeoutMs: 26000 },
-  ];
+  const systemInstruction = buildSystemInstruction(extractScope);
+
+  // Route fast vs accurate using benchmarked latency:
+  // gemini-3.5-flash-lite handles minimal/low/medium/high in ~1–5s; gemini-helium is fallback only.
+  const modelAttempts: Array<{
+    model: string;
+    thinking: 'minimal' | 'low' | 'medium' | 'high';
+    timeoutMs: number;
+  }> =
+    visionMode === 'accurate'
+      ? [
+          { model: 'gemini-3.5-flash-lite', thinking: 'high', timeoutMs: 36000 },
+          { model: 'gemini-3.5-flash-lite', thinking: 'medium', timeoutMs: 28000 },
+        ]
+      : [
+          {
+            model: 'gemini-3.5-flash-lite',
+            thinking: hasBinaryMedia ? 'low' : 'minimal',
+            timeoutMs: hasBinaryMedia ? 26000 : 14000,
+          },
+          { model: 'gemini-3.5-flash-lite', thinking: 'medium', timeoutMs: 26000 },
+        ];
+
   let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
   let lastError: unknown = null;
 
@@ -752,7 +843,7 @@ export async function smartParseOrderRequestHandler(
       interaction = await withTimeout(
         ai.interactions.create({
           model: attempt.model,
-          system_instruction: SYSTEM_INSTRUCTION,
+          system_instruction: systemInstruction,
           input: contentBlocks as unknown as Parameters<typeof ai.interactions.create>[0]['input'],
           response_format: {
             type: 'text',
@@ -775,7 +866,7 @@ export async function smartParseOrderRequestHandler(
       if (isAuthErr) break;
       const isTransient = /\b(429|503|504|overloaded)\b/i.test(errMsg);
       if (i === 0 && isTransient) {
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await new Promise((resolve) => setTimeout(resolve, 200));
       }
     }
   }
@@ -807,6 +898,7 @@ export async function smartParseOrderRequestHandler(
   }
 
   let parsedPayload: {
+    documentType?: unknown;
     date?: unknown;
     consumer?: unknown;
     leader?: unknown;
@@ -828,15 +920,34 @@ export async function smartParseOrderRequestHandler(
     return;
   }
 
+  type NormalizedAiItem = {
+    name: string;
+    qty: string;
+    needsCheck?: boolean;
+    checkReason?: string;
+  };
+
   const rawItems = Array.isArray(parsedPayload.items) ? parsedPayload.items : [];
-  let normalizedItems: Array<{ name: string; qty: string }> = rawItems
-    .map((entry) => {
-      const obj = (entry ?? {}) as { name?: unknown; qty?: unknown };
+  let normalizedItems: NormalizedAiItem[] = rawItems
+    .map((entry): NormalizedAiItem => {
+      const obj = (entry ?? {}) as {
+        name?: unknown;
+        qty?: unknown;
+        needsCheck?: unknown;
+        checkReason?: unknown;
+      };
       const rawName = typeof obj.name === 'string' ? normalizeSpaces(obj.name) : '';
       const rawQty = typeof obj.qty === 'string' ? normalizeSpaces(obj.qty) : '';
+      const needsCheck = obj.needsCheck === true;
+      const checkReason =
+        needsCheck && typeof obj.checkReason === 'string'
+          ? normalizeSpaces(obj.checkReason).slice(0, 80)
+          : '';
       return {
         name: applyTextCase(rawName, caseMode),
         qty: rawQty,
+        ...(needsCheck ? { needsCheck: true } : {}),
+        ...(checkReason ? { checkReason } : {}),
       };
     })
     .filter((it) => it.name.length > 0);
@@ -849,7 +960,9 @@ export async function smartParseOrderRequestHandler(
   }
 
   const safeDate =
-    typeof parsedPayload.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsedPayload.date.trim())
+    extractScope === 'full' &&
+    typeof parsedPayload.date === 'string' &&
+    /^\d{4}-\d{2}-\d{2}$/.test(parsedPayload.date.trim())
       ? parsedPayload.date.trim()
       : undefined;
   const pickStr = (v: unknown): string | undefined => {
@@ -858,34 +971,52 @@ export async function smartParseOrderRequestHandler(
     return clean.length > 0 ? clean : undefined;
   };
 
-  const detectedMeta = {
-    ...(safeDate ? { date: safeDate } : {}),
-    ...(pickStr(parsedPayload.consumer) ? { consumer: pickStr(parsedPayload.consumer) } : {}),
-    ...(pickStr(parsedPayload.leader) ? { leader: pickStr(parsedPayload.leader) } : {}),
-    ...(pickStr(parsedPayload.dispen) ? { dispen: pickStr(parsedPayload.dispen) } : {}),
-    ...(pickStr(parsedPayload.packaging) ? { packaging: pickStr(parsedPayload.packaging) } : {}),
-    ...(pickStr(parsedPayload.qc) ? { qc: pickStr(parsedPayload.qc) } : {}),
-    ...(pickStr(parsedPayload.delivery) ? { delivery: pickStr(parsedPayload.delivery) } : {}),
-    ...(pickStr(parsedPayload.notes) ? { notes: pickStr(parsedPayload.notes) } : {}),
-  };
+  const detectedMeta =
+    extractScope === 'items_only'
+      ? {
+          ...(pickStr(parsedPayload.notes) ? { notes: pickStr(parsedPayload.notes) } : {}),
+        }
+      : {
+          ...(safeDate ? { date: safeDate } : {}),
+          ...(pickStr(parsedPayload.consumer) ? { consumer: pickStr(parsedPayload.consumer) } : {}),
+          ...(pickStr(parsedPayload.leader) ? { leader: pickStr(parsedPayload.leader) } : {}),
+          ...(pickStr(parsedPayload.dispen) ? { dispen: pickStr(parsedPayload.dispen) } : {}),
+          ...(pickStr(parsedPayload.packaging) ? { packaging: pickStr(parsedPayload.packaging) } : {}),
+          ...(pickStr(parsedPayload.qc) ? { qc: pickStr(parsedPayload.qc) } : {}),
+          ...(pickStr(parsedPayload.delivery) ? { delivery: pickStr(parsedPayload.delivery) } : {}),
+          ...(pickStr(parsedPayload.notes) ? { notes: pickStr(parsedPayload.notes) } : {}),
+        };
 
   const warnings = Array.isArray(parsedPayload.warnings)
     ? parsedPayload.warnings
         .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
-        .slice(0, 5)
+        .slice(0, 6)
         .map((w) => w.trim())
     : [];
 
+  const documentType =
+    typeof parsedPayload.documentType === 'string' &&
+    DOCUMENT_TYPE_LABELS.has(parsedPayload.documentType.trim())
+      ? parsedPayload.documentType.trim()
+      : undefined;
+
+  const uncertainCount = normalizedItems.filter((it) => it.needsCheck).length;
   const metaCount = Object.keys(detectedMeta).length;
-  const summaryParts: string[] = [`${normalizedItems.length} produk diekstrak cerdas`];
-  if (processedFileCount > 0) summaryParts.push(`${processedFileCount} file dibaca`);
-  if (metaCount > 0) summaryParts.push(`${metaCount} info header terdeteksi`);
+  const summaryParts: string[] = [
+    `${normalizedItems.length} produk dibaca AI${visionMode === 'accurate' ? ' (Akurasi Tinggi)' : ''}`,
+  ];
+  if (processedFileCount > 0) summaryParts.push(`${processedFileCount} file`);
+  if (metaCount > 0) summaryParts.push(`${metaCount} info header`);
+  if (uncertainCount > 0) summaryParts.push(`${uncertainCount} perlu dicek`);
   if (mergedCount > 0) summaryParts.push(`${mergedCount} duplikat digabung`);
 
   res.status(200).json({
     items: normalizedItems,
     detectedMeta,
     warnings,
+    ...(documentType ? { documentType } : {}),
+    visionMode,
+    extractScope,
     ...(voiceTranscripts.length > 0 ? { transcript: voiceTranscripts.join('\n\n') } : {}),
     cleanedSummary: summaryParts.join(' · '),
     engine: 'ai',

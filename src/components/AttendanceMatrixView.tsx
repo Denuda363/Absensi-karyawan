@@ -50,6 +50,7 @@ import {
   getDayOfWeekFromDateStr,
   getDaysInMonth,
   getEmployeeMealAllowanceRate,
+  getEmployeeSpForPeriod,
   getMonthMetadata,
   getTodayDateStr,
   isEmployeeOffDay,
@@ -66,6 +67,7 @@ import {
   resolveAttendanceShift,
   resolveEmployeeDefaultShiftForDate,
   statusToMatrixCode,
+  WarningLetter,
 } from '../types';
 import {
   bulkMarkScheduledOffDays,
@@ -92,6 +94,7 @@ interface AttendanceMatrixViewProps {
   employees: Employee[];
   attendanceRecords: AttendanceRecord[];
   lateSettlements?: LateSettlement[];
+  warningLetters?: WarningLetter[];
   settings?: AppSettings;
   loading: boolean;
   onRefresh: () => Promise<void>;
@@ -151,6 +154,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   employees,
   attendanceRecords,
   lateSettlements = [],
+  warningLetters = [],
   settings,
   loading,
   onRefresh,
@@ -458,6 +462,20 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
     };
   }, [scopedEmployees, days, recordMap, makeupSettlementMap]);
 
+  const empSpMap = useMemo(() => {
+    const map = new Map<
+      string,
+      Pick<WarningLetter, 'employeeId' | 'level' | 'letterDate' | 'createdAt'>
+    >();
+    for (const emp of scopedEmployees) {
+      const sp = getEmployeeSpForPeriod(emp.id, warningLetters, selectedMonth);
+      if (sp) {
+        map.set(emp.id, sp);
+      }
+    }
+    return map;
+  }, [scopedEmployees, warningLetters, selectedMonth]);
+
   const handleExportExcel = async () => {
     if (isMatrixExportLocked) {
       onRequestFeatureUnlock?.('matriks-ekspor');
@@ -470,6 +488,7 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
         employees: scopedEmployees,
         attendanceRecords,
         lateSettlements,
+        warningLetters,
         shifts: settings?.shifts,
         yearMonth: selectedMonth,
         departmentFilter: deptFilter,
@@ -1510,12 +1529,20 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
   const trainingEmployeesInMatrix = matrixData.rows.filter((r) =>
     Boolean(r.employee.isTraining)
   ).length;
+  const spMealReducedCount = matrixData.rows.filter(
+    (r) => !r.employee.isTraining && empSpMap.has(r.employee.id)
+  ).length;
   const eligibleMealH = matrixData.rows.reduce(
     (acc, r) => (r.employee.isTraining ? acc : acc + r.summary.h),
     0
   );
   const grandMealAllowanceTotal = matrixData.rows.reduce(
-    (acc, r) => acc + r.summary.h * getEmployeeMealAllowanceRate(r.employee, mealAllowancePerDay),
+    (acc, r) =>
+      acc +
+      r.summary.h *
+        getEmployeeMealAllowanceRate(r.employee, mealAllowancePerDay, {
+          hasSp: empSpMap.has(r.employee.id),
+        }),
     0
   );
 
@@ -1588,6 +1615,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                 {trainingEmployeesInMatrix > 0 && (
                   <span className="ml-1 text-amber-300/90">
                     · {trainingEmployeesInMatrix} training Rp 0
+                  </span>
+                )}
+                {spMealReducedCount > 0 && (
+                  <span className="ml-1 text-rose-300/95">
+                    · {spMealReducedCount} SP -50%
                   </span>
                 )}
               </div>
@@ -3253,9 +3285,12 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                     ) : (
                       matrixData.rows.map((row, idx) => {
                         const isTrainingEmp = Boolean(row.employee.isTraining);
+                        const activeSp = empSpMap.get(row.employee.id);
+                        const hasSpReduction = !isTrainingEmp && Boolean(activeSp);
                         const empMealRate = getEmployeeMealAllowanceRate(
                           row.employee,
-                          mealAllowancePerDay
+                          mealAllowancePerDay,
+                          { hasSp: hasSpReduction }
                         );
                         const empMealTotal = row.summary.h * empMealRate;
                         const rowBgClass = idx % 2 === 1 ? 'bg-slate-50' : 'bg-white';
@@ -3274,7 +3309,9 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                               title={
                                 isTrainingEmp
                                   ? `${row.employee.name} (Masa Training — belum mendapat uang makan)`
-                                  : row.employee.name
+                                  : hasSpReduction && activeSp
+                                    ? `${row.employee.name} (${activeSp.level} bulan ini — uang makan dipotong 50%)`
+                                    : row.employee.name
                               }
                               className={`sticky left-0 z-10 print:static ${rowBgClass} border border-slate-400 py-1 px-2.5 font-semibold text-slate-900 whitespace-nowrap min-w-[132px] max-w-[164px] sm:max-w-none sm:min-w-[170px] truncate shadow-[2px_0_6px_-2px_rgba(15,23,42,0.12)] print:shadow-none`}
                             >
@@ -3282,6 +3319,11 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                               {isTrainingEmp && (
                                 <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[9px] print:text-[6.5px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 rounded align-middle">
                                   Training
+                                </span>
+                              )}
+                              {hasSpReduction && activeSp && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[9px] print:text-[6.5px] font-semibold bg-rose-100 text-rose-800 border border-rose-300 rounded align-middle">
+                                  {activeSp.level} -50%
                                 </span>
                               )}
                             </td>
@@ -3294,13 +3336,22 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                   · Masa Training
                                 </span>
                               )}
+                              {hasSpReduction && activeSp && (
+                                <span className="ml-1.5 text-[10px] print:text-[7px] font-semibold text-rose-700">
+                                  · Potongan {activeSp.level} (50%)
+                                </span>
+                              )}
                             </td>
                             <td className="border border-slate-400 py-1 px-2 text-center font-mono font-bold tabular-nums text-slate-900 whitespace-nowrap">
                               {row.summary.h} hari
                             </td>
                             <td
                               className={`border border-slate-400 py-1 px-2.5 text-right font-mono tabular-nums whitespace-nowrap ${
-                                isTrainingEmp ? 'text-amber-700 font-semibold' : 'text-slate-700'
+                                isTrainingEmp
+                                  ? 'text-amber-700 font-semibold'
+                                  : hasSpReduction
+                                    ? 'text-rose-700 font-semibold'
+                                    : 'text-slate-700'
                               }`}
                             >
                               {isTrainingEmp ? (
@@ -3310,13 +3361,24 @@ export const AttendanceMatrixView: React.FC<AttendanceMatrixViewProps> = ({
                                     (Training)
                                   </span>
                                 </span>
+                              ) : hasSpReduction && activeSp ? (
+                                <span>
+                                  Rp {empMealRate.toLocaleString('id-ID')}{' '}
+                                  <span className="text-[9px] print:text-[6.5px] font-sans font-semibold text-rose-700">
+                                    ({activeSp.level} -50%)
+                                  </span>
+                                </span>
                               ) : (
                                 `Rp ${empMealRate.toLocaleString('id-ID')}`
                               )}
                             </td>
                             <td
                               className={`border border-slate-400 py-1 px-2.5 text-right font-mono font-bold tabular-nums whitespace-nowrap ${
-                                isTrainingEmp ? 'text-slate-500' : 'text-emerald-800'
+                                isTrainingEmp
+                                  ? 'text-slate-500'
+                                  : hasSpReduction
+                                    ? 'text-rose-700'
+                                    : 'text-emerald-800'
                               }`}
                             >
                               Rp {empMealTotal.toLocaleString('id-ID')}

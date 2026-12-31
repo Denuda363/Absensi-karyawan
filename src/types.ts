@@ -401,12 +401,41 @@ export interface Employee {
   updatedAt?: string;
 }
 
+export function isWarningLetterSpLevel(
+  level: WarningLetterLevel | string | undefined
+): boolean {
+  return level === 'SP-1' || level === 'SP-2' || level === 'SP-3';
+}
+
+export function getEmployeeSpForPeriod(
+  employeeId: string,
+  warningLetters: Pick<WarningLetter, 'employeeId' | 'level' | 'letterDate' | 'createdAt'>[] = [],
+  yearMonth?: string
+): Pick<WarningLetter, 'employeeId' | 'level' | 'letterDate' | 'createdAt'> | null {
+  const targetYm = yearMonth && /^\d{4}-\d{2}$/.test(yearMonth) ? yearMonth : '';
+  let matched: Pick<WarningLetter, 'employeeId' | 'level' | 'letterDate' | 'createdAt'> | null =
+    null;
+  for (const wl of warningLetters) {
+    if (wl.employeeId !== employeeId) continue;
+    if (!isWarningLetterSpLevel(wl.level)) continue;
+    const wlYm = (wl.letterDate || wl.createdAt || '').slice(0, 7);
+    if (targetYm && wlYm !== targetYm) continue;
+    if (!matched || wl.level.localeCompare(matched.level) > 0) {
+      matched = wl;
+    }
+  }
+  return matched;
+}
+
 export function getEmployeeMealAllowanceRate(
   emp: Pick<Employee, 'isTraining'>,
-  defaultRate: number
+  defaultRate: number,
+  options?: { hasSp?: boolean }
 ): number {
   if (emp.isTraining) return 0;
-  return Math.max(0, Math.round(Number(defaultRate || 0)));
+  const base = Math.max(0, Math.round(Number(defaultRate || 0)));
+  if (options?.hasSp) return Math.round(base / 2);
+  return base;
 }
 
 export const LATE_REASON_PRESETS = [

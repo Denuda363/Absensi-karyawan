@@ -1780,6 +1780,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </button>
                       ))}
                     </div>
+                    <p className="text-[11px] text-slate-600 leading-relaxed">
+                      Karyawan yang mendapat <strong className="text-rose-700">SP-1 / SP-2 / SP-3</strong> pada bulan berjalan otomatis mendapat pengurangan <strong>50% uang makan harian</strong>.
+                    </p>
                   </div>
                 </div>
               </div>

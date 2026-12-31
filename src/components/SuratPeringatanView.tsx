@@ -858,7 +858,7 @@ export const SuratPeringatanView: React.FC<SuratPeringatanViewProps> = ({
               )}
             </div>
             <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
-              Buat Surat Peringatan sesuai format resmi perusahaan, tarik pelanggaran otomatis dari log absensi, atur ukuran kertas (A4, F4, atau lainnya), cetak, atau ekspor PDF.
+              Buat Surat Peringatan sesuai format resmi perusahaan, tarik pelanggaran otomatis dari log absensi, atur ukuran kertas (A4, F4, atau lainnya), cetak, atau ekspor PDF. Karyawan dengan SP-1/SP-2/SP-3 otomatis mendapat potongan uang makan 50% pada bulan SP.
             </p>
           </div>
         </div>

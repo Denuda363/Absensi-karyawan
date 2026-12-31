@@ -20,9 +20,30 @@ export interface PreparedOrderAttachment {
   audioUrl?: string;
 }
 
-export interface SmartOrderParseResponse extends ParsedOrderResult {
+export type OrderVisionMode = 'fast' | 'accurate';
+export type OrderExtractScope = 'full' | 'items_only';
+export type OrderDocumentType =
+  | 'foto-tabel'
+  | 'tulisan-tangan'
+  | 'chat-wa'
+  | 'nota-faktur'
+  | 'pdf'
+  | 'suara'
+  | 'teks'
+  | 'campuran';
+
+export interface SmartOrderItem extends ParsedOrderItem {
+  needsCheck?: boolean;
+  checkReason?: string;
+}
+
+export interface SmartOrderParseResponse extends Omit<ParsedOrderResult, 'items'> {
+  items: SmartOrderItem[];
   warnings: string[];
   transcript?: string;
+  documentType?: OrderDocumentType;
+  visionMode?: OrderVisionMode;
+  extractScope?: OrderExtractScope;
   engine: 'ai';
 }
 
@@ -31,9 +52,11 @@ export const ORDER_UPLOAD_ACCEPT =
 
 export const MAX_ORDER_ATTACHMENTS = 5;
 const MAX_SINGLE_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_IMAGE_EDGE_PX = 1280;
-const FAST_PASSTHROUGH_IMAGE_BYTES = 350 * 1024;
-const TARGET_MAX_IMAGE_BASE64_CHARS = 900_000; // ~675 KB decoded for fast upload & OCR
+const MAX_IMAGE_EDGE_PX = 1536;
+const MAX_ACCURATE_IMAGE_EDGE_PX = 1920;
+const FAST_PASSTHROUGH_IMAGE_BYTES = 450 * 1024;
+const TARGET_MAX_IMAGE_BASE64_CHARS = 1_300_000; // ~975 KB decoded — sharp dosages & numbers
+const TARGET_MAX_ACCURATE_BASE64_CHARS = 2_200_000; // ~1.65 MB decoded — crisp handwriting
 
 function createAttachmentId(): string {
   return `att_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -148,7 +171,8 @@ async function extractSpreadsheetText(file: File): Promise<string> {
 }
 
 async function compressImageForOcr(
-  file: File
+  file: File,
+  visionMode: OrderVisionMode = 'fast'
 ): Promise<{ dataBase64: string; mimeType: string; previewUrl: string; sizeBytes: number }> {
   const mimeLower = (file.type || '').toLowerCase();
   const isHeic =
@@ -175,11 +199,17 @@ async function compressImageForOcr(
 
     if (typeof createImageBitmap === 'function') {
       try {
-        bitmap = await createImageBitmap(file);
+        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
         natWidth = bitmap.width;
         natHeight = bitmap.height;
       } catch {
-        bitmap = null;
+        try {
+          bitmap = await createImageBitmap(file);
+          natWidth = bitmap.width;
+          natHeight = bitmap.height;
+        } catch {
+          bitmap = null;
+        }
       }
     }
 
@@ -198,9 +228,15 @@ async function compressImageForOcr(
     const maxEdge = Math.max(natWidth, natHeight);
     const isDirectMime =
       mimeLower === 'image/jpeg' || mimeLower === 'image/png' || mimeLower === 'image/webp';
+    const edgeCap =
+      visionMode === 'accurate' ? MAX_ACCURATE_IMAGE_EDGE_PX : MAX_IMAGE_EDGE_PX;
+    const targetB64Chars =
+      visionMode === 'accurate'
+        ? TARGET_MAX_ACCURATE_BASE64_CHARS
+        : TARGET_MAX_IMAGE_BASE64_CHARS;
 
     // Instant zero-reencode pass-through for small, crisp images
-    if (isDirectMime && maxEdge <= MAX_IMAGE_EDGE_PX && file.size <= FAST_PASSTHROUGH_IMAGE_BYTES) {
+    if (isDirectMime && maxEdge <= edgeCap && file.size <= FAST_PASSTHROUGH_IMAGE_BYTES) {
       const buf = await file.arrayBuffer();
       const previewUrl = rawObjectUrl ?? URL.createObjectURL(file);
       rawObjectUrl = null; // transferred ownership to previewUrl
@@ -212,11 +248,18 @@ async function compressImageForOcr(
       };
     }
 
-    const attempts: Array<{ edge: number; quality: number }> = [
-      { edge: MAX_IMAGE_EDGE_PX, quality: 0.72 },
-      { edge: 1080, quality: 0.62 },
-      { edge: 900, quality: 0.5 },
-    ];
+    const attempts: Array<{ edge: number; quality: number }> =
+      visionMode === 'accurate'
+        ? [
+            { edge: MAX_ACCURATE_IMAGE_EDGE_PX, quality: 0.88 },
+            { edge: 1600, quality: 0.8 },
+            { edge: 1280, quality: 0.72 },
+          ]
+        : [
+            { edge: MAX_IMAGE_EDGE_PX, quality: 0.82 },
+            { edge: 1280, quality: 0.74 },
+            { edge: 1080, quality: 0.64 },
+          ];
 
     const source: CanvasImageSource = bitmap ?? fallbackImg!;
     const canvas = document.createElement('canvas');
@@ -238,7 +281,7 @@ async function compressImageForOcr(
 
       const dataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
       chosenBase64 = dataUrl.split(',')[1] || '';
-      if (chosenBase64.length <= TARGET_MAX_IMAGE_BASE64_CHARS) {
+      if (chosenBase64.length <= targetB64Chars) {
         break;
       }
     }
@@ -260,13 +303,69 @@ async function compressImageForOcr(
   }
 }
 
+export async function rotateOrderImageAttachment(
+  att: PreparedOrderAttachment,
+  degrees: 90 | -90 = 90
+): Promise<PreparedOrderAttachment> {
+  if (att.kind !== 'image' || !att.dataBase64) return att;
+  const isHeic =
+    att.mimeType.includes('heic') ||
+    att.mimeType.includes('heif') ||
+    /\.(heic|heif)$/i.test(att.name);
+  if (isHeic) {
+    throw new Error('Format HEIC tidak dapat diputar langsung di browser. Gunakan JPG/PNG.');
+  }
+
+  const dataUrl = `data:${att.mimeType || 'image/jpeg'};base64,${att.dataBase64}`;
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Gagal memuat gambar untuk diputar.'));
+    el.src = dataUrl;
+  });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalHeight;
+  canvas.height = img.naturalWidth;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('Gagal memutar gambar.');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((degrees * Math.PI) / 180);
+  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+
+  const rotatedDataUrl = canvas.toDataURL('image/jpeg', 0.86);
+  const rotatedBase64 = rotatedDataUrl.split(',')[1] || '';
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Gagal membuat pratinjau gambar.'))),
+      'image/jpeg',
+      0.86
+    );
+  });
+  const nextPreviewUrl = URL.createObjectURL(blob);
+
+  return {
+    ...att,
+    mimeType: 'image/jpeg',
+    sizeBytes: Math.round((rotatedBase64.length * 3) / 4),
+    dataBase64: rotatedBase64,
+    previewUrl: nextPreviewUrl,
+  };
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export async function prepareOrderAttachment(file: File): Promise<PreparedOrderAttachment> {
+export async function prepareOrderAttachment(
+  file: File,
+  visionMode: OrderVisionMode = 'fast'
+): Promise<PreparedOrderAttachment> {
   const kind = detectAttachmentKind(file);
   if (!kind) {
     throw new Error(
@@ -287,7 +386,7 @@ export async function prepareOrderAttachment(file: File): Promise<PreparedOrderA
   }
 
   if (kind === 'image') {
-    const compressed = await compressImageForOcr(file);
+    const compressed = await compressImageForOcr(file, visionMode);
     if (compressed.sizeBytes > MAX_SINGLE_FILE_BYTES) {
       throw new Error(`Ukuran gambar "${file.name}" setelah kompresi masih melebihi 8 MB.`);
     }
@@ -398,9 +497,11 @@ const smartParseCache = new Map<string, SmartOrderParseResponse>();
 
 function buildSmartParseCacheKey(
   rawText: string,
-  attachments: PreparedOrderAttachment[]
+  attachments: PreparedOrderAttachment[],
+  visionMode: OrderVisionMode,
+  extractScope: OrderExtractScope
 ): string {
-  const parts: string[] = [String(rawText.length), rawText.trim()];
+  const parts: string[] = [visionMode, extractScope, String(rawText.length), rawText.trim()];
   for (const att of attachments) {
     const b64 = att.dataBase64 || '';
     const txt = att.extractedText || '';
@@ -415,9 +516,9 @@ function buildSmartParseCacheKey(
 }
 
 function mergeParsedDuplicateItems(
-  items: ParsedOrderItem[]
-): { items: ParsedOrderItem[]; mergedCount: number } {
-  const map = new Map<string, ParsedOrderItem>();
+  items: SmartOrderItem[]
+): { items: SmartOrderItem[]; mergedCount: number } {
+  const map = new Map<string, SmartOrderItem>();
   let mergedCount = 0;
 
   for (const item of items) {
@@ -428,6 +529,12 @@ function mergeParsedDuplicateItems(
       continue;
     }
     mergedCount += 1;
+    if (item.needsCheck) {
+      existing.needsCheck = true;
+      if (!existing.checkReason && item.checkReason) {
+        existing.checkReason = item.checkReason;
+      }
+    }
     if (!existing.qty) {
       existing.qty = item.qty;
     } else if (item.qty) {
@@ -458,9 +565,11 @@ function formatCachedSmartResponse(
   caseMode: OrderTextCaseMode,
   mergeDuplicates: boolean
 ): SmartOrderParseResponse {
-  let items = base.items.map((it) => ({
+  let items: SmartOrderItem[] = base.items.map((it) => ({
     name: applyTextCase(it.name, caseMode),
     qty: it.qty,
+    ...(it.needsCheck ? { needsCheck: true } : {}),
+    ...(it.checkReason ? { checkReason: it.checkReason } : {}),
   }));
   let mergedCount = 0;
   if (mergeDuplicates && items.length > 1) {
@@ -482,9 +591,20 @@ export async function requestSmartOrderParse(payload: {
   attachments: PreparedOrderAttachment[];
   caseMode: OrderTextCaseMode;
   mergeDuplicates: boolean;
+  visionMode?: OrderVisionMode;
+  extractScope?: OrderExtractScope;
   signal?: AbortSignal;
 }): Promise<SmartOrderParseResponse> {
-  const cacheKey = buildSmartParseCacheKey(payload.rawText, payload.attachments);
+  const visionMode: OrderVisionMode = payload.visionMode === 'accurate' ? 'accurate' : 'fast';
+  const extractScope: OrderExtractScope =
+    payload.extractScope === 'items_only' ? 'items_only' : 'full';
+
+  const cacheKey = buildSmartParseCacheKey(
+    payload.rawText,
+    payload.attachments,
+    visionMode,
+    extractScope
+  );
   const cached = smartParseCache.get(cacheKey);
   if (cached) {
     // Refresh LRU order
@@ -501,7 +621,8 @@ export async function requestSmartOrderParse(payload: {
     }
     payload.signal.addEventListener('abort', onExternalAbort, { once: true });
   }
-  const timeoutId = window.setTimeout(() => controller.abort(), 45000);
+  const timeoutMs = visionMode === 'accurate' ? 60000 : 45000;
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
   try {
@@ -515,6 +636,8 @@ export async function requestSmartOrderParse(payload: {
         rawText: payload.rawText,
         caseMode: 'original',
         mergeDuplicates: false,
+        visionMode,
+        extractScope,
         files: payload.attachments.map((att) => ({
           name: att.name,
           mimeType: att.mimeType,
@@ -583,13 +706,23 @@ export async function requestSmartOrderParse(payload: {
     throw new Error(errMsg);
   }
 
-  const items = Array.isArray(data.items)
+  const items: SmartOrderItem[] = Array.isArray(data.items)
     ? data.items
-        .map((it) => {
-          const obj = (it ?? {}) as { name?: unknown; qty?: unknown };
+        .map((it): SmartOrderItem => {
+          const obj = (it ?? {}) as {
+            name?: unknown;
+            qty?: unknown;
+            needsCheck?: unknown;
+            checkReason?: unknown;
+          };
+          const needsCheck = obj.needsCheck === true;
+          const checkReason =
+            needsCheck && typeof obj.checkReason === 'string' ? obj.checkReason.trim() : '';
           return {
             name: typeof obj.name === 'string' ? obj.name.trim() : '',
             qty: typeof obj.qty === 'string' ? obj.qty.trim() : '',
+            ...(needsCheck ? { needsCheck: true } : {}),
+            ...(checkReason ? { checkReason } : {}),
           };
         })
         .filter((it) => it.name.length > 0)
@@ -599,6 +732,19 @@ export async function requestSmartOrderParse(payload: {
   const warnings = Array.isArray(data.warnings)
     ? data.warnings.filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
     : [];
+
+  const docTypeRaw = typeof data.documentType === 'string' ? data.documentType : undefined;
+  const documentType: OrderDocumentType | undefined =
+    docTypeRaw === 'foto-tabel' ||
+    docTypeRaw === 'tulisan-tangan' ||
+    docTypeRaw === 'chat-wa' ||
+    docTypeRaw === 'nota-faktur' ||
+    docTypeRaw === 'pdf' ||
+    docTypeRaw === 'suara' ||
+    docTypeRaw === 'teks' ||
+    docTypeRaw === 'campuran'
+      ? docTypeRaw
+      : undefined;
 
   const rawResult: SmartOrderParseResponse = {
     items,
@@ -615,8 +761,11 @@ export async function requestSmartOrderParse(payload: {
     cleanedSummary:
       typeof data.cleanedSummary === 'string' && data.cleanedSummary.trim()
         ? data.cleanedSummary.trim()
-        : `${items.length} produk diekstrak cerdas`,
+        : `${items.length} produk dibaca AI`,
     warnings,
+    ...(documentType ? { documentType } : {}),
+    visionMode,
+    extractScope,
     ...(typeof data.transcript === 'string' && data.transcript.trim()
       ? { transcript: data.transcript.trim() }
       : {}),
