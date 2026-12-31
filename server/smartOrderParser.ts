@@ -662,11 +662,26 @@ export async function smartParseOrderRequestHandler(
           });
           return;
         }
-        const transcriptText = await transcribeVoiceNote(
-          audioAi,
-          buffer.toString('base64'),
-          audioMime
-        );
+        let transcriptText = '';
+        try {
+          transcriptText = await transcribeVoiceNote(
+            audioAi,
+            buffer.toString('base64'),
+            audioMime
+          );
+        } catch (audioErr) {
+          const msg = audioErr instanceof Error ? audioErr.message : '';
+          const isKeyErr = /API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(msg);
+          const isQuotaErr = /RESOURCE_EXHAUSTED|429/i.test(msg);
+          res.status(isQuotaErr ? 429 : isKeyErr ? 403 : 502).json({
+            error: isKeyErr
+              ? 'API key Gemini tidak valid atau tidak memiliki izin transkrip suara.'
+              : isQuotaErr
+                ? 'Kuota transkrip suara sementara penuh. Silakan coba lagi sebentar.'
+                : 'Gagal mentranskripsikan voice note. Coba unggah rekaman yang lebih pendek/jelas.',
+          });
+          return;
+        }
         if (!transcriptText) {
           res.status(422).json({
             error: `Suara pada "${fileName}" tidak dapat terbaca atau terlalu hening. Coba unggah rekaman yang lebih jelas.`,
@@ -711,14 +726,20 @@ export async function smartParseOrderRequestHandler(
     text: promptParts.join('\n'),
   });
 
-  // Execute with 1 short retry on transient rate/service errors
+  // Prefer fast gemini-3.5-flash-lite (minimal thinking) to avoid proxy timeouts on uploads;
+  // fall back once to gemini-helium (low) if the first attempt fails transiently.
+  const modelAttempts: Array<{ model: string; thinking: 'minimal' | 'low' }> = [
+    { model: 'gemini-3.5-flash-lite', thinking: 'minimal' },
+    { model: 'gemini-helium', thinking: 'low' },
+  ];
   let interaction: Awaited<ReturnType<typeof ai.interactions.create>> | null = null;
   let lastError: unknown = null;
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let i = 0; i < modelAttempts.length; i++) {
+    const attempt = modelAttempts[i];
     try {
       interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+        model: attempt.model,
         system_instruction: SYSTEM_INSTRUCTION,
         input: contentBlocks as unknown as Parameters<typeof ai.interactions.create>[0]['input'],
         response_format: {
@@ -727,7 +748,7 @@ export async function smartParseOrderRequestHandler(
           schema: ORDER_EXTRACTION_SCHEMA,
         },
         generation_config: {
-          thinking_level: 'low',
+          thinking_level: attempt.thinking,
         },
         store: false,
       });
@@ -735,12 +756,12 @@ export async function smartParseOrderRequestHandler(
     } catch (err) {
       lastError = err;
       const errMsg = err instanceof Error ? err.message : String(err);
-      const isTransient = /\b(429|500|502|503|504|overloaded|temporarily)\b/i.test(errMsg);
-      if (attempt === 0 && isTransient) {
-        await new Promise((resolve) => setTimeout(resolve, 900));
+      const isAuthErr = /API_KEY_INVALID|PERMISSION_DENIED|401|403/i.test(errMsg);
+      if (isAuthErr) break;
+      if (i === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
         continue;
       }
-      break;
     }
   }
 
@@ -758,7 +779,11 @@ export async function smartParseOrderRequestHandler(
     return;
   }
 
-  const outputText = interaction.output_text?.trim() || '';
+  const rawOutputText = interaction.output_text?.trim() || '';
+  const outputText = rawOutputText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
   if (!outputText) {
     res.status(502).json({
       error: 'AI tidak mengembalikan hasil terstruktur. Coba perjelas foto/teks orderan Anda.',

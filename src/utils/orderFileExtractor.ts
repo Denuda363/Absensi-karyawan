@@ -344,34 +344,82 @@ export async function requestSmartOrderParse(payload: {
   caseMode: OrderTextCaseMode;
   mergeDuplicates: boolean;
 }): Promise<SmartOrderParseResponse> {
-  const response = await fetch('/api/orders/smart-parse', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      rawText: payload.rawText,
-      caseMode: payload.caseMode,
-      mergeDuplicates: payload.mergeDuplicates,
-      files: payload.attachments.map((att) => ({
-        name: att.name,
-        mimeType: att.mimeType,
-        ...(att.dataBase64 ? { dataBase64: att.dataBase64 } : {}),
-        ...(att.extractedText ? { extractedText: att.extractedText } : {}),
-      })),
-    }),
-  });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 60000);
 
-  let data: Record<string, unknown> = {};
+  let response: Response;
   try {
-    data = (await response.json()) as Record<string, unknown>;
-  } catch {
-    throw new Error('Respons server tidak dapat dibaca. Silakan coba lagi.');
+    response = await fetch('/api/orders/smart-parse', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        rawText: payload.rawText,
+        caseMode: payload.caseMode,
+        mergeDuplicates: payload.mergeDuplicates,
+        files: payload.attachments.map((att) => ({
+          name: att.name,
+          mimeType: att.mimeType,
+          ...(att.dataBase64 ? { dataBase64: att.dataBase64 } : {}),
+          ...(att.extractedText ? { extractedText: att.extractedText } : {}),
+        })),
+      }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error(
+        'Waktu analisa habis (terlalu lama). Coba perkecil ukuran file atau gunakan tombol Cepat (Lokal).'
+      );
+    }
+    throw new Error(
+      'Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.'
+    );
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
+  const rawBody = await response.text();
+  let data: Record<string, unknown> | null = null;
+  if (rawBody.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(rawBody);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        data = parsed as Record<string, unknown>;
+      }
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!data) {
+    if (response.status === 413) {
+      throw new Error(
+        'Ukuran file terlalu besar untuk dikirim ke server. Coba kurangi jumlah atau ukuran file.'
+      );
+    }
+    if (response.status === 404) {
+      throw new Error(
+        'Layanan analisa AI belum aktif di server saat ini. Refresh halaman atau gunakan tombol Cepat (Lokal).'
+      );
+    }
+    if (response.status === 502 || response.status === 503 || response.status === 504) {
+      throw new Error(
+        `Server sedang sibuk atau waktu proses habis (${response.status}). Silakan coba lagi atau gunakan tombol Cepat (Lokal).`
+      );
+    }
+    throw new Error(
+      `Respons server tidak valid (HTTP ${response.status || '-'}). Coba refresh halaman atau gunakan tombol Cepat (Lokal).`
+    );
   }
 
   if (!response.ok) {
     const errMsg =
       typeof data.error === 'string' && data.error.trim()
         ? data.error.trim()
-        : 'Gagal menganalisa orderan dengan AI.';
+        : `Gagal menganalisa orderan dengan AI (HTTP ${response.status}).`;
     throw new Error(errMsg);
   }
 
