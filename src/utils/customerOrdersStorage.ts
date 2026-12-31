@@ -4,6 +4,16 @@ export interface CustomerOrderItem {
   qty: string;
 }
 
+export type OrderSheetImageEnhanceMode = 'document' | 'crisp-color' | 'original';
+
+export interface CustomerOrderSheetImage {
+  id: string;
+  name: string;
+  dataUrl: string;
+  enhanceMode: OrderSheetImageEnhanceMode;
+  sourceAttachmentId?: string;
+}
+
 export interface CustomerOrderRecord {
   id: string;
   date: string; // YYYY-MM-DD
@@ -16,6 +26,7 @@ export interface CustomerOrderRecord {
   items: CustomerOrderItem[];
   rawInput: string;
   notes?: string;
+  sheetImages?: CustomerOrderSheetImage[];
   createdAt: string;
   updatedAt: string;
 }
@@ -85,6 +96,32 @@ export function loadLocalCustomerOrders(): CustomerOrderRecord[] {
           : [],
         rawInput: typeof o.rawInput === 'string' ? o.rawInput : '',
         notes: typeof o.notes === 'string' ? o.notes : '',
+        sheetImages: Array.isArray(o.sheetImages)
+          ? o.sheetImages
+              .filter(
+                (img: unknown) =>
+                  img &&
+                  typeof img === 'object' &&
+                  typeof (img as Record<string, unknown>).dataUrl === 'string' &&
+                  ((img as Record<string, unknown>).dataUrl as string).startsWith('data:image/')
+              )
+              .map((img: Record<string, unknown>) => {
+                const mode = img.enhanceMode;
+                const safeMode: OrderSheetImageEnhanceMode =
+                  mode === 'document' || mode === 'crisp-color' || mode === 'original'
+                    ? mode
+                    : 'document';
+                return {
+                  id:
+                    typeof img.id === 'string'
+                      ? img.id
+                      : createOrderItemId(),
+                  name: typeof img.name === 'string' ? img.name : 'Foto Orderan',
+                  dataUrl: String(img.dataUrl),
+                  enhanceMode: safeMode,
+                };
+              })
+          : undefined,
         createdAt: typeof o.createdAt === 'string' ? o.createdAt : new Date().toISOString(),
         updatedAt: typeof o.updatedAt === 'string' ? o.updatedAt : new Date().toISOString(),
       }))

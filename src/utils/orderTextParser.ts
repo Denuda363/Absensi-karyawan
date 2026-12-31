@@ -375,6 +375,42 @@ export function formatOrderDateShort(isoDate: string): string {
   return `${d}.${m}.${y.slice(-2)}`;
 }
 
+const ID_WEEKDAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const ID_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+export function formatOrderDateProfessional(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || '-';
+  const [yStr, mStr, dStr] = isoDate.split('-');
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const dt = new Date(y, m - 1, d);
+  if (
+    Number.isNaN(dt.getTime()) ||
+    dt.getFullYear() !== y ||
+    dt.getMonth() !== m - 1 ||
+    dt.getDate() !== d
+  ) {
+    return formatOrderDateShort(isoDate);
+  }
+  const dayName = ID_WEEKDAYS[dt.getDay()];
+  const monthName = ID_MONTHS[m - 1];
+  return `${dayName}, ${d} ${monthName} ${y}`;
+}
+
 export function applyTextCase(text: string, mode: OrderTextCaseMode): string {
   const clean = normalizeSpaces(text);
   if (mode === 'upper') return clean.toUpperCase();

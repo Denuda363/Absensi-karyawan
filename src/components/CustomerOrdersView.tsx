@@ -16,6 +16,7 @@ import {
   Loader2,
   Mic,
   Pencil,
+  Pin,
   Plus,
   Printer,
   RotateCcw,
@@ -36,18 +37,22 @@ import {
   CustomerOrderItem,
   CustomerOrderPicHistory,
   CustomerOrderRecord,
+  CustomerOrderSheetImage,
   loadLocalCustomerOrders,
   loadPicHistory,
+  OrderSheetImageEnhanceMode,
   recordPicHistoryFromOrder,
   saveLocalCustomerOrders,
 } from '../utils/customerOrdersStorage';
 import {
   formatItemsToCleanText,
+  formatOrderDateProfessional,
   formatOrderDateShort,
   OrderTextCaseMode,
   parseMessyOrderInput,
 } from '../utils/orderTextParser';
 import {
+  enhanceOrderImageForSheet,
   formatFileSize,
   MAX_ORDER_ATTACHMENTS,
   ORDER_UPLOAD_ACCEPT,
@@ -81,6 +86,14 @@ const DOCUMENT_TYPE_LABELS: Record<OrderDocumentType, string> = {
 };
 
 type PrintPaperMode = 'a4' | 'a4-2up' | 'a5';
+
+const MAX_SHEET_IMAGES = 4;
+
+const SHEET_ENHANCE_LABELS: Record<OrderSheetImageEnhanceMode, string> = {
+  document: 'Jelas Dokumen',
+  'crisp-color': 'Tajam Warna',
+  original: 'Asli',
+};
 
 const SAMPLE_MESSY_TEXT = `Tanggal: 31.12.26
 Konsumen: klinik medika jtw
@@ -135,6 +148,11 @@ export const CustomerOrdersView: React.FC = () => {
     url: string;
   } | null>(null);
   const [rotatingAttId, setRotatingAttId] = useState<string | null>(null);
+  const [sheetImages, setSheetImages] = useState<CustomerOrderSheetImage[]>([]);
+  const [sheetImageEnhanceMode, setSheetImageEnhanceMode] =
+    useState<OrderSheetImageEnhanceMode>('document');
+  const [enhancingAttId, setEnhancingAttId] = useState<string | null>(null);
+  const [isUpdatingSheetEnhance, setIsUpdatingSheetEnhance] = useState<boolean>(false);
   const [appendMode, setAppendMode] = useState<boolean>(false);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
@@ -146,6 +164,8 @@ export const CustomerOrdersView: React.FC = () => {
   attachmentsRef.current = attachments;
   const itemsRef = useRef<CustomerOrderItem[]>([]);
   itemsRef.current = items;
+  const sheetImagesRef = useRef<CustomerOrderSheetImage[]>([]);
+  sheetImagesRef.current = sheetImages;
 
   // Status feedback
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
@@ -463,6 +483,28 @@ export const CustomerOrdersView: React.FC = () => {
       }
       const nextAttachments = latestAttachments.map((a) => (a.id === id ? rotated : a));
       setAttachments(nextAttachments);
+
+      // Keep any image already embedded on the order sheet rotated in sync
+      const embeddedMatch = sheetImagesRef.current.find(
+        (img) => img.sourceAttachmentId === id
+      );
+      if (embeddedMatch && rotated.dataBase64) {
+        try {
+          const refreshedUrl = await enhanceOrderImageForSheet(
+            rotated.dataBase64,
+            rotated.mimeType,
+            embeddedMatch.enhanceMode
+          );
+          setSheetImages((prev) =>
+            prev.map((img) =>
+              img.id === embeddedMatch.id ? { ...img, dataUrl: refreshedUrl } : img
+            )
+          );
+        } catch {
+          // Keep previous sheet image if re-enhance fails
+        }
+      }
+
       showTempNotice('Gambar diputar 90°. Membaca ulang dengan AI...');
       void handleSmartAiParse(nextAttachments);
     } catch (err) {
@@ -472,6 +514,93 @@ export const CustomerOrdersView: React.FC = () => {
     } finally {
       setRotatingAttId(null);
     }
+  };
+
+  const handleToggleAttachImageToSheet = async (att: PreparedOrderAttachment) => {
+    if (att.kind !== 'image' || !att.dataBase64) return;
+    const existing = sheetImagesRef.current.find(
+      (img) => img.sourceAttachmentId === att.id
+    );
+    if (existing) {
+      setSheetImages((prev) => prev.filter((img) => img.id !== existing.id));
+      showTempNotice(`Foto "${att.name}" dilepas dari lembar pesanan.`);
+      return;
+    }
+    if (sheetImagesRef.current.length >= MAX_SHEET_IMAGES) {
+      setErrorNotice(`Maksimal ${MAX_SHEET_IMAGES} foto yang dapat ditempel di lembar pesanan.`);
+      return;
+    }
+    setEnhancingAttId(att.id);
+    setErrorNotice(null);
+    try {
+      const enhancedDataUrl = await enhanceOrderImageForSheet(
+        att.dataBase64,
+        att.mimeType,
+        sheetImageEnhanceMode
+      );
+      const nextImg: CustomerOrderSheetImage = {
+        id: `simg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        name: att.name,
+        dataUrl: enhancedDataUrl,
+        enhanceMode: sheetImageEnhanceMode,
+        sourceAttachmentId: att.id,
+      };
+      setSheetImages((prev) => {
+        if (prev.length >= MAX_SHEET_IMAGES) return prev;
+        if (prev.some((img) => img.sourceAttachmentId === att.id)) return prev;
+        return [...prev, nextImg];
+      });
+      showTempNotice(
+        `Foto "${att.name}" dipertajam (${SHEET_ENHANCE_LABELS[sheetImageEnhanceMode]}) & ditempel ke lembar.`
+      );
+    } catch (err) {
+      setErrorNotice(
+        err instanceof Error ? err.message : 'Gagal menempel foto ke lembar pesanan.'
+      );
+    } finally {
+      setEnhancingAttId(null);
+    }
+  };
+
+  const handleChangeSheetEnhanceMode = async (nextMode: OrderSheetImageEnhanceMode) => {
+    setSheetImageEnhanceMode(nextMode);
+    const current = sheetImagesRef.current;
+    if (current.length === 0) return;
+    setIsUpdatingSheetEnhance(true);
+    setErrorNotice(null);
+    try {
+      const updated = await Promise.all(
+        current.map(async (img) => {
+          const srcAtt = img.sourceAttachmentId
+            ? attachmentsRef.current.find((a) => a.id === img.sourceAttachmentId)
+            : undefined;
+          let base64 = srcAtt?.dataBase64 || '';
+          let mime = srcAtt?.mimeType || 'image/jpeg';
+          if (!base64 && img.dataUrl.startsWith('data:image/')) {
+            const match = img.dataUrl.match(/^data:(image\/[^;]+);base64,(.+)$/);
+            if (match) {
+              mime = match[1];
+              base64 = match[2];
+            }
+          }
+          if (!base64) return { ...img, enhanceMode: nextMode };
+          const nextDataUrl = await enhanceOrderImageForSheet(base64, mime, nextMode);
+          return { ...img, dataUrl: nextDataUrl, enhanceMode: nextMode };
+        })
+      );
+      setSheetImages(updated);
+      showTempNotice(`Kualitas foto lembar diubah ke "${SHEET_ENHANCE_LABELS[nextMode]}".`);
+    } catch (err) {
+      setErrorNotice(
+        err instanceof Error ? err.message : 'Gagal memperbarui kejernihan foto lembar.'
+      );
+    } finally {
+      setIsUpdatingSheetEnhance(false);
+    }
+  };
+
+  const handleRemoveSheetImage = (id: string) => {
+    setSheetImages((prev) => prev.filter((img) => img.id !== id));
   };
 
   const revokeAttachmentUrls = (list: PreparedOrderAttachment[]) => {
@@ -535,6 +664,7 @@ export const CustomerOrdersView: React.FC = () => {
     setAutoParse(false);
     revokeAttachmentUrls(attachmentsRef.current);
     setAttachments([]);
+    setSheetImages([]);
     setDetectedDocType(null);
     setFlaggedItemReasons(new Map());
     setPreviewImageAtt(null);
@@ -563,6 +693,7 @@ export const CustomerOrdersView: React.FC = () => {
     setItems([]);
     revokeAttachmentUrls(attachments);
     setAttachments([]);
+    setSheetImages([]);
     setDetectedDocType(null);
     setFlaggedItemReasons(new Map());
     setPreviewImageAtt(null);
@@ -629,6 +760,7 @@ export const CustomerOrdersView: React.FC = () => {
         .filter((it) => it.name.length > 0),
       rawInput,
       notes: notes.trim(),
+      sheetImages: sheetImages.length > 0 ? sheetImages : undefined,
       createdAt: now,
       updatedAt: now,
     };
@@ -663,6 +795,7 @@ export const CustomerOrdersView: React.FC = () => {
           items: cleanItems,
           rawInput,
           notes: notes.trim(),
+          sheetImages: sheetImages.length > 0 ? sheetImages : undefined,
           updatedAt: now,
         };
         nextOrders = [updated, ...savedOrders.filter((o) => o.id !== editingOrderId)];
@@ -720,6 +853,11 @@ export const CustomerOrdersView: React.FC = () => {
     setQc(order.qc);
     setDelivery(order.delivery);
     setNotes(order.notes || '');
+    setSheetImages(
+      order.sheetImages
+        ? order.sheetImages.map((img) => ({ ...img }))
+        : []
+    );
     setRawInput(order.rawInput || formatItemsToCleanText(order.items));
     setItems(order.items.map((it) => ({ ...it })));
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -731,6 +869,9 @@ export const CustomerOrdersView: React.FC = () => {
       ...order,
       id: createOrderId(),
       items: order.items.map((it) => ({ ...it, id: createOrderItemId() })),
+      sheetImages: order.sheetImages
+        ? order.sheetImages.map((img) => ({ ...img, id: `simg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}` }))
+        : undefined,
       createdAt: now,
       updatedAt: now,
     };
@@ -784,7 +925,7 @@ export const CustomerOrdersView: React.FC = () => {
       .map((it) => ({ name: it.name.trim(), qty: it.qty.trim() }))
       .filter((it) => it.name.length > 0);
     const headerLines = [
-      `Tanggal: ${formatOrderDateShort(orderDate)}`,
+      `Tanggal: ${formatOrderDateProfessional(orderDate)}`,
       `Konsumen: ${consumer.trim() || '-'}`,
       `LEADER: ${leader.trim() || '-'} | DISPEN: ${dispen.trim() || '-'} | PACKAGING: ${packaging.trim() || '-'} | QC: ${qc.trim() || '-'} | DELIVERY: ${delivery.trim() || '-'}`,
       '',
@@ -1446,6 +1587,39 @@ export const CustomerOrdersView: React.FC = () => {
                         <span className="text-[10px] text-slate-400 font-mono shrink-0">
                           {formatFileSize(att.sizeBytes)}
                         </span>
+                        {att.kind === 'image' && att.dataBase64 && (
+                          <button
+                            type="button"
+                            disabled={enhancingAttId === att.id || rotatingAttId === att.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleToggleAttachImageToSheet(att);
+                            }}
+                            title={
+                              sheetImages.some((img) => img.sourceAttachmentId === att.id)
+                                ? 'Lepas foto dari lembar pesanan'
+                                : 'Pertajam & tempel foto langsung di lembar pesanan'
+                            }
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold rounded border inline-flex items-center gap-0.5 shrink-0 cursor-pointer disabled:opacity-50 transition-colors ${
+                              sheetImages.some((img) => img.sourceAttachmentId === att.id)
+                                ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100'
+                                : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+                            }`}
+                          >
+                            {enhancingAttId === att.id ? (
+                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                            ) : sheetImages.some((img) => img.sourceAttachmentId === att.id) ? (
+                              <Check className="w-2.5 h-2.5" />
+                            ) : (
+                              <Pin className="w-2.5 h-2.5" />
+                            )}
+                            <span>
+                              {sheetImages.some((img) => img.sourceAttachmentId === att.id)
+                                ? 'Di Lembar'
+                                : 'Tempel'}
+                            </span>
+                          </button>
+                        )}
                         {att.kind === 'image' && att.previewUrl && (
                           <button
                             type="button"
@@ -1497,6 +1671,71 @@ export const CustomerOrdersView: React.FC = () => {
                         />
                       </div>
                     ))}
+                </div>
+              )}
+
+              {sheetImages.length > 0 && (
+                <div className="rounded-lg bg-emerald-50/60 border border-emerald-200 px-2.5 py-2 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                    <span className="inline-flex items-center gap-1 font-semibold text-emerald-900">
+                      <Pin className="w-3 h-3 shrink-0" />
+                      <span>Foto Ditempel di Lembar ({sheetImages.length}/{MAX_SHEET_IMAGES})</span>
+                    </span>
+                    <div className="inline-flex items-center gap-1">
+                      {isUpdatingSheetEnhance && (
+                        <Loader2 className="w-3 h-3 animate-spin text-emerald-700" />
+                      )}
+                      <select
+                        aria-label="Mode kejernihan foto lembar"
+                        value={sheetImageEnhanceMode}
+                        disabled={isUpdatingSheetEnhance}
+                        onChange={(e) =>
+                          void handleChangeSheetEnhanceMode(
+                            e.target.value as OrderSheetImageEnhanceMode
+                          )
+                        }
+                        className="px-1.5 py-0.5 text-[10.5px] font-semibold border border-emerald-300 rounded bg-white text-emerald-900 disabled:opacity-50"
+                      >
+                        <option value="document">Jelas Dokumen</option>
+                        <option value="crisp-color">Tajam Warna</option>
+                        <option value="original">Asli</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sheetImages.map((img) => (
+                      <div
+                        key={img.id}
+                        className="inline-flex items-center gap-1.5 pl-1 pr-1 py-0.5 rounded-md bg-white border border-emerald-200 text-[10.5px] max-w-full"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewImageAtt({ name: img.name, url: img.dataUrl })
+                          }
+                          title="Klik untuk melihat hasil foto jernih"
+                          className="relative group shrink-0 cursor-zoom-in"
+                        >
+                          <img
+                            src={img.dataUrl}
+                            alt={img.name}
+                            className="w-7 h-7 rounded object-cover border border-slate-200"
+                          />
+                        </button>
+                        <span className="truncate max-w-[115px] font-medium text-slate-700">
+                          {img.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSheetImage(img.id)}
+                          aria-label={`Lepas foto ${img.name} dari lembar`}
+                          className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1933,7 +2172,7 @@ export const CustomerOrdersView: React.FC = () => {
 
             {/* Paper Frame */}
             <div className="bg-slate-100/80 border border-slate-200 rounded-xl p-3 sm:p-5 overflow-x-auto">
-              <div className="min-w-[440px] max-w-[720px] mx-auto shadow-sm">
+              <div className="min-w-[460px] max-w-[780px] mx-auto shadow-sm">
                 <CustomerOrderSheet
                   date={orderDate}
                   consumer={consumer}
@@ -1946,6 +2185,7 @@ export const CustomerOrdersView: React.FC = () => {
                   showQtyColumn={showQtyColumn}
                   minRows={minRows}
                   notes={notes}
+                  sheetImages={sheetImages}
                   duplicateRowIds={itemDuplicates.duplicateRowIds}
                 />
               </div>
@@ -2139,9 +2379,17 @@ export const CustomerOrdersView: React.FC = () => {
                           </div>
                         </label>
 
-                        <span className="text-[10.5px] font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md shrink-0 tabular-nums">
-                          {ord.items.length} item
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {ord.sheetImages && ord.sheetImages.length > 0 && (
+                            <span className="text-[10.5px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md inline-flex items-center gap-1 tabular-nums">
+                              <Pin className="w-2.5 h-2.5" />
+                              {ord.sheetImages.length} foto
+                            </span>
+                          )}
+                          <span className="text-[10.5px] font-mono font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md tabular-nums">
+                            {ord.items.length} item
+                          </span>
+                        </div>
                       </div>
 
                       {ord.items.length > 0 && (
@@ -2316,6 +2564,7 @@ export const CustomerOrdersView: React.FC = () => {
                 showQtyColumn={showQtyColumn}
                 minRows={minRows}
                 notes={ord.notes}
+                sheetImages={ord.sheetImages}
                 compact={printPaper === 'a4-2up' || printPaper === 'a5'}
               />
             </div>

@@ -362,6 +362,170 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
+}
+
+/**
+ * Enhances an uploaded photo/scan on the client using Canvas so text, numbers,
+ * and tables look crisp and readable when embedded & printed on the order sheet.
+ */
+export async function enhanceOrderImageForSheet(
+  dataBase64: string,
+  mimeType: string,
+  mode: 'document' | 'crisp-color' | 'original' = 'document'
+): Promise<string> {
+  const mimeLower = (mimeType || 'image/jpeg').toLowerCase();
+  if (mimeLower.includes('heic') || mimeLower.includes('heif')) {
+    throw new Error('Format HEIC tidak dapat ditempel langsung di browser. Gunakan JPG/PNG.');
+  }
+
+  const srcUrl = `data:${mimeType || 'image/jpeg'};base64,${dataBase64}`;
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Gagal memuat gambar untuk ditempel ke lembar.'));
+    el.src = srcUrl;
+  });
+
+  const maxEdge = mode === 'original' ? 1200 : 1280;
+  const srcMax = Math.max(img.naturalWidth, img.naturalHeight);
+  const scale = srcMax > maxEdge ? maxEdge / srcMax : 1;
+  const width = Math.max(1, Math.round(img.naturalWidth * scale));
+  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('Gagal memproses gambar.');
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(img, 0, 0, width, height);
+
+  if (mode !== 'original') {
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const data = imageData.data;
+    const totalPixels = width * height;
+
+    // Subsampled luminance histogram to auto-stretch shadows & whiten paper background
+    const hist = new Uint32Array(256);
+    const step = Math.max(1, Math.floor(totalPixels / 18000));
+    let sampled = 0;
+    for (let p = 0; p < totalPixels; p += step) {
+      const i = p * 4;
+      const lum = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+      hist[lum] += 1;
+      sampled += 1;
+    }
+
+    const lowTarget = sampled * (mode === 'document' ? 0.035 : 0.02);
+    const highTarget = sampled * (mode === 'document' ? 0.88 : 0.96);
+    let low = 0;
+    let high = 255;
+    let acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= lowTarget) {
+        low = v;
+        break;
+      }
+    }
+    acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= highTarget) {
+        high = v;
+        break;
+      }
+    }
+    if (high - low < 45) {
+      low = Math.max(0, low - 15);
+      high = Math.min(255, high + 30);
+    }
+    const range = Math.max(1, high - low);
+
+    const enhanced = new Uint8ClampedArray(data.length);
+    for (let i = 0; i < data.length; i += 4) {
+      let r = ((data[i] - low) * 255) / range;
+      let g = ((data[i + 1] - low) * 255) / range;
+      let b = ((data[i + 2] - low) * 255) / range;
+
+      if (mode === 'document') {
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        // S-curve + paper whitening keeps ink dark & paper cleanly white for printing
+        const norm = Math.min(1, Math.max(0, lum / 255));
+        const boosted =
+          norm > 0.72
+            ? Math.min(1, 0.72 + (norm - 0.72) * 1.45) * 255
+            : Math.pow(norm, 1.18) * 255;
+        const lumScale = lum > 1 ? boosted / lum : 1;
+        r *= lumScale;
+        g *= lumScale;
+        b *= lumScale;
+        // Desaturate paper casts while keeping faint ink/stamp distinction
+        const sat = 0.18;
+        r = boosted + (r - boosted) * sat;
+        g = boosted + (g - boosted) * sat;
+        b = boosted + (b - boosted) * sat;
+      } else {
+        // Gentle midtone contrast lift for crisp-color mode
+        r = r < 0 ? 0 : r > 255 ? 255 : Math.pow(r / 255, 0.96) * 255;
+        g = g < 0 ? 0 : g > 255 ? 255 : Math.pow(g / 255, 0.96) * 255;
+        b = b < 0 ? 0 : b > 255 ? 255 : Math.pow(b / 255, 0.96) * 255;
+      }
+
+      enhanced[i] = clampByte(r);
+      enhanced[i + 1] = clampByte(g);
+      enhanced[i + 2] = clampByte(b);
+      enhanced[i + 3] = 255;
+    }
+
+    // Mild 3x3 sharpen convolution for crisp text edges
+    const amount = mode === 'document' ? 0.55 : 0.42;
+    const output = imageData.data;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const idx = (y * width + x) * 4;
+        if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+          output[idx] = enhanced[idx];
+          output[idx + 1] = enhanced[idx + 1];
+          output[idx + 2] = enhanced[idx + 2];
+          output[idx + 3] = 255;
+          continue;
+        }
+        const up = idx - width * 4;
+        const down = idx + width * 4;
+        const left = idx - 4;
+        const right = idx + 4;
+        for (let c = 0; c < 3; c++) {
+          const sharp =
+            5 * enhanced[idx + c] -
+            enhanced[up + c] -
+            enhanced[down + c] -
+            enhanced[left + c] -
+            enhanced[right + c];
+          output[idx + c] = clampByte(enhanced[idx + c] * (1 - amount) + sharp * amount);
+        }
+        output[idx + 3] = 255;
+      }
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+  }
+
+  // Keep each stored sheet image sharp yet compact enough for localStorage
+  const targetMaxDataUrlLen = 360_000; // ~265 KB binary
+  const qualities = [0.84, 0.76, 0.66];
+  let bestUrl = '';
+  for (const q of qualities) {
+    bestUrl = canvas.toDataURL('image/jpeg', q);
+    if (bestUrl.length <= targetMaxDataUrlLen) break;
+  }
+  return bestUrl;
+}
+
 export async function prepareOrderAttachment(
   file: File,
   visionMode: OrderVisionMode = 'fast'
