@@ -12,6 +12,7 @@ import {
   HardDrive,
   Image as ImageIcon,
   Loader2,
+  Mic,
   Pencil,
   Plus,
   Printer,
@@ -104,6 +105,7 @@ export const CustomerOrdersView: React.FC = () => {
   const [isSmartParsing, setIsSmartParsing] = useState<boolean>(false);
   const [appendMode, setAppendMode] = useState<boolean>(false);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+  const [voiceTranscript, setVoiceTranscript] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -223,7 +225,7 @@ export const CustomerOrdersView: React.FC = () => {
   const handleSmartAiParse = async (overrideAttachments?: PreparedOrderAttachment[]) => {
     const activeAttachments = overrideAttachments ?? attachments;
     if (!rawInput.trim() && activeAttachments.length === 0) {
-      setErrorNotice('Tempel teks orderan atau unggah foto/PDF/dokumen terlebih dahulu.');
+      setErrorNotice('Tempel teks orderan atau unggah foto/PDF/dokumen/voice note terlebih dahulu.');
       return;
     }
 
@@ -249,6 +251,7 @@ export const CustomerOrdersView: React.FC = () => {
 
       setItems((prev) => (appendMode && prev.length > 0 ? [...prev, ...newRows] : newRows));
       setParseWarnings(result.warnings);
+      setVoiceTranscript(result.transcript || null);
       showTempNotice(result.cleanedSummary);
     } catch (err) {
       setErrorNotice(
@@ -303,8 +306,20 @@ export const CustomerOrdersView: React.FC = () => {
     }
   };
 
+  const revokeAttachmentUrls = (list: PreparedOrderAttachment[]) => {
+    for (const att of list) {
+      if (att.audioUrl) {
+        URL.revokeObjectURL(att.audioUrl);
+      }
+    }
+  };
+
   const removeAttachment = (id: string) => {
-    setAttachments((prev) => prev.filter((a) => a.id !== id));
+    setAttachments((prev) => {
+      const removed = prev.filter((a) => a.id === id);
+      revokeAttachmentUrls(removed);
+      return prev.filter((a) => a.id !== id);
+    });
   };
 
   const handlePasteInTextarea = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -333,8 +348,10 @@ export const CustomerOrdersView: React.FC = () => {
 
   const handleLoadSample = () => {
     setAutoParse(false);
+    revokeAttachmentUrls(attachments);
     setAttachments([]);
     setParseWarnings([]);
+    setVoiceTranscript(null);
     setErrorNotice(null);
     setRawInput(SAMPLE_MESSY_TEXT);
     handleTidyAndApply(SAMPLE_MESSY_TEXT);
@@ -353,8 +370,10 @@ export const CustomerOrdersView: React.FC = () => {
     setNotes('');
     setRawInput('');
     setItems([]);
+    revokeAttachmentUrls(attachments);
     setAttachments([]);
     setParseWarnings([]);
+    setVoiceTranscript(null);
     setErrorNotice(null);
     setStatusNotice(null);
     setAutoParse(true);
@@ -920,11 +939,11 @@ export const CustomerOrdersView: React.FC = () => {
               </div>
             </div>
 
-            {/* Upload Foto / PDF / Dokumen Orderan */}
+            {/* Upload Foto / PDF / Dokumen / Voice Note Orderan */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-slate-700">
-                  Unggah Foto, PDF, atau Dokumen Orderan
+                  Unggah Foto, PDF, Dokumen, atau Voice Note
                 </span>
                 {attachments.length > 0 && (
                   <span className="text-[10.5px] font-mono text-slate-500 tabular-nums">
@@ -985,55 +1004,115 @@ export const CustomerOrdersView: React.FC = () => {
                   <div className="text-center sm:text-left">
                     <span className="font-semibold text-slate-800 block leading-tight">
                       {isSmartParsing
-                        ? 'Sedang membaca & merapihkan orderan...'
+                        ? 'Sedang membaca/mendengarkan & merapihkan orderan...'
                         : 'Pilih atau seret file orderan ke sini'}
                     </span>
                     <span className="text-[10.5px] text-slate-500">
-                      Foto (JPG/PNG/WEBP/HEIC), PDF, Word (.docx), Excel (.xlsx), CSV, TXT · maks. 5 file
+                      Foto (JPG/PNG/WEBP/HEIC), PDF, Word (.docx), Excel (.xlsx), CSV, TXT, Voice Note (MP3/M4A/OGG/OPUS/WAV/WEBM) · maks. 5 file
                     </span>
                   </div>
                 </div>
               </div>
 
               {attachments.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {attachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg bg-white border border-slate-200 text-[11px] max-w-full"
-                    >
-                      {att.kind === 'image' && att.previewUrl ? (
-                        <img
-                          src={att.previewUrl}
-                          alt={att.name}
-                          className="w-6 h-6 rounded object-cover border border-slate-200 shrink-0"
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {attachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="inline-flex items-center gap-1.5 pl-1.5 pr-1 py-1 rounded-lg bg-white border border-slate-200 text-[11px] max-w-full"
+                      >
+                        {att.kind === 'image' && att.previewUrl ? (
+                          <img
+                            src={att.previewUrl}
+                            alt={att.name}
+                            className="w-6 h-6 rounded object-cover border border-slate-200 shrink-0"
+                          />
+                        ) : att.kind === 'image' ? (
+                          <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                        ) : att.kind === 'audio' ? (
+                          <Mic className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                        ) : att.kind === 'spreadsheet' ? (
+                          <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        ) : (
+                          <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        )}
+                        <span className="truncate max-w-[140px] font-medium text-slate-700">
+                          {att.name}
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                          {formatFileSize(att.sizeBytes)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeAttachment(att.id);
+                          }}
+                          aria-label={`Hapus file ${att.name}`}
+                          className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {attachments
+                    .filter((att) => att.kind === 'audio' && att.audioUrl)
+                    .map((att) => (
+                      <div
+                        key={`player_${att.id}`}
+                        className="rounded-lg bg-violet-50/60 border border-violet-200/80 px-2.5 py-2 space-y-1"
+                      >
+                        <div className="flex items-center gap-1.5 text-[10.5px] font-semibold text-violet-800 truncate">
+                          <Mic className="w-3 h-3 shrink-0" />
+                          <span className="truncate">{att.name}</span>
+                        </div>
+                        <audio
+                          controls
+                          preload="metadata"
+                          src={att.audioUrl}
+                          className="w-full h-8"
                         />
-                      ) : att.kind === 'image' ? (
-                        <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                      ) : att.kind === 'spreadsheet' ? (
-                        <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                      ) : (
-                        <FileText className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                      )}
-                      <span className="truncate max-w-[140px] font-medium text-slate-700">
-                        {att.name}
-                      </span>
-                      <span className="text-[10px] text-slate-400 font-mono shrink-0">
-                        {formatFileSize(att.sizeBytes)}
-                      </span>
+                      </div>
+                    ))}
+                </div>
+              )}
+
+              {voiceTranscript && (
+                <div className="rounded-lg bg-violet-50/70 border border-violet-200 px-3 py-2 text-[11px] text-slate-800 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-violet-800">
+                      <Mic className="w-3 h-3 shrink-0" />
+                      Hasil Transkrip Voice Note
+                    </span>
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeAttachment(att.id);
+                        onClick={() => {
+                          setRawInput((prev) =>
+                            prev.trim() ? `${prev.trim()}\n${voiceTranscript}` : voiceTranscript
+                          );
+                          showTempNotice('Transkrip disalin ke kotak input teks.');
                         }}
-                        aria-label={`Hapus file ${att.name}`}
-                        className="p-0.5 text-slate-400 hover:text-rose-600 cursor-pointer shrink-0"
+                        className="px-2 py-0.5 text-[10.5px] font-semibold text-violet-800 bg-white hover:bg-violet-100 border border-violet-200 rounded cursor-pointer"
                       >
-                        <X className="w-3 h-3" />
+                        Salin ke Input
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVoiceTranscript(null)}
+                        aria-label="Tutup transkrip"
+                        className="text-violet-600 hover:text-violet-900 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  ))}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-700 whitespace-pre-wrap">
+                    {voiceTranscript}
+                  </p>
                 </div>
               )}
             </div>

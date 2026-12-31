@@ -24,11 +24,57 @@ const ALLOWED_DOCX_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/ogg',
+  'audio/opus',
+  'audio/mp3',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/x-aac',
+  'audio/webm',
+  'audio/flac',
+  'audio/x-flac',
+  'audio/3gpp',
+  'audio/3gpp2',
+  'audio/amr',
+  'audio/x-amr',
+]);
+
+function normalizeAudioMime(mime: string, fileName: string): string {
+  const lower = mime.toLowerCase().trim();
+  const ext = fileName.toLowerCase().split('.').pop() || '';
+  if (lower === 'audio/x-m4a' || lower === 'audio/m4a') return 'audio/mp4';
+  if (lower === 'audio/x-wav' || lower === 'audio/wave') return 'audio/wav';
+  if (lower === 'audio/x-aac') return 'audio/aac';
+  if (lower === 'audio/x-flac') return 'audio/flac';
+  if (lower === 'audio/x-amr') return 'audio/amr';
+  if (lower === 'audio/mpeg') return 'audio/mp3';
+  if (lower === 'audio/opus') return 'audio/ogg';
+  if (ALLOWED_AUDIO_MIMES.has(lower)) return lower;
+  if (ext === 'ogg' || ext === 'opus') return 'audio/ogg';
+  if (ext === 'm4a' || ext === 'mp4') return 'audio/mp4';
+  if (ext === 'mp3') return 'audio/mp3';
+  if (ext === 'wav') return 'audio/wav';
+  if (ext === 'webm') return 'audio/webm';
+  if (ext === 'aac') return 'audio/aac';
+  if (ext === 'flac') return 'audio/flac';
+  if (ext === '3gp' || ext === '3gpp') return 'audio/3gpp';
+  if (ext === 'amr') return 'audio/amr';
+  return lower;
+}
+
 const RATE_LIMIT_WINDOW_MS = 5 * 60 * 1000;
 const RATE_LIMIT_MAX_REQUESTS = 25;
 const rateLimitStore = new Map<string, number[]>();
 
 let geminiClient: GoogleGenAI | null = null;
+let audioGeminiClient: GoogleGenAI | null = null;
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -40,6 +86,20 @@ function getGeminiClient(): GoogleGenAI | null {
     });
   }
   return geminiClient;
+}
+
+function getAudioGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  if (!audioGeminiClient) {
+    // Audio transcription requires v1beta
+    audioGeminiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return audioGeminiClient;
 }
 
 function checkRateLimit(clientKey: string): boolean {
@@ -97,7 +157,86 @@ function hasValidMagicBytes(buffer: Buffer, mimeType: string): boolean {
   if (ALLOWED_DOCX_MIMES.has(mimeType)) {
     return buffer[0] === 0x50 && buffer[1] === 0x4b; // PK zip header
   }
+  if (mimeType === 'audio/ogg') {
+    return buffer.subarray(0, 4).toString('ascii') === 'OggS';
+  }
+  if (mimeType === 'audio/wav') {
+    return (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WAVE'
+    );
+  }
+  if (mimeType === 'audio/mp3') {
+    return (
+      buffer.subarray(0, 3).toString('ascii') === 'ID3' ||
+      (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0)
+    );
+  }
+  if (mimeType === 'audio/aac') {
+    return (
+      (buffer[0] === 0xff && (buffer[1] & 0xf0) === 0xf0) ||
+      (buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp')
+    );
+  }
+  if (mimeType === 'audio/mp4' || mimeType === 'audio/3gpp' || mimeType === 'audio/3gpp2') {
+    return buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+  }
+  if (mimeType === 'audio/webm') {
+    return (
+      buffer[0] === 0x1a &&
+      buffer[1] === 0x45 &&
+      buffer[2] === 0xdf &&
+      buffer[3] === 0xa3
+    );
+  }
+  if (mimeType === 'audio/flac') {
+    return buffer.subarray(0, 4).toString('ascii') === 'fLaC';
+  }
+  if (mimeType === 'audio/amr') {
+    return buffer.subarray(0, 5).toString('ascii') === '#!AMR';
+  }
   return false;
+}
+
+async function transcribeVoiceNote(
+  audioAi: GoogleGenAI,
+  base64Data: string,
+  mimeType: string
+): Promise<string> {
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.5-transcribe',
+        input: [
+          {
+            type: 'audio',
+            mime_type: mimeType,
+            data: base64Data,
+          },
+          {
+            type: 'text',
+            text: 'Transkripsikan rekaman suara orderan konsumen ini secara akurat dalam bahasa Indonesia. Pertahankan nama produk/obat, dosis (seperti 500mg, 30ml, 3cc, 70%), angka/jumlah (qty), satuan, tanggal, nama konsumen, dan nama petugas bila disebutkan.',
+          },
+        ],
+        store: false,
+      });
+      return interaction.output_text?.trim() || '';
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransient = /\b(429|500|502|503|504|overloaded|temporarily)\b/i.test(msg);
+      if (attempt === 0 && isTransient) {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        continue;
+      }
+      break;
+    }
+  }
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error('Gagal mentranskripsikan rekaman suara.');
 }
 
 function decodeXmlEntities(text: string): string {
@@ -405,7 +544,7 @@ export async function smartParseOrderRequestHandler(
 
   if (!rawText && incomingFiles.length === 0) {
     res.status(400).json({
-      error: 'Masukkan teks orderan atau unggah minimal 1 file foto/PDF/dokumen.',
+      error: 'Masukkan teks orderan atau unggah minimal 1 file foto/PDF/dokumen/voice note.',
     });
     return;
   }
@@ -417,6 +556,7 @@ export async function smartParseOrderRequestHandler(
 
   const contentBlocks: ContentBlock[] = [];
   const docTexts: string[] = [];
+  const voiceTranscripts: string[] = [];
   let totalDecodedBytes = 0;
   let processedFileCount = 0;
 
@@ -504,9 +644,41 @@ export async function smartParseOrderRequestHandler(
         }
         docTexts.push(`--- ISI DOKUMEN WORD: ${fileName} ---\n${extracted}`);
         processedFileCount += 1;
+      } else if (
+        ALLOWED_AUDIO_MIMES.has(normalizedMime) ||
+        /\.(ogg|opus|m4a|mp3|wav|aac|webm|flac|3gp|3gpp|amr)$/i.test(fileName)
+      ) {
+        const audioMime = normalizeAudioMime(normalizedMime, fileName);
+        if (!hasValidMagicBytes(buffer, audioMime)) {
+          res.status(400).json({
+            error: `Format voice note "${fileName}" tidak dikenali atau rusak. Gunakan OGG, OPUS, M4A, MP3, WAV, AAC, atau WEBM.`,
+          });
+          return;
+        }
+        const audioAi = getAudioGeminiClient();
+        if (!audioAi) {
+          res.status(503).json({
+            error: 'Layanan transkrip suara belum tersedia karena GEMINI_API_KEY belum terkonfigurasi.',
+          });
+          return;
+        }
+        const transcriptText = await transcribeVoiceNote(
+          audioAi,
+          buffer.toString('base64'),
+          audioMime
+        );
+        if (!transcriptText) {
+          res.status(422).json({
+            error: `Suara pada "${fileName}" tidak dapat terbaca atau terlalu hening. Coba unggah rekaman yang lebih jelas.`,
+          });
+          return;
+        }
+        voiceTranscripts.push(transcriptText);
+        docTexts.push(`--- TRANSKRIP VOICE NOTE: ${fileName} ---\n${transcriptText}`);
+        processedFileCount += 1;
       } else {
         res.status(400).json({
-          error: `Tipe file "${fileName}" belum didukung. Gunakan foto (JPG/PNG/WEBP), PDF, DOCX, XLSX, CSV, atau TXT.`,
+          error: `Tipe file "${fileName}" belum didukung. Gunakan foto (JPG/PNG/WEBP), PDF, DOCX, XLSX, CSV, TXT, atau voice note (MP3/M4A/OGG/OPUS/WAV/WEBM).`,
         });
         return;
       }
@@ -674,6 +846,7 @@ export async function smartParseOrderRequestHandler(
     items: normalizedItems,
     detectedMeta,
     warnings,
+    ...(voiceTranscripts.length > 0 ? { transcript: voiceTranscripts.join('\n\n') } : {}),
     cleanedSummary: summaryParts.join(' · '),
     engine: 'ai',
   });

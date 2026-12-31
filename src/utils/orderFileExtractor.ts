@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import type { OrderTextCaseMode, ParsedOrderResult } from './orderTextParser';
 
-export type OrderAttachmentKind = 'image' | 'pdf' | 'docx' | 'spreadsheet' | 'text';
+export type OrderAttachmentKind = 'image' | 'pdf' | 'docx' | 'spreadsheet' | 'text' | 'audio';
 
 export interface PreparedOrderAttachment {
   id: string;
@@ -12,15 +12,17 @@ export interface PreparedOrderAttachment {
   dataBase64?: string;
   extractedText?: string;
   previewUrl?: string;
+  audioUrl?: string;
 }
 
 export interface SmartOrderParseResponse extends ParsedOrderResult {
   warnings: string[];
+  transcript?: string;
   engine: 'ai';
 }
 
 export const ORDER_UPLOAD_ACCEPT =
-  'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.pdf,.docx,.xlsx,.csv,.tsv,.txt';
+  'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,application/pdf,.pdf,.docx,.xlsx,.csv,.tsv,.txt,audio/*,.ogg,.opus,.m4a,.mp3,.wav,.aac,.webm,.flac,.3gp,.amr';
 
 export const MAX_ORDER_ATTACHMENTS = 5;
 const MAX_SINGLE_FILE_BYTES = 8 * 1024 * 1024;
@@ -73,6 +75,12 @@ function detectAttachmentKind(file: File): OrderAttachmentKind | null {
     /\.(csv|tsv|txt)$/i.test(name)
   ) {
     return 'text';
+  }
+  if (
+    mime.startsWith('audio/') ||
+    /\.(ogg|opus|m4a|mp3|wav|aac|webm|flac|3gp|3gpp|amr)$/i.test(name)
+  ) {
+    return 'audio';
   }
   return null;
 }
@@ -207,7 +215,7 @@ export async function prepareOrderAttachment(file: File): Promise<PreparedOrderA
   const kind = detectAttachmentKind(file);
   if (!kind) {
     throw new Error(
-      `Format "${file.name}" belum didukung. Gunakan foto (JPG/PNG/WEBP), PDF, DOCX, XLSX, CSV, atau TXT.`
+      `Format "${file.name}" belum didukung. Gunakan foto (JPG/PNG/WEBP/HEIC), PDF, DOCX, XLSX, CSV, TXT, atau voice note (MP3/M4A/OGG/OPUS/WAV/WEBM).`
     );
   }
 
@@ -277,6 +285,41 @@ export async function prepareOrderAttachment(file: File): Promise<PreparedOrderA
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       sizeBytes: file.size,
       extractedText: extracted,
+    };
+  }
+
+  if (kind === 'audio') {
+    const buf = await file.arrayBuffer();
+    const ext = file.name.toLowerCase().split('.').pop() || '';
+    const fallbackMime =
+      ext === 'ogg' || ext === 'opus'
+        ? 'audio/ogg'
+        : ext === 'm4a' || ext === 'mp4'
+          ? 'audio/mp4'
+          : ext === 'mp3'
+            ? 'audio/mp3'
+            : ext === 'wav'
+              ? 'audio/wav'
+              : ext === 'webm'
+                ? 'audio/webm'
+                : ext === 'aac'
+                  ? 'audio/aac'
+                  : ext === 'flac'
+                    ? 'audio/flac'
+                    : ext === '3gp' || ext === '3gpp'
+                      ? 'audio/3gpp'
+                      : ext === 'amr'
+                        ? 'audio/amr'
+                        : 'audio/ogg';
+    const mimeType = file.type && file.type.startsWith('audio/') ? file.type : fallbackMime;
+    return {
+      id: createAttachmentId(),
+      name: file.name,
+      kind,
+      mimeType,
+      sizeBytes: buf.byteLength,
+      dataBase64: arrayBufferToBase64(buf),
+      audioUrl: URL.createObjectURL(file),
     };
   }
 
@@ -366,6 +409,9 @@ export async function requestSmartOrderParse(payload: {
         ? data.cleanedSummary.trim()
         : `${items.length} produk diekstrak cerdas`,
     warnings,
+    ...(typeof data.transcript === 'string' && data.transcript.trim()
+      ? { transcript: data.transcript.trim() }
+      : {}),
     engine: 'ai',
   };
 }
