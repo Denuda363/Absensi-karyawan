@@ -327,6 +327,15 @@ function renderInnerGlyph(
         </g>
       );
 
+    case 'orderan-konsumen':
+      return (
+        <g>
+          <rect x="11.5" y="11.5" width="17" height="17" rx="3" fill={fillS} fillOpacity="0.24" stroke={strokeP} strokeWidth="1.8" />
+          <path d="M 16.2 11.5 V 10.2 C 16.2 9.4 16.8 8.8 17.6 8.8 H 22.4 C 23.2 8.8 23.8 9.4 23.8 10.2 V 11.5" fill="none" stroke={strokeP} strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M 15.5 16.8 H 24.5 M 15.5 20.4 H 24.5 M 15.5 24 H 21" stroke={strokeP} strokeWidth="1.75" strokeLinecap="round" />
+        </g>
+      );
+
     case 'surat-peringatan':
     case 'alert':
       return (

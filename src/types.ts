@@ -24,7 +24,8 @@ export type NavSection =
   | 'pengaturan'
   | 'log-aktivitas'
   | 'kelola-kunci'
-  | 'panduan';
+  | 'panduan'
+  | 'orderan-konsumen';
 
 export type AdminRoleScope = 'attendance' | 'finance' | 'both';
 

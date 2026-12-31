@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { createClient, RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
 import { Client as PgClient } from 'pg';
+import { smartParseOrderRequestHandler } from './server/smartOrderParser.ts';
 
 type RealtimeScope =
   | 'attendance'
@@ -8034,6 +8035,14 @@ function filterAndSummarizeActivityLogs(
 async function startServer() {
   const app = express();
   app.set('trust proxy', true);
+  // Dedicated larger body limit solely for stateless AI order photo/PDF/doc parsing
+  app.post(
+    '/api/orders/smart-parse',
+    express.json({ limit: '18mb' }),
+    (req, res, next) => {
+      void smartParseOrderRequestHandler(req, res).catch(next);
+    }
+  );
   app.use(express.json({ limit: '2mb' }));
 
   app.use(

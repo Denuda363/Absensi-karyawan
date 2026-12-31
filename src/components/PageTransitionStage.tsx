@@ -4,6 +4,7 @@ import { NavSection } from '../types';
 const NAV_ORDER: NavSection[] = [
   'ringkasan',
   'matriks',
+  'orderan-konsumen',
   'jadwal-shift',
   'jadwal-libur',
   'rekap',

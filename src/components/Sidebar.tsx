@@ -58,6 +58,7 @@ const NAV_GROUPS: {
     items: [
       { id: 'ringkasan', label: 'Dashboard' },
       { id: 'matriks', label: 'Matriks Daftar Hadir' },
+      { id: 'orderan-konsumen', label: 'Orderan Konsumen' },
     ],
   },
   {
@@ -300,6 +301,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     item.id !== 'log-aktivitas' &&
                     item.id !== 'kelola-kunci' &&
                     item.id !== 'profil-perusahaan' &&
+                    item.id !== 'orderan-konsumen' &&
                     isFeatureCurrentlyLocked(item.id as LockableFeatureKey, featureAccess);
                   const showLockBadge = isAdminGated || isSuperuserLocked;
                   const badgeCount =

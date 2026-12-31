@@ -82,6 +82,7 @@ import { PayrollRecapView } from './components/PayrollRecapView';
 import { FinanceView } from './components/FinanceView';
 import { ShiftScheduleView } from './components/ShiftScheduleView';
 import { PanduanPenggunaView } from './components/PanduanPenggunaView';
+import { CustomerOrdersView } from './components/CustomerOrdersView';
 import { SuratPeringatanView } from './components/SuratPeringatanView';
 import { ActivityLogView } from './components/ActivityLogView';
 import { RealtimeClock } from './components/RealtimeClock';
@@ -120,7 +121,7 @@ import {
 } from './utils/fontRegistry';
 
 function resolveFeatureKeyForNav(nav: NavSection): LockableFeatureKey | null {
-  if (nav === 'log-aktivitas' || nav === 'kelola-kunci') return null;
+  if (nav === 'log-aktivitas' || nav === 'kelola-kunci' || nav === 'orderan-konsumen') return null;
   return nav;
 }
 
@@ -144,6 +145,7 @@ function resolveActivityCategoryForNav(nav: NavSection): ActivityLogCategory {
       return 'autentikasi';
     case 'profil-perusahaan':
     case 'panduan':
+    case 'orderan-konsumen':
     case 'pengaturan':
     default:
       return 'pengaturan';
@@ -190,6 +192,10 @@ const PAGE_TITLES: Record<NavSection, { title: string; subtitle: string }> = {
   panduan: {
     title: 'Panduan Pengguna',
     subtitle: 'Buku panduan operasional resmi siap cetak & jilid A4 — Penyusun & Developer: Denuda',
+  },
+  'orderan-konsumen': {
+    title: 'Data Orderan Konsumen',
+    subtitle: 'Input sekaligus, rapihkan otomatis daftar pesanan berantakan, simpan lokal, dan siap cetak',
   },
   'log-aktivitas': {
     title: 'Log Aktivitas Sistem',
@@ -1357,6 +1363,8 @@ function AppWorkspace() {
                   />
                 )}
 
+                {effectiveNav === 'orderan-konsumen' && <CustomerOrdersView />}
+
                 {effectiveNav === 'log-aktivitas' &&
                   isSuperuserSession &&
                   (attendanceToken || financeToken) && (
@@ -1466,6 +1474,7 @@ function AppWorkspace() {
                 effectiveNav === 'jadwal-libur' ||
                 effectiveNav === 'surat-peringatan' ||
                 effectiveNav === 'panduan' ||
+                effectiveNav === 'orderan-konsumen' ||
                 effectiveNav === 'log-aktivitas' ||
                 effectiveNav === 'kelola-kunci' ||
                 effectiveNav === 'keuangan' ||
